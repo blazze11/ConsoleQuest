@@ -136,6 +136,7 @@ local pendingRefresh, closeOnRelease, followUps, menuKey, showOnMapKey
 local pendingFocusJump
 local resumeState, resumeTimer
 local mapReturn
+local closeMapDetails
 local previewId, previewRequest
 local requestedPreviews = {}
 local displayedTrackerSort
@@ -368,7 +369,7 @@ local function AnchorTrackerPanel()
         return
     end
 
-    local frame = Questie_BaseFrame
+    local frame = Questie_BaseFrame or WorldMapFrame or UIParent
     local alignLeft = IsOnLeft(frame)
     if settings.trackerPanelBelow then
         if alignLeft then
@@ -761,7 +762,7 @@ function QuestieControllerDetails_ShowQuestOnMap()
     if not (mapId and compat.OpenWorldMap and compat.OpenWorldMap(mapId)) then return end
 
     CancelResume()
-    if WorldMapFrame and details:IsShown() and not details.inspectedKey then
+    if WorldMapFrame and details:IsShown() and not details.inspectedKey and not closeMapDetails then
         local entry = entries[index]
         local state = {
             hidden = hidden, index = index, key = entry and entry.key, followUps = followUps,
@@ -792,7 +793,7 @@ local function CloseForCombat()
     if panel:IsShown() then
         local settings = QuestieControllerDetailsSettings
         local entry = entries[index]
-        resumeState = type(settings) == "table" and settings.resumeAfterCombat == true
+        resumeState = not closeMapDetails and type(settings) == "table" and settings.resumeAfterCombat == true
             and {hidden = hidden, index = index, key = entry and entry.key} or nil
         panel:Hide()
     end
@@ -1181,6 +1182,39 @@ panel:SetScript("OnHide", function(self)
     closeOnRelease, menuKey, showOnMapKey, followUps = false, nil, nil, nil
     pendingFocusJump = nil
     previewId, previewRequest = nil, nil
+    if closeMapDetails then
+        local callback = closeMapDetails
+        closeMapDetails = nil
+        callback()
+    end
+end)
+
+local function ShowControllerPanel()
+    AnchorTrackerPanel()
+    panel:SetPropagateKeyboardInput(false)
+    panel:EnableGamePadButton(true)
+    panel:EnableKeyboard(true)
+    panel:Show()
+end
+
+function addon.OpenWorldMapQuestDetails(id, name, onClose)
+    if InCombatLockdown() or panel:IsShown() or not (data.ContainsQuest and data.ContainsQuest(id)) then return end
+    if (issecretvalue and issecretvalue(name)) or type(name) ~= "string" or name == "" then
+        local quest = data.GetQuest and data.GetQuest(id)
+        name = (quest and quest.name)
+            or (C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id))
+        if (issecretvalue and issecretvalue(name)) or type(name) ~= "string" or name == "" then return end
+    end
+    CancelResume()
+    mapReturn = nil
+    closeMapDetails = onClose
+    ShowControllerPanel()
+    OpenDetails({id = id, text = name})
+    return true
+end
+
+details:HookScript("OnHide", function()
+    if closeMapDetails and panel:IsShown() and not details.suspended then panel:Hide() end
 end)
 
 local function OpenTracker(state)
@@ -1195,11 +1229,7 @@ local function OpenTracker(state)
         previewSelections = state and state.previewSelections or {}
         followUps = state and state.followUps
         tracker:Expand()
-        AnchorTrackerPanel()
-        panel:SetPropagateKeyboardInput(false)
-        panel:EnableGamePadButton(true)
-        panel:EnableKeyboard(true)
-        panel:Show()
+        ShowControllerPanel()
         Refresh(state and state.key)
         if state and state.details then
             local saved = state.details
@@ -1243,6 +1273,7 @@ end)
 if GameMenuFrame then GameMenuFrame:HookScript("OnShow", CloseForGameMenu) end
 if WorldMapFrame then
     WorldMapFrame:HookScript("OnHide", function()
+        if closeMapDetails then panel:Hide() end
         local state = mapReturn
         if not state then return end
         -- Let the map finish releasing its controller input before reopening the details.

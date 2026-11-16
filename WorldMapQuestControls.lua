@@ -1,3 +1,4 @@
+local _, addon = ...
 local map = WorldMapFrame
 if not (map and ConsolePort and ConsolePort.GetCursorNode and ConsolePort.SetCursorNodeIfActive) then return end
 
@@ -28,6 +29,27 @@ local function RestoreQuestCursor(list, questId)
                 ConsolePort:SetCursorNodeIfActive(row, true)
                 return
             end
+        end
+    end)
+end
+
+local function OpenControllerQuestDetails(list, questId, name)
+    C_Timer.After(0, function()
+        if not (map:IsShown() and list:IsVisible() and not InCombatLockdown()) then return end
+        local cursor = ConsolePortCursor
+        local hadCursor = ConsolePort:IsCursorActive() and cursor and cursor.SetEnabled
+        local function ReleaseCursor()
+            if ConsolePort.SetCursorObstructor then ConsolePort:SetCursorObstructor(list, false) end
+            C_Timer.After(0, function()
+                if not (map:IsShown() and not InCombatLockdown()
+                    and not (GameMenuFrame and GameMenuFrame:IsShown())) then return end
+                if hadCursor then cursor:SetEnabled(true) end
+                RestoreQuestCursor(list, questId)
+            end)
+        end
+        if addon.OpenWorldMapQuestDetails and addon.OpenWorldMapQuestDetails(questId, name, ReleaseCursor) then
+            if ConsolePort.SetCursorObstructor then ConsolePort:SetCursorObstructor(list, true) end
+            if hadCursor and ConsolePort:IsCursorActive() then cursor:SetEnabled(false) end
         end
     end)
 end
@@ -72,6 +94,10 @@ if Menu and Menu.ModifyMenu and Menu.GetManager then
         if not (list and owner and owner.questID and IsWithin(owner, list)) then return end
 
         local questId = owner.questID
+        local name = owner.info and owner.info.title
+        description:CreateButton("Controller Quest Details", function()
+            OpenControllerQuestDetails(list, questId, name)
+        end)
         local contextMenu
         local function Cancel()
             if CanUseCursor() and contextMenu and Menu.GetManager():GetOpenMenu() == contextMenu then
