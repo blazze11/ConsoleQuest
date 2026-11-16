@@ -26,6 +26,19 @@ local function CanUseCursor()
         and not (GameMenuFrame and GameMenuFrame:IsShown())
 end
 
+if EventRegistry then
+    EventRegistry:RegisterCallback("MapCanvas.QuestPin.OnEnter", function(_, pin)
+        local tooltip = GameTooltip
+        if not (CanUseCursor() and pin:GetMap() == map and IsWithin(ConsolePort:GetCursorNode(), pin)
+            and tooltip and not tooltip:IsForbidden() and tooltip:IsShown() and tooltip:GetOwner() == pin
+            and tooltip:GetAnchorType() == "ANCHOR_CURSOR_RIGHT") then return end
+
+        -- The ConsolePort cursor sits on the selected pin, even in mouse and keyboard UI mode.
+        tooltip:SetAnchorType("ANCHOR_RIGHT", 5, 2)
+        tooltip:Show()
+    end, addon)
+end
+
 local function GetOpenMenu()
     return Menu and Menu.GetManager and Menu.GetManager():GetOpenMenu()
 end
