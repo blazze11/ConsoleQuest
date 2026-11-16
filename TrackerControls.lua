@@ -804,7 +804,9 @@ local function CloseQuestActions()
     if questActions and questActions:IsShown() then
         questActions.pressed = nil
         questActions:Hide()
-        if panel:IsShown() and details.suspended then
+        if panel:IsShown() and questActions.fromMap then
+            panel:Hide()
+        elseif panel:IsShown() and details.suspended then
             details:Resume()
         elseif not (panel:IsShown() and details:IsShown()) then
             chrome:Show()
@@ -922,14 +924,14 @@ local function SelectQuestAction(index)
     end
 end
 
-local function OpenQuestActions(entry, fromDetails)
+local function OpenQuestActions(entry, fromDetails, fromMap)
     if not (entry and entry.id) then return end
     local options = {}
     local quest = trackerMenu.GetMenuForQuest and mapEligibility.GetCapabilities
         and data.ContainsQuest(entry.id) and data.GetQuest(entry.id)
     if quest then
         options = GetQuestActions(quest)
-    elseif fromDetails then
+    elseif fromDetails or fromMap then
         AddWowheadAction(options, entry.id)
     end
     if #options == 0 then return end
@@ -954,6 +956,7 @@ local function OpenQuestActions(entry, fromDetails)
         questActions.rows = {}
     end
     questActions.questId = entry.id
+    questActions.fromMap = fromMap
     questActions.options = options
     questActions.nameText:SetText(entry.text)
     questActions.hint:SetText(table.concat({
@@ -991,6 +994,7 @@ local function OpenQuestActions(entry, fromDetails)
     if fromDetails then details:Suspend() end
     chrome:Hide()
     questActions:Show()
+    return true
 end
 
 local function OpenDetailsActions()
@@ -1198,8 +1202,12 @@ local function ShowControllerPanel()
     panel:Show()
 end
 
-function addon.OpenWorldMapQuestDetails(id, name, onClose)
-    if InCombatLockdown() or panel:IsShown() or not (data.ContainsQuest and data.ContainsQuest(id)) then return end
+addon.CanOpenWorldMapQuestActions = CanOpenDetailsActions
+
+function addon.OpenWorldMapQuestDetails(id, name, onClose, fromPin, actions)
+    if InCombatLockdown() or panel:IsShown() or not id then return end
+    if not fromPin and not (data.ContainsQuest and data.ContainsQuest(id)) then return end
+    if actions and not CanOpenDetailsActions(id) then return end
     if (issecretvalue and issecretvalue(name)) or type(name) ~= "string" or name == "" then
         local quest = data.GetQuest and data.GetQuest(id)
         name = (quest and quest.name)
@@ -1210,7 +1218,15 @@ function addon.OpenWorldMapQuestDetails(id, name, onClose)
     mapReturn = nil
     closeMapDetails = onClose
     ShowControllerPanel()
-    OpenDetails({id = id, text = name})
+    local entry = {id = id, text = name}
+    if actions then
+        if not OpenQuestActions(entry, false, true) then
+            panel:Hide()
+            return
+        end
+    else
+        OpenDetails(entry)
+    end
     return true
 end
 

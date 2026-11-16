@@ -1,6 +1,8 @@
 local _, addon = ...
 local map = WorldMapFrame
 if not (map and ConsolePort and ConsolePort.GetCursorNode and ConsolePort.SetCursorNodeIfActive) then return end
+local hbdPins = QuestieLoader and QuestieLoader:ImportModule("HBDPins")
+local questiePinTemplate = hbdPins and hbdPins.worldmapPinTemplate
 
 local function GetQuestLog()
     return map.QuestLog or QuestMapFrame
@@ -21,6 +23,30 @@ end
 
 local function CanUseCursor()
     return map:IsShown() and ConsolePort:IsCursorActive() and not InCombatLockdown()
+        and not (GameMenuFrame and GameMenuFrame:IsShown())
+end
+
+local function GetOpenMenu()
+    return Menu and Menu.GetManager and Menu.GetManager():GetOpenMenu()
+end
+
+local function GetPinQuest(node)
+    if not node or not node:IsVisible() then return end
+    local pin = node
+    while pin and pin ~= map do
+        local id, name
+        if pin.pinTemplate == "QuestPinTemplate" and pin.GetQuestID and pin:GetMap() == map then
+            id = pin:GetQuestID()
+        elseif questiePinTemplate and pin.pinTemplate == questiePinTemplate and pin:GetMap() == map then
+            local icon = pin.icon
+            local info = icon and icon:IsVisible() and not icon.hidden and icon.data
+            local quest = info and info.QuestData
+            if quest then id, name = info.Id, quest.name end
+        end
+        if issecretvalue and issecretvalue(id) then return end
+        if type(id) == "number" and id > 0 then return id, name end
+        pin = pin:GetParent()
+    end
 end
 
 local questContextMenu
@@ -44,19 +70,25 @@ end
 local function UpdateHint()
     local text
     local log = GetQuestLog()
-    if CanUseCursor() and log and log:IsVisible() and not (GameMenuFrame and GameMenuFrame:IsShown()) then
+    if CanUseCursor() then
         local list = GetQuestList()
-        local openMenu = Menu and Menu.GetManager and Menu.GetManager():GetOpenMenu()
-        local details = log.DetailsFrame
+        local openMenu = GetOpenMenu()
+        local details = log and log.DetailsFrame
+        local node = ConsolePort:GetCursorNode()
+        local pinQuest = GetPinQuest(node)
         if openMenu then
             if openMenu == questContextMenu then
                 text = GetCursorHint("UICursorCancel", "PAD2", "B", "Back to quest list")
             end
-        elseif details and details:IsVisible() and IsWithin(ConsolePort:GetCursorNode(), details) then
+        elseif details and details:IsVisible() and IsWithin(node, details) then
             text = GetCursorHint("UICursorCancel", "PAD2", "B", "Back to quest list")
-        elseif list and list:IsVisible() then
+        elseif pinQuest or (list and list:IsVisible()) then
             local shortcut = GetCursorHint("UICursorSpecial", "PAD4", "Y", "Controller Quest Details")
-            local menu = GetCursorHint("UICursorRightClick", "PAD3", "X", "Quest menu")
+            local menu
+            if not pinQuest or (addon.CanOpenWorldMapQuestActions and addon.CanOpenWorldMapQuestActions(pinQuest)
+                and ConsolePortInputHandler and ConsolePortCursor and ConsolePortCursor.SetClickButtonsForNode) then
+                menu = GetCursorHint("UICursorRightClick", "PAD3", "X", pinQuest and "Quest actions" or "Quest menu")
+            end
             text = shortcut and menu and (shortcut .. "    " .. menu) or shortcut or menu
         end
     end
@@ -78,10 +110,10 @@ map:HookScript("OnShow", UpdateHint)
 map:HookScript("OnHide", function() hint:Hide() end)
 
 local function RestoreQuestCursor(list, questId)
-    if not questId then return end
+    if not (list and questId) then return end
     C_Timer.After(0, function()
         if not (CanUseCursor() and list:IsVisible() and list.titleFramePool) then return end
-        if Menu and Menu.GetManager and Menu.GetManager():GetOpenMenu() then return end
+        if GetOpenMenu() then return end
         -- The quest log can redraw and recycle the originating button while it is hidden.
         for row in list.titleFramePool:EnumerateActive() do
             if row.questID == questId and row:IsVisible() then
@@ -92,31 +124,71 @@ local function RestoreQuestCursor(list, questId)
     end)
 end
 
-local function OpenControllerQuestDetails(list, questId, name)
+local function OpenControllerQuestDetails(list, questId, name, pin, actions)
+    local scope = pin and map or list
     C_Timer.After(0, function()
-        if not (map:IsShown() and list:IsVisible() and not InCombatLockdown()) then return end
+        if not (map:IsShown() and scope:IsVisible() and not InCombatLockdown()) then return end
+        if pin and (not CanUseCursor() or GetOpenMenu() or ConsolePort:GetCursorNode() ~= pin
+            or GetPinQuest(pin) ~= questId) then return end
         local cursor = ConsolePortCursor
         local hadCursor = ConsolePort:IsCursorActive() and cursor and cursor.SetEnabled
         local function ReleaseCursor()
-            if ConsolePort.SetCursorObstructor then ConsolePort:SetCursorObstructor(list, false) end
+            if ConsolePort.SetCursorObstructor then ConsolePort:SetCursorObstructor(scope, false) end
             C_Timer.After(0, function()
                 if not (map:IsShown() and not InCombatLockdown()
                     and not (GameMenuFrame and GameMenuFrame:IsShown())) then return end
                 if hadCursor then cursor:SetEnabled(true) end
-                RestoreQuestCursor(list, questId)
+                if pin and CanUseCursor() and not GetOpenMenu() and GetPinQuest(pin) == questId then
+                    ConsolePort:SetCursorNodeIfActive(pin, true)
+                else
+                    RestoreQuestCursor(list, questId)
+                end
             end)
         end
-        if addon.OpenWorldMapQuestDetails and addon.OpenWorldMapQuestDetails(questId, name, ReleaseCursor) then
-            if ConsolePort.SetCursorObstructor then ConsolePort:SetCursorObstructor(list, true) end
+        if addon.OpenWorldMapQuestDetails and addon.OpenWorldMapQuestDetails(questId, name, ReleaseCursor, pin ~= nil, actions) then
+            if ConsolePort.SetCursorObstructor then ConsolePort:SetCursorObstructor(scope, true) end
             if hadCursor and ConsolePort:IsCursorActive() then cursor:SetEnabled(false) end
         end
+    end)
+end
+
+local function OpenPinQuest(node, actions)
+    if not CanUseCursor() or GetOpenMenu() or ConsolePort:GetCursorNode() ~= node then return end
+    local id, name = GetPinQuest(node)
+    if id then OpenControllerQuestDetails(GetQuestList(), id, name, node, actions) end
+end
+
+local function OpenPinDetails(node)
+    OpenPinQuest(node)
+end
+
+local function OpenPinActions(_, down)
+    if down == false then OpenPinQuest(ConsolePort:GetCursorNode(), true) end
+end
+
+local cursor = ConsolePortCursor
+local input = ConsolePortInputHandler
+if cursor and cursor.SetClickButtonsForNode then
+    hooksecurefunc(cursor, "SetClickButtonsForNode", function(self, node)
+        if not CanUseCursor() then return end
+        local id = GetPinQuest(node)
+        if not id then return end
+        if not (node.OnSpecialClick or node:GetAttribute("nodespecialclick")) then
+            node.OnSpecialClick = OpenPinDetails
+        end
+        if not (input and addon.CanOpenWorldMapQuestActions and addon.CanOpenWorldMapQuestActions(id)) then return end
+        local db = ConsolePort.GetData and ConsolePort:GetData()
+        local key = db and db("Settings/UICursorRightClick")
+        -- Replace only the interface cursor's right-click binding on quest pins.
+        -- Questie pins deliberately let physical right-clicks pass through to the map.
+        if key then input:SetCommand(key, self, true, "RightButton", "QCDQuestPinActions", OpenPinActions) end
     end)
 end
 
 local function OpenSelectedQuestDetails(row)
     local list = GetQuestList()
     if not (CanUseCursor() and list and row.questID and row:IsVisible() and IsWithin(row, list)) then return end
-    if Menu and Menu.GetManager and Menu.GetManager():GetOpenMenu() then return end
+    if GetOpenMenu() then return end
     OpenControllerQuestDetails(list, row.questID, row.info and row.info.title)
 end
 
