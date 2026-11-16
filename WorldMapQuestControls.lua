@@ -64,13 +64,28 @@ end
 
 local questContextMenu
 local hint = CreateFrame("Frame", nil, map, "BackdropTemplate")
-hint:SetPoint("TOPRIGHT", map, "BOTTOMRIGHT", 0, -6)
 hint:SetClampedToScreen(true)
-hint:SetFrameLevel(map:GetFrameLevel() + 5)
 addon.StyleQuestPanel(hint, 28)
 local hintText = hint:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 hintText:SetPoint("CENTER")
 hint:Hide()
+
+local hintMaximized
+local function UpdateHintPosition()
+    local maximized = map.IsMaximized and map:IsMaximized() or false
+    if hintMaximized == maximized then return end
+    hintMaximized = maximized
+    hint:ClearAllPoints()
+    if maximized then
+        -- A below-map anchor gets clamped into the bottom row of map controls.
+        hint:SetPoint("BOTTOMRIGHT", map, "BOTTOMRIGHT", -54, 48)
+        hint:SetFrameStrata("DIALOG")
+    else
+        hint:SetPoint("TOPRIGHT", map, "BOTTOMRIGHT", 0, -6)
+        hint:SetFrameStrata(map:GetFrameStrata())
+    end
+    hint:SetFrameLevel(map:GetFrameLevel() + 5)
+end
 
 local function GetCursorHint(setting, defaultKey, fallback, label)
     local db = ConsolePort.GetData and ConsolePort:GetData()
@@ -81,6 +96,7 @@ local function GetCursorHint(setting, defaultKey, fallback, label)
 end
 
 local function UpdateHint()
+    UpdateHintPosition()
     local text
     local log = GetQuestLog()
     if CanUseCursor() then
