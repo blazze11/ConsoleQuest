@@ -1194,8 +1194,13 @@ panel:SetScript("OnHide", function(self)
     end
 end)
 
-local function ShowControllerPanel()
-    AnchorTrackerPanel()
+local function ShowControllerPanel(map)
+    if map then
+        panel:ClearAllPoints()
+        panel:SetPoint("TOPRIGHT", map.ScrollContainer or map, "TOPRIGHT", -12, -12)
+    else
+        AnchorTrackerPanel()
+    end
     panel:SetPropagateKeyboardInput(false)
     panel:EnableGamePadButton(true)
     panel:EnableKeyboard(true)
@@ -1205,7 +1210,7 @@ end
 addon.CanOpenWorldMapQuestActions = CanOpenDetailsActions
 
 function addon.OpenWorldMapQuestDetails(id, name, onClose, fromPin, actions)
-    if InCombatLockdown() or panel:IsShown() or not id then return end
+    if InCombatLockdown() or panel:IsShown() or not (id and WorldMapFrame and WorldMapFrame:IsShown()) then return end
     if not fromPin and not (data.ContainsQuest and data.ContainsQuest(id)) then return end
     if actions and not CanOpenDetailsActions(id) then return end
     if (issecretvalue and issecretvalue(name)) or type(name) ~= "string" or name == "" then
@@ -1217,7 +1222,7 @@ function addon.OpenWorldMapQuestDetails(id, name, onClose, fromPin, actions)
     CancelResume()
     mapReturn = nil
     closeMapDetails = onClose
-    ShowControllerPanel()
+    ShowControllerPanel(WorldMapFrame)
     local entry = {id = id, text = name}
     if actions then
         if not OpenQuestActions(entry, false, true) then

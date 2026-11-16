@@ -43,6 +43,12 @@ local function GetOpenMenu()
     return Menu and Menu.GetManager and Menu.GetManager():GetOpenMenu()
 end
 
+local function IsQuestRow(row, list)
+    if not (row and list and row:IsVisible() and IsWithin(row, list)) then return false end
+    local id = row.questID
+    return not (issecretvalue and issecretvalue(id)) and type(id) == "number" and id > 0
+end
+
 local function GetPinQuest(node)
     if not node or not node:IsVisible() then return end
     local pin = node
@@ -62,7 +68,6 @@ local function GetPinQuest(node)
     end
 end
 
-local questContextMenu
 local hint = CreateFrame("Frame", nil, map, "BackdropTemplate")
 hint:SetClampedToScreen(true)
 addon.StyleQuestPanel(hint, 28)
@@ -98,20 +103,10 @@ end
 local function UpdateHint()
     UpdateHintPosition()
     local text
-    local log = GetQuestLog()
-    if CanUseCursor() then
-        local list = GetQuestList()
-        local openMenu = GetOpenMenu()
-        local details = log and log.DetailsFrame
+    if CanUseCursor() and not GetOpenMenu() then
         local node = ConsolePort:GetCursorNode()
         local pinQuest = GetPinQuest(node)
-        if openMenu then
-            if openMenu == questContextMenu then
-                text = GetCursorHint("UICursorCancel", "PAD2", "B", "Back to quest list")
-            end
-        elseif details and details:IsVisible() and IsWithin(node, details) then
-            text = GetCursorHint("UICursorCancel", "PAD2", "B", "Back to quest list")
-        elseif pinQuest or (list and list:IsVisible()) then
+        if pinQuest or IsQuestRow(node, GetQuestList()) then
             local shortcut = GetCursorHint("UICursorSpecial", "PAD4", "Y", "Controller Quest Details")
             local menu
             if not pinQuest or (addon.CanOpenWorldMapQuestActions and addon.CanOpenWorldMapQuestActions(pinQuest)
@@ -216,7 +211,7 @@ end
 
 local function OpenSelectedQuestDetails(row)
     local list = GetQuestList()
-    if not (CanUseCursor() and list and row.questID and row:IsVisible() and IsWithin(row, list)) then return end
+    if not CanUseCursor() or not IsQuestRow(row, list) then return end
     if GetOpenMenu() then return end
     OpenControllerQuestDetails(list, row.questID, row.info and row.info.title)
 end
@@ -274,7 +269,7 @@ SetupQuestDetails()
 if Menu and Menu.ModifyMenu and Menu.GetManager then
     Menu.ModifyMenu("MENU_QUEST_MAP_LOG_TITLE", function(owner, description)
         local list = GetQuestList()
-        if not (list and owner and owner.questID and IsWithin(owner, list)) then return end
+        if not IsQuestRow(owner, list) then return end
 
         local questId = owner.questID
         local name = owner.info and owner.info.title
@@ -301,12 +296,10 @@ if Menu and Menu.ModifyMenu and Menu.GetManager then
         end
         description:AddMenuAcquiredCallback(function(frame)
             contextMenu = frame
-            questContextMenu = frame
             Attach(frame)
         end)
         description:AddMenuReleasedCallback(function(frame)
             Detach(frame)
-            if questContextMenu == frame then questContextMenu = nil end
             contextMenu = nil
         end)
     end)
