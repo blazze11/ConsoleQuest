@@ -143,8 +143,17 @@ local questActions
 local focusedTrackerTitle
 local focusedTitleColor = "|cff8adfff"
 
+local function GetDisplayedFocusId()
+    local id = compat.GetSuperTrackedQuestID and compat.GetSuperTrackedQuestID()
+    if not (issecretvalue and issecretvalue(id)) and type(id) == "number" and id > 0 then
+        return id
+    end
+    local character = Questie.db and Questie.db.char
+    return character and character.TrackerFocus
+end
+
 local function UpdateFocusedTrackerTitle()
-    local focusId = Questie.db.char.TrackerFocus
+    local focusId = GetDisplayedFocusId()
     local target
     if focusId and lines.ForEachQuestTitleLine then
         lines.ForEachQuestTitleLine(function(line)
@@ -272,7 +281,7 @@ local function GetFocusTarget(entry)
 end
 
 local function GetTrackedFocusId()
-    local id = Questie.db.char.TrackerFocus
+    local id = GetDisplayedFocusId()
     if type(id) == "number" and tracker.IsTrackedByQuestie(id) and data.ContainsQuest(id) then return id end
 end
 
@@ -622,12 +631,14 @@ if type(lines.HideUnusedLines) == "function" then
     end)
 end
 
+local function OnQuestFocusChanged()
+    UpdateFocusedTrackerTitle()
+    RefreshAfterLayout()
+end
+
 for _, method in ipairs({"FocusQuest", "UnFocus"}) do
     if type(utils[method]) == "function" then
-        hooksecurefunc(utils, method, function()
-            UpdateFocusedTrackerTitle()
-            RefreshAfterLayout()
-        end)
+        hooksecurefunc(utils, method, OnQuestFocusChanged)
     end
 end
 
@@ -1207,6 +1218,7 @@ end
 
 panel:RegisterEvent("PLAYER_REGEN_DISABLED")
 panel:RegisterEvent("PLAYER_REGEN_ENABLED")
+panel:RegisterEvent("SUPER_TRACKING_CHANGED")
 if addon.RequestQuestPreview then panel:RegisterEvent("QUEST_DATA_LOAD_RESULT") end
 panel:SetScript("OnEvent", function(self, event, id)
     if event == "PLAYER_REGEN_DISABLED" then
@@ -1223,6 +1235,8 @@ panel:SetScript("OnEvent", function(self, event, id)
         end)
     elseif event == "QUEST_DATA_LOAD_RESULT" and self:IsShown() and id == previewId then
         RefreshAfterLayout()
+    elseif event == "SUPER_TRACKING_CHANGED" then
+        OnQuestFocusChanged()
     end
 end)
 
