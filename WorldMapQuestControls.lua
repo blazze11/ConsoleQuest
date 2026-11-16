@@ -1,0 +1,102 @@
+local map = WorldMapFrame
+if not (map and ConsolePort and ConsolePort.GetCursorNode and ConsolePort.SetCursorNodeIfActive) then return end
+
+local function GetQuestLog()
+    return map.QuestLog or QuestMapFrame
+end
+
+local function IsWithin(frame, ancestor)
+    while frame do
+        if frame == ancestor then return true end
+        frame = frame:GetParent()
+    end
+    return false
+end
+
+local function CanUseCursor()
+    return map:IsShown() and ConsolePort:IsCursorActive() and not InCombatLockdown()
+end
+
+local function RestoreQuestCursor(list, questId)
+    if not questId then return end
+    C_Timer.After(0, function()
+        if not (CanUseCursor() and list:IsVisible() and list.titleFramePool) then return end
+        if Menu and Menu.GetManager and Menu.GetManager():GetOpenMenu() then return end
+        -- The quest log can redraw and recycle the originating button while it is hidden.
+        for row in list.titleFramePool:EnumerateActive() do
+            if row.questID == questId and row:IsVisible() then
+                ConsolePort:SetCursorNodeIfActive(row, true)
+                return
+            end
+        end
+    end)
+end
+
+local configuredDetails
+local function SetupQuestDetails()
+    local log = GetQuestLog()
+    local list = log and log.QuestsFrame and log.QuestsFrame.ScrollFrame
+    local details = log and log.DetailsFrame
+    local back = details and details.BackFrame and details.BackFrame.BackButton
+    if not (list and back) or configuredDetails == details then return end
+    configuredDetails = details
+
+    -- ConsolePort binds its cancel button to the nearest ancestor's CloseButton.
+    -- Use the native Back button so ConsolePort can click it through its usual secure binding.
+    if not details.CloseButton then details.CloseButton = back end
+    details:HookScript("OnShow", function(self)
+        local node = ConsolePort:GetCursorNode()
+        if not (CanUseCursor() and IsWithin(node, list)) then return end
+        local questId = self.questID
+        C_Timer.After(0, function()
+            if CanUseCursor() and self:IsVisible() and self.questID == questId
+                and not IsWithin(ConsolePort:GetCursorNode(), self) then
+                ConsolePort:SetCursorNodeIfActive(back, true)
+            end
+        end)
+    end)
+    details:HookScript("OnHide", function(self)
+        if CanUseCursor() and IsWithin(ConsolePort:GetCursorNode(), self) then
+            RestoreQuestCursor(list, self.questID)
+        end
+    end)
+end
+
+map:HookScript("OnShow", SetupQuestDetails)
+SetupQuestDetails()
+
+if Menu and Menu.ModifyMenu and Menu.GetManager then
+    Menu.ModifyMenu("MENU_QUEST_MAP_LOG_TITLE", function(owner, description)
+        local log = GetQuestLog()
+        local list = log and log.QuestsFrame and log.QuestsFrame.ScrollFrame
+        if not (list and owner and owner.questID and IsWithin(owner, list)) then return end
+
+        local questId = owner.questID
+        local contextMenu
+        local function Cancel()
+            if CanUseCursor() and contextMenu and Menu.GetManager():GetOpenMenu() == contextMenu then
+                contextMenu:Close()
+                RestoreQuestCursor(list, questId)
+            end
+        end
+        local function Attach(frame)
+            if not frame.OnCancelClick then frame.OnCancelClick = Cancel end
+        end
+        local function Detach(frame)
+            if frame.OnCancelClick == Cancel then frame.OnCancelClick = nil end
+        end
+
+        for _, element in description:EnumerateElementDescriptions() do
+            element:AddInitializer(Attach)
+            element:AddResetter(Detach)
+        end
+        description:AddMenuAcquiredCallback(function(frame)
+            contextMenu = frame
+            Attach(frame)
+        end)
+        description:AddMenuReleasedCallback(function(frame)
+            Detach(frame)
+            contextMenu = nil
+        end)
+    end)
+end
