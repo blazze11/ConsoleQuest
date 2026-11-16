@@ -6,6 +6,11 @@ local function GetQuestLog()
     return map.QuestLog or QuestMapFrame
 end
 
+local function GetQuestList()
+    local log = GetQuestLog()
+    return log and log.QuestsFrame and log.QuestsFrame.ScrollFrame
+end
+
 local function IsWithin(frame, ancestor)
     while frame do
         if frame == ancestor then return true end
@@ -40,7 +45,7 @@ local function UpdateHint()
     local text
     local log = GetQuestLog()
     if CanUseCursor() and log and log:IsVisible() and not (GameMenuFrame and GameMenuFrame:IsShown()) then
-        local list = log.QuestsFrame and log.QuestsFrame.ScrollFrame
+        local list = GetQuestList()
         local openMenu = Menu and Menu.GetManager and Menu.GetManager():GetOpenMenu()
         local details = log.DetailsFrame
         if openMenu then
@@ -50,7 +55,9 @@ local function UpdateHint()
         elseif details and details:IsVisible() and IsWithin(ConsolePort:GetCursorNode(), details) then
             text = GetCursorHint("UICursorCancel", "PAD2", "B", "Back to quest list")
         elseif list and list:IsVisible() then
-            text = GetCursorHint("UICursorRightClick", "PAD3", "X", "Quest menu > Controller Quest Details")
+            local shortcut = GetCursorHint("UICursorSpecial", "PAD4", "Y", "Controller Quest Details")
+            local menu = GetCursorHint("UICursorRightClick", "PAD3", "X", "Quest menu")
+            text = shortcut and menu and (shortcut .. "    " .. menu) or shortcut or menu
         end
     end
     if text and hintText:GetText() ~= text then
@@ -106,10 +113,34 @@ local function OpenControllerQuestDetails(list, questId, name)
     end)
 end
 
+local function OpenSelectedQuestDetails(row)
+    local list = GetQuestList()
+    if not (CanUseCursor() and list and row.questID and row:IsVisible() and IsWithin(row, list)) then return end
+    if Menu and Menu.GetManager and Menu.GetManager():GetOpenMenu() then return end
+    OpenControllerQuestDetails(list, row.questID, row.info and row.info.title)
+end
+
+local function AddQuestRowShortcuts()
+    local list = GetQuestList()
+    if not (list and list.titleFramePool) then return end
+    for row in list.titleFramePool:EnumerateActive() do
+        if not (row.OnSpecialClick or row:GetAttribute("nodespecialclick")) then
+            row.OnSpecialClick = OpenSelectedQuestDetails
+        end
+    end
+end
+
 local configuredDetails
+local hookedQuestList
 local function SetupQuestDetails()
+    if not hookedQuestList and type(QuestLogQuests_Update) == "function" then
+        hooksecurefunc("QuestLogQuests_Update", AddQuestRowShortcuts)
+        hookedQuestList = true
+    end
+    AddQuestRowShortcuts()
+
     local log = GetQuestLog()
-    local list = log and log.QuestsFrame and log.QuestsFrame.ScrollFrame
+    local list = GetQuestList()
     local details = log and log.DetailsFrame
     local back = details and details.BackFrame and details.BackFrame.BackButton
     if not (list and back) or configuredDetails == details then return end
@@ -141,8 +172,7 @@ SetupQuestDetails()
 
 if Menu and Menu.ModifyMenu and Menu.GetManager then
     Menu.ModifyMenu("MENU_QUEST_MAP_LOG_TITLE", function(owner, description)
-        local log = GetQuestLog()
-        local list = log and log.QuestsFrame and log.QuestsFrame.ScrollFrame
+        local list = GetQuestList()
         if not (list and owner and owner.questID and IsWithin(owner, list)) then return end
 
         local questId = owner.questID
