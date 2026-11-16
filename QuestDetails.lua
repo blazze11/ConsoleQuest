@@ -291,6 +291,7 @@ local function HideRewardInspection()
         line.right:SetText("")
     end
     inspection.price:SetText("")
+    inspection.rewards, inspection.position = nil, nil
     inspection.view:Hide()
 end
 
@@ -305,7 +306,6 @@ local function CreateRewardInspection()
     icon:SetSize(34, 34)
     local heading = view:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     heading:SetPoint("LEFT", icon, "RIGHT", 10, 0)
-    heading:SetText("Quest reward")
     local price = view:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     price:SetPoint("BOTTOMLEFT", 20, 36)
     price:SetTextColor(1, 0.82, 0.45)
@@ -320,7 +320,7 @@ local function CreateRewardInspection()
     body:SetSize(detailContentWidth, 1)
     pane:SetScrollChild(body)
     return {
-        view = view, icon = icon, price = price, compareHint = compareHint,
+        view = view, icon = icon, heading = heading, price = price, compareHint = compareHint,
         pane = pane, bar = bar, body = body, lines = {},
     }
 end
@@ -453,6 +453,8 @@ local function ShowReward(row)
         priceText = "Vendor price unavailable"
     end
     if inspection then
+        local count = #inspection.rewards
+        inspection.heading:SetText(count > 1 and ("Quest reward   %d / %d"):format(inspection.position, count) or "Quest reward")
         inspection.price:SetText(priceText)
         inspection.icon:SetTexture(item.icon or 134400)
         if not link and item.itemId then
@@ -648,8 +650,9 @@ function card:UpdateKeyHint()
         local row = self.focused
         local action = row and (row.reward and "Inspect item" or row.quest and "Open quest")
         local pane = inspecting and rewardInspection.pane or scroll
+        local hasChoices = inspecting and #rewardInspection.rewards > 1 or not inspecting and #focusRows > 0
         local navigation, actions = self.hint(action, inspecting, destination,
-            pane:GetVerticalScrollRange() > 0, #focusRows > 0)
+            pane:GetVerticalScrollRange() > 0, hasChoices)
         navigationHint:SetText(navigation)
         keyHint:SetText(actions)
     end
@@ -733,8 +736,24 @@ local function SelectionTarget(current, step)
     end
 end
 
+local function InspectReward(self, position)
+    local inspection = rewardInspection
+    local row = inspection.rewards[position]
+    inspection.position = position
+    self.inspectedKey, self.itemRequested = row.key, nil
+    self.focused, self.focusKey = row, row.key
+    inspection.pane:SetVerticalScroll(0)
+    ShowReward(row)
+end
+
 function card:MoveSelection(step)
-    if self.inspectedKey then return end
+    if self.inspectedKey then
+        local count = #rewardInspection.rewards
+        if count > 1 then
+            InspectReward(self, (rewardInspection.position - 1 + step) % count + 1)
+        end
+        return
+    end
     local target = SelectionTarget(self.focused, step)
     if target then
         self:ScrollToRow(target)
@@ -828,9 +847,15 @@ function card:Activate()
         HideReward()
         rewardInspection = rewardInspection or CreateRewardInspection()
         rewardInspection.questPosition = scroll:GetVerticalScroll()
-        rewardInspection.pane:SetVerticalScroll(0)
-        self.inspectedKey = row.key
-        ShowReward(row)
+        local rewards, position = {}, nil
+        for _, candidate in ipairs(focusRows) do
+            if candidate.reward then
+                rewards[#rewards + 1] = candidate
+                if candidate == row then position = #rewards end
+            end
+        end
+        rewardInspection.rewards = rewards
+        InspectReward(self, position)
     elseif row.quest then
         self.history[#self.history + 1] = {
             id = self.questId, name = self.questName, focus = row.key, scroll = scroll:GetVerticalScroll(),

@@ -402,8 +402,11 @@ end
 
 local function DetailsHint(action, inspecting, destination, canScroll, hasChoices)
     if inspecting then
-        local back = ControlPrompt("PAD2", "B", "Back to quest")
-        return "", canScroll and (ControlPrompt("DIRPADVERTICAL", "↑↓", "Scroll") .. "    " .. back) or back
+        local controls = {}
+        if hasChoices then controls[#controls + 1] = ControlPrompt("DIRPADHORIZONTAL", "←→", "Rewards") end
+        if canScroll then controls[#controls + 1] = ControlPrompt("DIRPADVERTICAL", "↑↓", "Scroll") end
+        controls[#controls + 1] = ControlPrompt("PAD2", "B", "Back to quest")
+        return "", table.concat(controls, "    ")
     end
     local navigation, actions = {}, {}
     if canScroll and hasChoices then
