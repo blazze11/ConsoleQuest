@@ -1194,10 +1194,25 @@ panel:SetScript("OnHide", function(self)
     end
 end)
 
+local function AnchorMapPanel(map)
+    local gap = 12
+    local mapScale, screenScale = map:GetEffectiveScale(), UIParent:GetEffectiveScale()
+    local neededWidth = (panelWidth + gap) * panel:GetEffectiveScale()
+    local left, right = map:GetLeft(), map:GetRight()
+    local screenLeft, screenRight = UIParent:GetLeft(), UIParent:GetRight()
+    panel:ClearAllPoints()
+    if not (right and screenRight) or screenRight * screenScale - right * mapScale >= neededWidth then
+        panel:SetPoint("TOPLEFT", map, "TOPRIGHT", gap, 0)
+    elseif left and screenLeft and left * mapScale - screenLeft * screenScale >= neededWidth then
+        panel:SetPoint("TOPRIGHT", map, "TOPLEFT", -gap, 0)
+    else
+        panel:SetPoint("TOPRIGHT", map.ScrollContainer or map, "TOPRIGHT", -gap, -gap)
+    end
+end
+
 local function ShowControllerPanel(map)
     if map then
-        panel:ClearAllPoints()
-        panel:SetPoint("TOPRIGHT", map.ScrollContainer or map, "TOPRIGHT", -12, -12)
+        AnchorMapPanel(map)
     else
         AnchorTrackerPanel()
     end
