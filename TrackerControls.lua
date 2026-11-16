@@ -135,6 +135,7 @@ local requestedPreviews = {}
 local displayedTrackerSort
 local questActions
 local focusedTrackerTitle
+local focusedTitleColor = "|cff8adfff"
 
 local function UpdateFocusedTrackerTitle()
     local focusId = Questie.db.char.TrackerFocus
@@ -156,8 +157,8 @@ local function UpdateFocusedTrackerTitle()
     local text = target and target.label:GetText()
     if not text then return end
     -- Replace only the title color so Questie's inline completion and failure colors survive.
-    local tinted, replacements = text:gsub("^|c%x%x%x%x%x%x%x%x", "|cffc4a5ff", 1)
-    if replacements == 0 then tinted = "|cffc4a5ff" .. text .. "|r" end
+    local tinted, replacements = text:gsub("^|c%x%x%x%x%x%x%x%x", focusedTitleColor, 1)
+    if replacements == 0 then tinted = focusedTitleColor .. text .. "|r" end
     focusedTrackerTitle = {line = target, id = focusId, text = text, tinted = tinted}
     target.label:SetText(tinted)
 end
