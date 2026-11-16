@@ -15,6 +15,8 @@ local compat = QuestieLoader:ImportModule("QuestieCompat")
 local mapEligibility = QuestieLoader:ImportModule("TrackerMapEligibility")
 local distance = QuestieLoader:ImportModule("DistanceUtils")
 local zones = QuestieLoader:ImportModule("ZoneDB")
+local questCache = QuestieLoader:ImportModule("QuestLogCache")
+local questieQuest = QuestieLoader:ImportModule("QuestieQuest")
 local showOnMapBinding = "QUESTIE_CONTROLLER_SHOW_QUEST_ON_MAP"
 
 local sorts = {
@@ -670,6 +672,81 @@ local function ChangeFocus(entry)
     RefreshAfterLayout()
 end
 
+local progressSnapshots = {}
+local pendingAutoFocus, autoFocusScheduled
+local canAutoFocus = questCache and questCache.CheckForChanges and questCache.questLog_DO_NOT_MODIFY
+    and utils.FocusQuest and questieQuest and questieQuest.ToggleQuestNotes
+
+local function HasQuestProgress(previous, current)
+    if not previous or previous == current then return false end
+    if previous.isComplete ~= 1 and current.isComplete == 1 then return true end
+    for index, objective in pairs(current.objectives) do
+        local old = previous.objectives[index]
+        -- Questie can normalize display counts on completion. Compare the raw progress instead.
+        if old and old.type == objective.type and not old.raw_finished
+            and (objective.raw_finished or (objective.raw_numFulfilled or 0) > (old.raw_numFulfilled or 0)) then
+            return true
+        end
+    end
+    return false
+end
+
+local function IsTrackedQuest(id)
+    return data.ContainsQuest(id) and tracker.IsTrackedByQuestie(id)
+end
+
+local function ScheduleAutoFocus()
+    if not pendingAutoFocus or autoFocusScheduled or InCombatLockdown() then return end
+    autoFocusScheduled = true
+    C_Timer.After(0, function()
+        autoFocusScheduled = nil
+        if InCombatLockdown() then return end
+        local candidates = pendingAutoFocus
+        pendingAutoFocus = nil
+        if not candidates or not Settings().autoFocusOnProgress then return end
+
+        local current = GetDisplayedFocusId()
+        for _, id in ipairs(candidates) do
+            if id == current and IsTrackedQuest(id) then return end
+        end
+        table.sort(candidates)
+        for _, id in ipairs(candidates) do
+            if IsTrackedQuest(id) and utils:FocusQuest(id) then
+                questieQuest.ToggleQuestNotes(false)
+                tracker:Update()
+                return
+            end
+        end
+    end)
+end
+
+local function ScanQuestProgress(seed)
+    local nextSnapshots, candidates = {}, {}
+    -- Cache entries are replaced on progress. Keep references and read only Questie's raw fields.
+    for id, quest in pairs(questCache.questLog_DO_NOT_MODIFY) do
+        nextSnapshots[id] = quest
+        if not seed and HasQuestProgress(progressSnapshots[id], quest) and IsTrackedQuest(id) then
+            candidates[#candidates + 1] = id
+        end
+    end
+    progressSnapshots = nextSnapshots
+    if #candidates > 0 then
+        pendingAutoFocus = candidates
+        ScheduleAutoFocus()
+    end
+end
+
+if canAutoFocus then
+    hooksecurefunc(questCache, "CheckForChanges", function()
+        if Settings().autoFocusOnProgress then ScanQuestProgress() end
+    end)
+    if questCache.RemoveQuest then
+        hooksecurefunc(questCache, "RemoveQuest", function(id)
+            progressSnapshots[id] = nil
+        end)
+    end
+end
+
 local function ChangeExpansion(entry)
     local button = GetExpansionButton(entry)
     if not button then
@@ -1288,6 +1365,7 @@ panel:RegisterEvent("PLAYER_REGEN_ENABLED")
 panel:RegisterEvent("SUPER_TRACKING_CHANGED")
 if addon.RequestQuestPreview then panel:RegisterEvent("QUEST_DATA_LOAD_RESULT") end
 panel:SetScript("OnEvent", function(self, event, id)
+    if event == "PLAYER_REGEN_ENABLED" then ScheduleAutoFocus() end
     if event == "PLAYER_REGEN_DISABLED" then
         CloseForCombat()
     elseif event == "PLAYER_REGEN_ENABLED" and resumeState and not resumeTimer then
@@ -1331,6 +1409,22 @@ end
 SLASH_QUESTIECONTROLLERTRACKER1 = "/qct"
 SlashCmdList.QUESTIECONTROLLERTRACKER = function(message)
     local command = message:match("^%s*(%S+)%s*$")
+    if command == "autofocus" then
+        if not canAutoFocus then
+            print("Questie Controller Details: Auto-focus on progress requires a compatible Questie version.")
+            return
+        end
+        local settings = Settings()
+        settings.autoFocusOnProgress = not settings.autoFocusOnProgress
+        pendingAutoFocus = nil
+        if settings.autoFocusOnProgress then
+            ScanQuestProgress(true)
+        else
+            progressSnapshots = {}
+        end
+        print("Questie Controller Details: Auto-focus on progress " .. (settings.autoFocusOnProgress and "enabled." or "disabled."))
+        return
+    end
     if command ~= "resume" and command ~= "position" then
         QuestieControllerDetails_ToggleTracker()
         return
