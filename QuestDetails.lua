@@ -1,0 +1,911 @@
+local _, addon = ...
+
+local db = QuestieLoader:ImportModule("QuestieDB")
+local questLib = QuestieLoader:ImportModule("QuestieLib")
+local corrections = QuestieLoader:ImportModule("QuestieCorrections")
+local data = QuestieLoader:ImportModule("TrackerData")
+local utils = QuestieLoader:ImportModule("TrackerUtils")
+local xpData = QuestieLoader:ImportModule("QuestXP")
+local compat = QuestieLoader:ImportModule("QuestieCompat")
+local log = C_QuestLog or {}
+local rewardDataAvailable = HaveQuestRewardData or HaveQuestData or log.HaveQuestData
+local coinText = GetCoinTextureString or (C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString)
+local itemInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+
+local function Read(api, ...)
+    if api then
+        local ok, value, texture, count, quality, _, itemId = pcall(api, ...)
+        if ok and not (issecretvalue and issecretvalue(value)) then
+            return value, texture, count, quality, itemId
+        end
+    end
+end
+
+function addon.GetFollowUps(questId)
+    local query = db.QueryQuestSingle
+    if not (query and questLib.GetColoredQuestName and query(questId, "name")) then
+        return {}, "Questie has no chain data for this quest"
+    end
+
+    local list, seen = {}, {[questId] = true}
+    local id = query(questId, "nextQuestInChain")
+    while type(id) == "number" and id > 0 and not seen[id] do
+        if (corrections.hiddenQuests and corrections.hiddenQuests[id]) or not query(id, "name") then
+            break
+        end
+        seen[id] = true
+        list[#list + 1] = {id = id, text = questLib:GetColoredQuestName(id, true, false)}
+        id = query(id, "nextQuestInChain")
+    end
+    return list, "No follow-ups listed by Questie"
+end
+
+local function ZoneName(id, quest)
+    if quest and quest.zoneName then
+        return quest.zoneName
+    end
+    local zone = (quest and quest.zoneOrSort) or Read(db.QueryQuestSingle, id, "zoneOrSort")
+    if type(zone) == "number" and zone > 0 and utils.GetZoneNameByID then
+        return utils:GetZoneNameByID(zone)
+    end
+    local mapId = Read(compat.GetQuestUiMapID, id)
+    local map = mapId and C_Map and C_Map.GetMapInfo(mapId)
+    if map then
+        return map.name
+    end
+    if type(zone) == "number" and zone < 0 and utils.GetCategoryNameByID then
+        return utils:GetCategoryNameByID(zone)
+    end
+end
+
+local function Objectives(id, quest)
+    local list = {}
+    for _, objective in ipairs(quest and quest.Objectives or {}) do
+        if type(objective.Description) == "string" and objective.Description ~= "" then
+            local color = objective.Completed and "|cff79ca91" or "|cfff2e8d5"
+            list[#list + 1] = color .. objective.Description .. "|r"
+        end
+    end
+    if #list == 0 then
+        local native = Read(log.GetQuestObjectives, id)
+        for _, objective in ipairs(type(native) == "table" and native or {}) do
+            if type(objective.text) == "string" and objective.text ~= "" then
+                list[#list + 1] = objective.text
+            end
+        end
+    end
+    if #list == 0 then
+        local stored = Read(db.QueryQuestSingle, id, "objectivesText")
+        if type(stored) == "string" and stored ~= "" then
+            list[1] = stored
+        elseif type(stored) == "table" then
+            for _, text in ipairs(stored) do
+                if type(text) == "string" and text ~= "" then
+                    list[#list + 1] = text
+                end
+            end
+        end
+    end
+    return #list > 0 and table.concat(list, "\n\n") or "No objective text available"
+end
+
+local function ItemRewards(kind, countAPI, infoAPI, id)
+    local items = {}
+    local count = tonumber(Read(countAPI, id)) or 0
+    for i = 1, count do
+        local name, icon, amount, quality, itemId = Read(infoAPI, i, id)
+        itemId = type(itemId) == "number" and itemId > 0 and itemId or nil
+        if (not name or name == "") and itemId then
+            name = Read(C_Item and C_Item.GetItemNameByID, itemId) or "Item #" .. itemId
+        end
+        if type(name) == "string" and name ~= "" then
+            local color = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+            if color and color.hex then
+                name = color.hex .. name .. "|r"
+            end
+            if type(amount) == "number" and amount > 1 then
+                name = name .. "   ×" .. amount
+            end
+            items[#items + 1] = {name = name, icon = icon, itemId = itemId, slot = i, kind = kind}
+        end
+    end
+    return items
+end
+
+local function Rewards(id, loaded)
+    local fixed = ItemRewards("reward", GetNumQuestLogRewards, GetQuestLogRewardInfo, id)
+    local choices = ItemRewards("choice", GetNumQuestLogChoices, GetQuestLogChoiceInfo, id)
+    local currencyAPI = (C_QuestInfoSystem and C_QuestInfoSystem.GetQuestRewardCurrencies) or log.GetQuestRewardCurrencies
+    local currencies = Read(currencyAPI, id)
+    for _, currency in ipairs(type(currencies) == "table" and currencies or {}) do
+        if currency.name and currency.totalRewardAmount then
+            fixed[#fixed + 1] = {name = currency.name .. "   ×" .. currency.totalRewardAmount, icon = currency.texture}
+        end
+    end
+    local xp = Read(GetQuestLogRewardXP, id)
+    local estimated
+    if (not loaded or xp == nil) and (xp == nil or xp == 0) and xpData.GetQuestLogRewardXP then
+        xp = xpData:GetQuestLogRewardXP(id, false)
+        estimated = true
+    end
+    local money = Read(GetQuestLogRewardMoney, id)
+    local summary = {}
+    if type(xp) == "number" and xp > 0 then
+        summary[#summary + 1] = (BreakUpLargeNumbers and BreakUpLargeNumbers(xp) or tostring(xp))
+            .. (estimated and " XP (estimate)" or " XP")
+    end
+    if type(money) == "number" and money > 0 and coinText then
+        summary[#summary + 1] = coinText(money)
+    end
+    return summary, fixed, choices
+end
+
+function addon.GetQuestPreview(id)
+    local quest = data.GetQuest and data.GetQuest(id)
+    local loaded = Read(rewardDataAvailable, id) == true
+    local summary, fixed, choices = Rewards(id, loaded)
+    local items = {}
+    for _, reward in ipairs(fixed) do items[#items + 1] = reward.name end
+    for _, choice in ipairs(choices) do items[#items + 1] = choice.name end
+    for i = 1, math.min(3, #items) do
+        local more = i == 3 and #items > 3 and ("  ·  +" .. (#items - 3) .. " more") or ""
+        summary[#summary + 1] = items[i] .. more
+    end
+    return ZoneName(id, quest) or "Zone unavailable",
+        Objectives(id, quest):gsub("\n%s*\n", "\n"), table.concat(summary, "\n"), loaded
+end
+
+addon.RequestQuestPreview = log.RequestLoadQuestByID
+
+addon.QuestPanelWidth = 404
+
+function addon.StyleQuestPanel(frame, headerHeight, footerHeight)
+    frame:SetBackdrop({
+        bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        edgeSize = 14,
+        insets = {left = 3, right = 3, top = 3, bottom = 3},
+    })
+    frame:SetBackdropColor(0.065, 0.047, 0.03, 0.96)
+    frame:SetBackdropBorderColor(0.62, 0.43, 0.24, 0.95)
+
+    local header = frame:CreateTexture(nil, "BORDER")
+    header:SetPoint("TOPLEFT", 4, -4)
+    header:SetPoint("TOPRIGHT", -4, -4)
+    header:SetHeight(headerHeight)
+    header:SetColorTexture(1, 1, 1)
+    header:SetGradient("VERTICAL", CreateColor(0.14, 0.09, 0.05, 0), CreateColor(0.24, 0.16, 0.09, 0.78))
+
+    local footerRule = frame:CreateTexture(nil, "BORDER")
+    footerRule:SetPoint("BOTTOMLEFT", 17, footerHeight)
+    footerRule:SetPoint("BOTTOMRIGHT", -17, footerHeight)
+    footerRule:SetHeight(1)
+    footerRule:SetColorTexture(0.65, 0.48, 0.26, 0.42)
+end
+
+function addon.CreateQuestPanelCloseButton(frame, onClick)
+    local button = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
+    button:SetSize(22, 22)
+    button:SetPoint("TOPRIGHT", -3, -2)
+    button:SetScript("OnClick", onClick)
+end
+
+local card = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+local detailTop, detailBottom, detailContentWidth = 87, 65, 351
+addon.QuestDetails = card
+card:SetSize(addon.QuestPanelWidth, 368)
+card:SetFrameStrata("FULLSCREEN_DIALOG")
+card:SetClampedToScreen(true)
+card:EnableMouse(true)
+addon.StyleQuestPanel(card, 82, 60)
+card:Hide()
+
+local nameText = card:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+nameText:SetPoint("TOPLEFT", 20, -16)
+nameText:SetPoint("TOPRIGHT", -34, -16)
+nameText:SetJustifyH("LEFT")
+nameText:SetMaxLines(2)
+local zone = card:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+zone:SetPoint("TOPLEFT", 20, -58)
+zone:SetWidth(238)
+zone:SetJustifyH("LEFT")
+zone:SetMaxLines(1)
+zone:SetTextColor(0.85, 0.73, 0.52)
+addon.CreateQuestPanelCloseButton(card, function() card:Back() end)
+
+local modernButton, textToggle = pcall(CreateFrame, "Button", nil, card, "SharedButtonSmallTemplate")
+if not modernButton or not textToggle then
+    textToggle = CreateFrame("Button", nil, card, "UIPanelButtonTemplate")
+end
+textToggle:SetSize(116, 22)
+textToggle:SetPoint("TOPRIGHT", -20, -52)
+textToggle:SetScript("OnClick", function() card:ToggleQuestText() end)
+
+local navigationHint = card:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+navigationHint:SetPoint("BOTTOM", 0, 34)
+local keyHint = card:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+keyHint:SetPoint("BOTTOM", 0, 9)
+
+local function CreateDetailScroll(parent)
+    if ScrollUtil and ScrollUtil.InitScrollFrameWithScrollBar then
+        local ok, bar = pcall(CreateFrame, "EventFrame", nil, parent, "MinimalScrollBar")
+        if ok and bar then
+            -- ScrollFrameTemplate adds its own scrollbar on some clients.
+            local frame = CreateFrame("ScrollFrame", nil, parent)
+            bar:SetPoint("TOPLEFT", frame, "TOPRIGHT", 8, -2)
+            bar:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", 8, 2)
+            if pcall(ScrollUtil.InitScrollFrameWithScrollBar, frame, bar) then
+                frame:EnableMouseWheel(true)
+                if frame.SetPanExtent then frame:SetPanExtent(36) end
+                bar:Hide()
+                frame:HookScript("OnScrollRangeChanged", function(_, _, height)
+                    bar:SetShown(frame:IsShown() and height > 0)
+                end)
+                return frame, bar
+            end
+            frame:Hide()
+            bar:Hide()
+        end
+    end
+    return CreateFrame("ScrollFrame", nil, parent, "UIPanelScrollFrameTemplate")
+end
+
+local scroll, scrollBar = CreateDetailScroll(card)
+scroll:SetPoint("TOPLEFT", 20, -detailTop)
+scroll:SetPoint("BOTTOMRIGHT", -33, detailBottom)
+local content = CreateFrame("Frame", nil, scroll)
+content:SetSize(detailContentWidth, 1)
+scroll:SetScrollChild(content)
+
+local rows, focusRows = {}, {}
+local rewardTooltip
+local rewardTextSource
+local rewardInspection
+
+local function BlizzardQuestText(id)
+    local index = Read(compat.GetQuestLogIndexByID or log.GetLogIndexForQuestID, id)
+    local description, objectives
+    if type(index) == "number" and index > 0 then
+        description, objectives = Read(GetQuestLogQuestText, index)
+    elseif type(GetQuestID) == "function" and QuestFrame and QuestFrame:IsShown() and Read(GetQuestID) == id then
+        description, objectives = Read(GetQuestText), Read(GetObjectiveText)
+    end
+    if issecretvalue and issecretvalue(objectives) then objectives = nil end
+    description = type(description) == "string" and description:find("%S") and description or nil
+    objectives = type(objectives) == "string" and objectives:find("%S") and objectives or nil
+    return description, objectives
+end
+
+local function HideReward()
+    if rewardTooltip then
+        rewardTooltip:ClearLines()
+        rewardTooltip:Hide()
+    end
+end
+
+local function HideRewardInspection()
+    local inspection = rewardInspection
+    if not inspection or not inspection.view:IsShown() then return end
+    for _, line in ipairs(inspection.lines) do
+        line.left:SetText("")
+        line.right:SetText("")
+    end
+    inspection.price:SetText("")
+    inspection.view:Hide()
+end
+
+local rewardTop = 66
+local rewardTextSourceName = "QuestieControllerDetailsRewardTextSource"
+
+local function CreateRewardInspection()
+    local view = CreateFrame("Frame", nil, card)
+    view:SetAllPoints()
+    local icon = view:CreateTexture(nil, "ARTWORK")
+    icon:SetPoint("TOPLEFT", 20, -18)
+    icon:SetSize(34, 34)
+    local heading = view:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    heading:SetPoint("LEFT", icon, "RIGHT", 10, 0)
+    heading:SetText("Quest reward")
+    local price = view:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    price:SetPoint("BOTTOMLEFT", 20, 36)
+    price:SetTextColor(1, 0.82, 0.45)
+    local compareHint = view:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    compareHint:SetPoint("TOPRIGHT", -33, -29)
+    compareHint:SetText("Hold Shift to compare")
+
+    local pane, bar = CreateDetailScroll(view)
+    pane:SetPoint("TOPLEFT", 20, -rewardTop)
+    pane:SetPoint("BOTTOMRIGHT", -33, detailBottom)
+    local body = CreateFrame("Frame", nil, pane)
+    body:SetSize(detailContentWidth, 1)
+    pane:SetScrollChild(body)
+    return {
+        view = view, icon = icon, price = price, compareHint = compareHint,
+        pane = pane, bar = bar, body = body, lines = {},
+    }
+end
+
+local function CopyTooltipText(target, source)
+    local value = source and source:IsShown() and Read(source.GetText, source)
+    local hasText = type(value) == "string" and value ~= ""
+    target:SetText(hasText and value or "")
+    if hasText then
+        target:SetTextColor(source:GetTextColor())
+    else
+        target:SetTextColor(1, 1, 1)
+    end
+    return hasText
+end
+
+local function RenderRewardText(inspection, tip, item)
+    local y = 0
+    local count = math.max(1, tip:NumLines())
+    for i = 1, count do
+        local line = inspection.lines[i]
+        if not line then
+            local left = inspection.body:CreateFontString(nil, "ARTWORK", i == 1 and "GameFontNormalLarge" or "GameFontHighlight")
+            left:SetJustifyH("LEFT")
+            local right = inspection.body:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+            right:SetJustifyH("RIGHT")
+            line = {left = left, right = right}
+            inspection.lines[i] = line
+        end
+        local hasLeft = CopyTooltipText(line.left, _G[rewardTextSourceName .. "TextLeft" .. i])
+        local hasRight = CopyTooltipText(line.right, _G[rewardTextSourceName .. "TextRight" .. i])
+        if i == 1 and not hasLeft then line.left:SetText(item.name) end
+
+        line.left:SetPoint("TOPLEFT", inspection.body, "TOPLEFT", 0, -y)
+        line.right:SetPoint("TOPRIGHT", inspection.body, "TOPRIGHT", 0, -y)
+        local rightWidth = hasRight and math.min(150, math.ceil(line.right:GetUnboundedStringWidth())) or 0
+        line.right:SetWidth(math.max(1, rightWidth))
+        line.left:SetWidth(hasRight and detailContentWidth - rightWidth - 12 or detailContentWidth)
+        line.left:Show()
+        line.right:SetShown(hasRight)
+        local height = math.max(line.left:GetStringHeight(), hasRight and line.right:GetStringHeight() or 0)
+        y = y + (height > 0 and math.ceil(height) + 3 or 6)
+    end
+    for i = count + 1, #inspection.lines do
+        inspection.lines[i].left:Hide()
+        inspection.lines[i].right:Hide()
+    end
+    inspection.body:SetHeight(math.max(1, y))
+end
+
+local function AddRewardComparison(tip, reward, comparison)
+    local function EquippedName(equipped)
+        return Read(C_Item and C_Item.GetItemNameByID, equipped.guid or equipped.hyperlink) or "equipped item"
+    end
+
+    local function AddEquipped(equipped, secondHand)
+        local name = EquippedName(equipped)
+        if secondHand then name = name .. " + " .. EquippedName(secondHand) end
+        tip:AddLine(" ")
+        tip:AddLine("Compared with " .. name, 1, 0.82, 0.45)
+        local differences = Read(C_TooltipComparison.GetItemComparisonDelta, reward, equipped, secondHand, false)
+        if type(differences) ~= "table" then
+            tip:AddLine("Stat differences unavailable")
+        elseif #differences == 0 then
+            tip:AddLine("No stat changes")
+        else
+            for _, line in ipairs(differences) do tip:AddLine(line) end
+        end
+    end
+
+    local methods = Enum and Enum.TooltipComparisonMethod
+    local additional = comparison.additionalItems or {}
+    local withBothHands = methods and comparison.method == methods.WithBothHands
+    AddEquipped(comparison.item, withBothHands and additional[1] or nil)
+    if methods and comparison.method == methods.Single then
+        for _, item in ipairs(additional) do AddEquipped(item) end
+    end
+end
+
+local function ShowReward(row)
+    local item = row.reward
+    local inspection = card.inspectedKey and rewardInspection
+    local tip
+    if inspection then
+        inspection.view:Show()
+        if not rewardTextSource then
+            -- Read the native tooltip text without adding a live tooltip to the visible panel.
+            rewardTextSource = CreateFrame("GameTooltip", rewardTextSourceName, UIParent, "GameTooltipTemplate")
+            rewardTextSource:SetAlpha(0)
+            rewardTextSource:EnableMouse(false)
+        end
+        tip = rewardTextSource
+        tip:SetOwner(UIParent, "ANCHOR_NONE")
+    else
+        if not rewardTooltip then
+            rewardTooltip = CreateFrame("GameTooltip", "QuestieControllerDetailsRewardTooltip", UIParent, "GameTooltipTemplate")
+            rewardTooltip:SetClampedToScreen(true)
+        end
+        tip = rewardTooltip
+        tip:SetOwner(card, card.alignLeft and "ANCHOR_RIGHT" or "ANCHOR_LEFT")
+    end
+    tip:ClearLines()
+    if tip.SetQuestLogItem and item.slot then
+        pcall(tip.SetQuestLogItem, tip, item.kind, item.slot, card.questId)
+    end
+    local _, link = tip:GetItem()
+    if issecretvalue and issecretvalue(link) then link = nil end
+    local linkedId = link and tonumber(link:match("item:(%d+)"))
+    if item.itemId and linkedId ~= item.itemId and tip.SetItemByID then
+        tip:ClearLines()
+        tip:SetItemByID(item.itemId)
+        _, link = tip:GetItem()
+        if issecretvalue and issecretvalue(link) then link = nil end
+    end
+    if tip:NumLines() == 0 then
+        tip:AddLine(item.name)
+    end
+    local price
+    if itemInfo and (link or item.itemId) then
+        price = select(12, pcall(itemInfo, link or item.itemId))
+    end
+    if issecretvalue and issecretvalue(price) then price = nil end
+    local hasVendorPrice = type(price) == "number" and price > 0 and coinText ~= nil
+    local priceText
+    if hasVendorPrice then
+        priceText = "Vendor price (each)  " .. coinText(price)
+    elseif price == 0 then
+        priceText = "No vendor sell price"
+    else
+        priceText = "Vendor price unavailable"
+    end
+    if inspection then
+        inspection.price:SetText(priceText)
+        inspection.icon:SetTexture(item.icon or 134400)
+        if not link and item.itemId then
+            local _, cachedLink = Read(itemInfo, item.itemId)
+            link = cachedLink
+        end
+        local reward = link and {hyperlink = link}
+        local comparison = reward and C_TooltipComparison and C_TooltipComparison.GetItemComparisonDelta
+            and Read(C_TooltipComparison.GetItemComparisonInfo, reward)
+        local canCompare = type(comparison) == "table" and comparison.item ~= nil
+        inspection.shiftDown = IsShiftKeyDown()
+        inspection.compareHint:SetShown(canCompare and not inspection.shiftDown)
+        if canCompare and inspection.shiftDown then AddRewardComparison(tip, reward, comparison) end
+        RenderRewardText(inspection, tip, item)
+        tip:ClearLines()
+        tip:Hide()
+        card:FitToHeight(rewardTop + inspection.body:GetHeight() + detailBottom + 4, rewardTop)
+        inspection.pane:UpdateScrollChildRect()
+        if inspection.bar then inspection.bar:SetShown(inspection.pane:GetVerticalScrollRange() > 0) end
+        card:UpdateKeyHint()
+    else
+        if hasVendorPrice then
+            tip:AddLine(priceText, 1, 0.82, 0.45)
+        else
+            tip:AddLine(priceText, 0.76, 0.71, 0.63)
+        end
+        tip:Show()
+    end
+    if price == nil and item.itemId and card.inspectedKey and card.itemRequested ~= item.itemId
+        and C_Item and C_Item.RequestLoadItemDataByID then
+        card.itemRequested = item.itemId
+        pcall(C_Item.RequestLoadItemDataByID, item.itemId)
+    end
+end
+
+local function AddRow(index, y, text, style, icon, key, reward, quest)
+    local row = rows[index]
+    if not row then
+        row = CreateFrame("Button", nil, content)
+        row:SetWidth(detailContentWidth)
+        row.text = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        row.text:SetJustifyH("LEFT")
+        row.text:SetJustifyV("TOP")
+        row.icon = row:CreateTexture(nil, "ARTWORK")
+        row.icon:SetPoint("TOPLEFT", 4, -4)
+        row.icon:SetSize(24, 24)
+        row.bg = row:CreateTexture(nil, "BACKGROUND")
+        row.bg:SetAllPoints()
+        row:SetScript("OnClick", function(self)
+            if not card.inspectedKey and (self.reward or self.quest) then
+                card:SelectRow(self)
+                card:Activate()
+            end
+        end)
+        row:SetScript("OnEnter", function(self)
+            if self.reward and not card.inspectedKey and not card.refreshing then
+                if card.rewardHoverX then
+                    local x, y = GetCursorPosition()
+                    if x == card.rewardHoverX and y == card.rewardHoverY then return end
+                    card.rewardHoverX, card.rewardHoverY = nil, nil
+                end
+                ShowReward(self)
+            end
+        end)
+        row:SetScript("OnLeave", function()
+            if not card.inspectedKey then HideReward() end
+        end)
+        rows[index] = row
+    end
+    row.key, row.y, row.style, row.reward, row.quest = key, y, style, reward, quest
+    row:EnableMouse(reward ~= nil or quest ~= nil)
+    local tile = style == "item" or style == "quest"
+    row:ClearAllPoints()
+    row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
+    row.icon:SetShown(tile)
+    if tile then
+        row.icon:SetTexture(icon or 134400)
+    end
+    local inset = tile and 35 or 4
+    row.text:ClearAllPoints()
+    row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset, tile and -7 or 0)
+    row.text:SetWidth(detailContentWidth - inset - 4)
+    row.text:SetFontObject(style == "heading" and GameFontNormalLarge or GameFontHighlight)
+    row.text:SetText(text)
+    row:Show()
+    local height = math.ceil(row.text:GetStringHeight())
+    row:SetHeight(tile and math.max(32, height + 14) or math.max(14, height))
+    if reward or quest then focusRows[#focusRows + 1] = row end
+    return y + row:GetHeight() + (style == "heading" and 7 or 5)
+end
+
+function card:Refresh(resetScroll, restoredPosition)
+    local id = self.questId
+    -- Reflow quest text only while its scroll content is visible.
+    if not id or not self:IsShown() or self.inspectedKey then return end
+    self.refreshing = true
+    content:Show()
+    scroll:Show()
+    local position = resetScroll and 0 or restoredPosition or scroll:GetVerticalScroll()
+    local focused = self.focused
+    local keepVisible = not resetScroll and focused and (focused.reward or focused.quest)
+        and (restoredPosition ~= nil
+            or (focused.y >= position and focused.y + focused:GetHeight() <= position + scroll:GetHeight()))
+    local quest = data.GetQuest and data.GetQuest(id)
+    local zoneName = ZoneName(id, quest)
+    zone:SetText(zoneName or "Zone unavailable")
+    self.loaded = self.loaded or Read(rewardDataAvailable, id) == true
+    local summary, fixed, choices = Rewards(id, self.loaded)
+    local y, index = 0, 0
+    wipe(focusRows)
+    local function Add(text, style, icon, key, reward, nextQuest)
+        index = index + 1
+        y = AddRow(index, y, text, style, icon, key, reward, nextQuest)
+    end
+    local description, objectives = BlizzardQuestText(id)
+    self.hasQuestText = description ~= nil or objectives ~= nil
+    if not self.hasQuestText and not self.pending then self.showQuestText = false end
+    if self.showQuestText and self.hasQuestText then
+        Add("Quest text", "heading")
+        Add(description or objectives)
+        if description and objectives and description ~= objectives then
+            Add("Objectives", "heading")
+            Add(objectives)
+        end
+    else
+        Add("Objectives", "heading")
+        Add(Objectives(id, quest))
+    end
+    y = y + 10
+    Add("Rewards", "heading")
+    if #summary > 0 then Add(table.concat(summary, "     ")) end
+    for i, item in ipairs(fixed) do
+        Add(item.name, "item", item.icon, "reward:" .. i, item.slot and item or nil)
+    end
+    if #choices > 0 then
+        Add("Choose one", "heading")
+        for i, item in ipairs(choices) do
+            Add(item.name, "item", item.icon, "choice:" .. i, item)
+        end
+    end
+    if self.pending then
+        Add("Loading rewards…")
+    elseif #fixed == 0 and #choices == 0 and #summary == 0 then
+        Add(self.loaded and "No XP, coin, or item rewards reported" or "Reward data unavailable")
+    elseif not self.loaded and #fixed == 0 and #choices == 0 then
+        Add("Item reward data unavailable")
+    end
+    y = y + 10
+    Add("Follow-up quests", "heading")
+    if #self.followUps == 0 then
+        Add(self.noFollowUps)
+    end
+    for _, nextQuest in ipairs(self.followUps) do
+        Add(nextQuest.text, "quest", "Interface\\GossipFrame\\AvailableQuestIcon", "quest:" .. nextQuest.id, nil, nextQuest)
+    end
+    for i = index + 1, #rows do rows[i]:Hide() end
+    content:SetHeight(math.max(1, y))
+    self:FitToContent()
+    scroll:UpdateScrollChildRect()
+    if scrollBar then scrollBar:SetShown(scroll:GetVerticalScrollRange() > 0) end
+    self:SetScroll(position)
+    local selected
+    for _, row in ipairs(focusRows) do
+        if row.key == self.focusKey then
+            selected = row
+            break
+        end
+    end
+    if resetScroll and not selected and scroll:GetVerticalScrollRange() == 0 then
+        selected = focusRows[1]
+    end
+    if keepVisible and selected then self:ScrollToRow(selected) end
+    self:SelectRow(selected)
+    if not resetScroll then
+        self:ClearFocusOutsideView(scroll:GetVerticalScroll())
+    end
+    self.refreshing = false
+end
+
+function card:UpdateKeyHint()
+    local inspecting = self.inspectedKey ~= nil
+    if not inspecting then HideRewardInspection() end
+    nameText:SetShown(not inspecting)
+    zone:SetShown(not inspecting)
+    content:SetShown(not inspecting)
+    scroll:SetShown(not inspecting)
+    if scrollBar then scrollBar:SetShown(not inspecting and scroll:GetVerticalScrollRange() > 0) end
+    local destination = self.hasQuestText and (self.showQuestText and "Objectives" or "Quest text")
+    textToggle:SetText(destination or "")
+    textToggle:SetShown(self.hasQuestText and not inspecting)
+    textToggle:SetEnabled(self.hasQuestText and not inspecting)
+    if self.hint then
+        local row = self.focused
+        local action = row and (row.reward and "Inspect item" or row.quest and "Open quest")
+        local pane = inspecting and rewardInspection.pane or scroll
+        local navigation, actions = self.hint(action, inspecting, destination,
+            pane:GetVerticalScrollRange() > 0, #focusRows > 0)
+        navigationHint:SetText(navigation)
+        keyHint:SetText(actions)
+    end
+end
+
+function card:ToggleQuestText()
+    if not self.questId or not self.hasQuestText or self.inspectedKey then return end
+    self.showQuestText = not self.showQuestText
+    self.focusKey = nil
+    self:Refresh(true)
+end
+
+function card:SelectRow(row)
+    self.focused, self.focusKey = row, row and row.key
+    for _, tile in ipairs(rows) do
+        if tile == row then
+            tile.bg:SetColorTexture(0.45, 0.30, 0.12, 0.72)
+            tile.bg:Show()
+        else
+            tile.bg:SetColorTexture(0.23, 0.16, 0.08, 0.55)
+            tile.bg:SetShown(tile.style == "item" or tile.style == "quest")
+        end
+    end
+    self:UpdateKeyHint()
+end
+
+function card:SetScroll(position)
+    scroll:SetVerticalScroll(math.max(0, math.min(position, scroll:GetVerticalScrollRange())))
+end
+
+function card:ClearFocusOutsideView(top)
+    local row = self.focused
+    if row and not self.inspectedKey
+        and (row.y >= top + scroll:GetHeight() or row.y + row:GetHeight() <= top) then
+        self:SelectRow(nil)
+    end
+end
+
+scroll:HookScript("OnVerticalScroll", function(_, offset)
+    if card:IsShown() and not card.refreshing then
+        card:ClearFocusOutsideView(offset)
+    end
+end)
+
+function card:ScrollBy(step)
+    if self.inspectedKey then return false end
+    local position = scroll:GetVerticalScroll()
+    self:SetScroll(position + step)
+    return scroll:GetVerticalScroll() ~= position
+end
+
+function card:ScrollToRow(row)
+    local top, height = scroll:GetVerticalScroll(), scroll:GetHeight()
+    local bottom = row.y + row:GetHeight()
+    if row:GetHeight() > height or row.y < top then
+        self:SetScroll(row.y)
+    elseif bottom > top + height then
+        self:SetScroll(bottom - height)
+    end
+end
+
+local function SelectionTarget(current, step)
+    if current then
+        for i, row in ipairs(focusRows) do
+            if row == current then
+                return focusRows[i + step]
+            end
+        end
+        return
+    end
+
+    local top = scroll:GetVerticalScroll()
+    local bottom = top + scroll:GetHeight()
+    local first, last = 1, #focusRows
+    if step < 0 then first, last = last, first end
+    for i = first, last, step do
+        local row = focusRows[i]
+        if (step > 0 and row.y + row:GetHeight() > top) or (step < 0 and row.y < bottom) then
+            return row
+        end
+    end
+end
+
+function card:MoveSelection(step)
+    if self.inspectedKey then return end
+    local target = SelectionTarget(self.focused, step)
+    if target then
+        self:ScrollToRow(target)
+        self:SelectRow(target)
+    end
+end
+
+function card:BrowseVertically(step)
+    if self.inspectedKey then
+        local pane = rewardInspection.pane
+        local position = pane:GetVerticalScroll()
+        pane:SetVerticalScroll(math.max(0, math.min(position + step * 42, pane:GetVerticalScrollRange())))
+        return pane:GetVerticalScroll() ~= position
+    end
+    local target = SelectionTarget(self.focused, step)
+    local top = scroll:GetVerticalScroll()
+    -- Focus a visible action. Otherwise, keep reading toward the next action.
+    if target and target.y < top + scroll:GetHeight() and target.y + target:GetHeight() > top then
+        self:ScrollToRow(target)
+        self:SelectRow(target)
+        return false
+    end
+    return self:ScrollBy(step * 42)
+end
+
+function card:LoadQuest(id, name, previous)
+    self.request = nil
+    self.questId = id
+    self.questName = name
+    self.showQuestText = not previous or previous.showQuestText
+    self.focusKey = previous and previous.focus
+    self.followUps, self.noFollowUps = addon.GetFollowUps(id)
+    self.loaded = Read(rewardDataAvailable, id) == true
+    self.pending = not self.loaded and log.RequestLoadQuestByID ~= nil
+    local plainName = name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    nameText:SetText(plainName)
+    self:Show()
+    self:Refresh(true)
+    if previous then
+        self.refreshing = true
+        self:SetScroll(previous.scroll)
+        if self.focused then self:ScrollToRow(self.focused) end
+        self.refreshing = false
+    end
+    if self.pending then
+        local request = {}
+        self.request = request
+        local ok = pcall(log.RequestLoadQuestByID, id)
+        if ok then
+            C_Timer.After(3, function()
+                if self.request == request and self.pending then
+                    self.pending = false
+                    self:Refresh()
+                end
+            end)
+        else
+            self.pending = false
+            self:Refresh()
+        end
+    end
+end
+
+function card:FitToHeight(desired, top)
+    local screenHeight = UIParent:GetHeight() * UIParent:GetEffectiveScale() / self:GetEffectiveScale()
+    -- Keep the preview's anchor. The screen clamp raises the card when it needs more room below.
+    self:SetHeight(math.min(desired, math.max(top + detailBottom + 16, screenHeight - 24)))
+end
+
+function card:FitToContent()
+    self:FitToHeight(math.max(368, content:GetHeight() + detailTop + detailBottom + 4), detailTop)
+end
+
+function card:Open(id, name, preview, alignLeft, hint)
+    self.history, self.hint, self.alignLeft = {}, hint, alignLeft
+    self:ClearAllPoints()
+    self:SetPoint("TOPLEFT", preview, "TOPLEFT", 0, 0)
+    self:LoadQuest(id, name)
+end
+
+function card:Activate()
+    local row = self.focused
+    if self.inspectedKey or not row then return end
+    if row.reward then
+        HideReward()
+        rewardInspection = rewardInspection or CreateRewardInspection()
+        rewardInspection.questPosition = scroll:GetVerticalScroll()
+        rewardInspection.pane:SetVerticalScroll(0)
+        self.inspectedKey = row.key
+        ShowReward(row)
+    elseif row.quest then
+        self.history[#self.history + 1] = {
+            id = self.questId, name = self.questName, focus = row.key, scroll = scroll:GetVerticalScroll(),
+            showQuestText = self.showQuestText,
+        }
+        HideReward()
+        self:LoadQuest(row.quest.id, row.quest.text)
+    end
+end
+
+function card:Back()
+    if self.inspectedKey then
+        self.refreshing = true
+        self.rewardHoverX, self.rewardHoverY = GetCursorPosition()
+        HideReward()
+        HideRewardInspection()
+        self.inspectedKey, self.itemRequested = nil, nil
+        self:Refresh(false, rewardInspection.questPosition)
+        return
+    end
+    local previous = table.remove(self.history)
+    if previous then
+        self:LoadQuest(previous.id, previous.name, previous)
+    else
+        self:Hide()
+    end
+end
+
+local function ResetQuestDetails(self)
+    self.questId, self.request, self.pending = nil, nil, false
+    self.rewardHoverX, self.rewardHoverY = nil, nil
+    self.inspectedKey, self.itemRequested, self.focused, self.history = nil, nil, nil, nil
+    HideReward()
+    HideRewardInspection()
+end
+
+function card:Suspend()
+    self.suspended = true
+    self:Hide()
+end
+
+function card:Resume()
+    self.suspended = nil
+    self:Show()
+    self:Refresh()
+end
+
+function card:Close()
+    if self.suspended then
+        self.suspended = nil
+        ResetQuestDetails(self)
+    else
+        self:Hide()
+    end
+end
+
+card:SetScript("OnHide", function(self)
+    if self.suspended then
+        HideReward()
+    else
+        ResetQuestDetails(self)
+    end
+end)
+if log.RequestLoadQuestByID then
+    card:RegisterEvent("QUEST_DATA_LOAD_RESULT")
+end
+card:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+card:RegisterEvent("MODIFIER_STATE_CHANGED")
+card:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+card:SetScript("OnEvent", function(self, event, id, success)
+    if event == "QUEST_DATA_LOAD_RESULT" and self.questId == id then
+        self.pending = false
+        self.loaded = self.loaded or (success == true and (not HaveQuestRewardData or Read(HaveQuestRewardData, id) == true))
+        self:Refresh()
+    elseif self.inspectedKey then
+        local row = self.focused
+        if not (row and row.reward) then return end
+        if (event == "GET_ITEM_INFO_RECEIVED" and success and row.reward.itemId == id)
+            or (event == "MODIFIER_STATE_CHANGED" and (id == "LSHIFT" or id == "RSHIFT")
+                and IsShiftKeyDown() ~= rewardInspection.shiftDown)
+            or (event == "PLAYER_EQUIPMENT_CHANGED" and IsShiftKeyDown()) then
+            ShowReward(row)
+        end
+    end
+end)
