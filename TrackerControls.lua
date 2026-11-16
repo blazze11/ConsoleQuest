@@ -45,7 +45,7 @@ local function ControlPrompt(key, fallback, label)
     if icons and icons.GetActiveInputIconButtonTextures(key) then
         atlas = icons.GetNormalActiveInputIconButtonTexture(key)
     end
-    if not HasAtlas(atlas) then
+    if not HasAtlas(atlas) and xboxGlyphs[key] then
         atlas = "gamepad-xbox1-" .. xboxGlyphs[key] .. "-normal"
     end
     local glyph = HasAtlas(atlas) and CreateAtlasMarkup(atlas, 24, 24) or ("[" .. fallback .. "]")
@@ -217,6 +217,16 @@ local function GetExpansionButton(entry)
     end
 end
 
+local function GetFocusTarget(entry)
+    local id = entry and entry.id
+    if not (id and trackerMenu.addFocusUnfocusOption and data.ContainsQuest(id)) then return end
+    local quest = data.GetQuest(id)
+    if not quest then return end
+    if Questie.db.char.TrackerFocus == id then return quest, "Unfocus" end
+    local capabilities = mapEligibility.GetCapabilities and mapEligibility.GetCapabilities(quest)
+    if capabilities and capabilities.canFocusQuest then return capabilities.quest, "Focus" end
+end
+
 local function RefreshLegend(entry)
     if followUps then
         navigation:SetText("After " .. followUps.source)
@@ -254,15 +264,17 @@ local function RefreshLegend(entry)
     controls = {}
     if entry and entry.id then
         controls[#controls + 1] = ControlPrompt("PAD1", "A", "Details")
-    elseif expandLabel then
-        controls[#controls + 1] = ControlPrompt("PAD1", "A", expandLabel)
     end
-    if entry and entry.id then
-        controls[#controls + 1] = ControlPrompt("PAD3", "X", hidden and "Show quest" or "Hide quest")
+    local focusTarget, focusLabel = GetFocusTarget(entry)
+    if focusTarget then
+        controls[#controls + 1] = ControlPrompt("PAD3", "X", focusLabel)
+    end
+    if expandLabel then
+        controls[#controls + 1] = ControlPrompt("PADLSHOULDER", "LB", expandLabel)
     end
     controls[#controls + 1] = ControlPrompt("PAD4", "Y", "Sort")
     controls[#controls + 1] = ControlPrompt("PAD2", "B", "Close")
-    actions:SetText(table.concat(controls, "    "))
+    actions:SetText(table.concat(controls, "   "))
 end
 
 local function IsOnLeft(frame)
@@ -523,19 +535,29 @@ if type(lines.HideUnusedLines) == "function" then
     end)
 end
 
-local function ChangeVisibility(entry)
-    if not entry or not entry.id or not data.ContainsQuest(entry.id) then
+local function ChangeVisibility(id)
+    if not data.ContainsQuest(id) then
         return
     end
-    previewSelections[not hidden] = entry.key
-    if tracker.IsTrackedByQuestie(entry.id) then
-        tracker:UntrackQuestId(entry.id)
+    local tracked = not not tracker.IsTrackedByQuestie(id)
+    previewSelections[tracked] = id
+    if tracked then
+        tracker:UntrackQuestId(id)
     elseif Questie.IsForever then
         -- Forever's native quest watch is kept in sync by Questie's AddQuestWatch hook.
-        C_QuestLog.AddQuestWatch(entry.id)
+        C_QuestLog.AddQuestWatch(id)
     else
-        tracker:AQW_Insert(compat.GetQuestLogIndexByID(entry.id), QUEST_WATCH_NO_EXPIRE)
+        tracker:AQW_Insert(compat.GetQuestLogIndexByID(id), QUEST_WATCH_NO_EXPIRE)
     end
+    RefreshAfterLayout()
+end
+
+local function ChangeFocus(entry)
+    local quest = GetFocusTarget(entry)
+    if not quest then return end
+    local actions = {}
+    trackerMenu.addFocusUnfocusOption(actions, quest)
+    actions[1].func()
     RefreshAfterLayout()
 end
 
@@ -691,7 +713,7 @@ local function AddWowheadAction(options, id)
     end
 end
 
-local function GetQuestActions(quest, entry)
+local function GetQuestActions(quest)
     local options = {}
     local capabilities = mapEligibility.GetCapabilities(quest)
     local original = capabilities.quest
@@ -703,9 +725,6 @@ local function GetQuestActions(quest, entry)
         if label then option.text = label end
     end
 
-    if capabilities.canFocusQuest or Questie.db.char.TrackerFocus == quest.Id then
-        Add("addFocusUnfocusOption", original or quest)
-    end
     if mappedQuest and TomTom and TomTom.AddWaypoint then
         Add("addTomTomOptionForQuest", quest)
     end
@@ -718,13 +737,6 @@ local function GetQuestActions(quest, entry)
     end
     if original and (capabilities.canFocusQuest or original.HideIcons) then
         Add("addShowHideQuestsOption", original)
-    end
-    local expander = GetExpansionButton(entry)
-    if expander then
-        options[#options + 1] = {
-            text = expander.mode == 1 and "Collapse Quest" or "Expand Quest",
-            func = function() ChangeExpansion(entry) end,
-        }
     end
     if not IsNativeGamepadUI() then
         Add("addShowInQuestLogOption", quest, true)
@@ -751,9 +763,10 @@ local function GetQuestActions(quest, entry)
         AddSendAction("SAY", "Send Quest in /say")
     end
     AddWowheadAction(options, quest.Id)
-    if tracker.IsTrackedByQuestie(quest.Id) then
-        Add("addUntrackOption", quest)
-    end
+    options[#options + 1] = {
+        text = tracker.IsTrackedByQuestie(quest.Id) and "Hide Quest" or "Show Quest",
+        func = function() ChangeVisibility(quest.Id) end,
+    }
     Add("addAbandonedQuest", quest, true)
     return options
 end
@@ -790,7 +803,7 @@ local function OpenQuestActions(entry, fromDetails)
     local quest = trackerMenu.GetMenuForQuest and mapEligibility.GetCapabilities
         and data.ContainsQuest(entry.id) and data.GetQuest(entry.id)
     if quest then
-        options = GetQuestActions(quest, entry)
+        options = GetQuestActions(quest)
     elseif fromDetails then
         AddWowheadAction(options, entry.id)
     end
@@ -857,12 +870,6 @@ end
 
 local function OpenDetailsActions()
     if details.inspectedKey then return end
-    for _, entry in ipairs(entries) do
-        if entry.id == details.questId then
-            OpenQuestActions(entry, true)
-            return
-        end
-    end
     OpenQuestActions({id = details.questId, text = details.questName}, true)
 end
 
@@ -953,6 +960,8 @@ panel:SetScript("OnGamePadButtonDown", function(self, button)
         MoveBetweenPreviews(button)
     elseif button == "PADRSHOULDER" then
         OpenQuestActions(entries[index])
+    elseif button == "PADLSHOULDER" then
+        ChangeExpansion(entries[index])
     elseif button == "PAD1" then
         if entries[index] and entries[index].id then
             OpenDetails(entries[index])
@@ -960,7 +969,7 @@ panel:SetScript("OnGamePadButtonDown", function(self, button)
             ChangeExpansion(entries[index])
         end
     elseif button == "PAD3" then
-        ChangeVisibility(entries[index])
+        ChangeFocus(entries[index])
     elseif button == "PAD4" then
         Questie.db.profile.trackerSortObjectives = sorts[GetSortIndex() % #sorts + 1][1]
         tracker:Update()
