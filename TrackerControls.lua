@@ -51,6 +51,7 @@ local function ControlPrompt(key, fallback, label)
     local glyph = HasAtlas(atlas) and CreateAtlasMarkup(atlas, 24, 24) or ("[" .. fallback .. "]")
     return glyph .. " " .. label
 end
+addon.ControlPrompt = ControlPrompt
 
 local panel = CreateFrame("Frame", nil, UIParent)
 local baseHeight = 112

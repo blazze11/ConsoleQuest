@@ -176,6 +176,7 @@ function addon.StyleQuestPanel(frame, headerHeight, footerHeight)
     header:SetColorTexture(1, 1, 1)
     header:SetGradient("VERTICAL", CreateColor(0.14, 0.09, 0.05, 0), CreateColor(0.24, 0.16, 0.09, 0.78))
 
+    if not footerHeight then return end
     local footerRule = frame:CreateTexture(nil, "BORDER")
     footerRule:SetPoint("BOTTOMLEFT", 17, footerHeight)
     footerRule:SetPoint("BOTTOMRIGHT", -17, footerHeight)

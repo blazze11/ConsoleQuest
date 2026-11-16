@@ -20,17 +20,10 @@ end
 
 local questContextMenu
 local hint = CreateFrame("Frame", nil, map, "BackdropTemplate")
-hint:SetPoint("TOP", map, "BOTTOM", 0, -6)
+hint:SetPoint("TOPRIGHT", map, "BOTTOMRIGHT", 0, -6)
 hint:SetClampedToScreen(true)
 hint:SetFrameLevel(map:GetFrameLevel() + 5)
-hint:SetBackdrop({
-    bgFile = "Interface\\Buttons\\WHITE8X8",
-    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-    edgeSize = 12,
-    insets = {left = 3, right = 3, top = 3, bottom = 3},
-})
-hint:SetBackdropColor(0.055, 0.04, 0.025, 0.95)
-hint:SetBackdropBorderColor(0.62, 0.43, 0.24, 0.95)
+addon.StyleQuestPanel(hint, 28)
 local hintText = hint:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 hintText:SetPoint("CENTER")
 hint:Hide()
@@ -40,9 +33,7 @@ local function GetCursorHint(setting, defaultKey, fallback, label)
     local key = defaultKey
     if db then key = db("Settings/" .. setting) end
     if not key then return end
-    local device = db and db("Gamepad/Active")
-    local prompt = device and device.GetTooltipButtonPrompt and device:GetTooltipButtonPrompt(key, label, 64)
-    return prompt or ("[" .. (key == defaultKey and fallback or key) .. "] " .. label)
+    return addon.ControlPrompt(key, key == defaultKey and fallback or key, label)
 end
 
 local function UpdateHint()
@@ -59,7 +50,7 @@ local function UpdateHint()
         elseif details and details:IsVisible() and IsWithin(ConsolePort:GetCursorNode(), details) then
             text = GetCursorHint("UICursorCancel", "PAD2", "B", "Back to quest list")
         elseif list and list:IsVisible() then
-            text = GetCursorHint("UICursorRightClick", "PAD3", "X", "Quest menu → Controller Quest Details")
+            text = GetCursorHint("UICursorRightClick", "PAD3", "X", "Quest menu > Controller Quest Details")
         end
     end
     if text and hintText:GetText() ~= text then
