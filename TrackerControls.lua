@@ -130,6 +130,7 @@ local entries, index, hidden, questCount = {}, 1, false, 0
 local previewSelections = {}
 local pendingRefresh, closeOnRelease, followUps, menuKey, showOnMapKey
 local resumeState, resumeTimer
+local mapReturn
 local previewId, previewRequest
 local requestedPreviews = {}
 local displayedTrackerSort
@@ -429,10 +430,10 @@ local function DetailsHint(action, inspecting, destination, canScroll, hasChoice
     return table.concat(navigation, "    "), table.concat(actions, "    ")
 end
 
-local function OpenDetails(entry)
+local function OpenDetails(entry, state)
     if entry and entry.id then
         FinishDrag()
-        details:Open(entry.id, entry.text, panel, IsOnLeft(panel), DetailsHint)
+        details:Open(entry.id, entry.text, panel, IsOnLeft(panel), DetailsHint, state)
     end
 end
 
@@ -698,6 +699,20 @@ function QuestieControllerDetails_ShowQuestOnMap()
     if not (mapId and compat.OpenWorldMap and compat.OpenWorldMap(mapId)) then return end
 
     CancelResume()
+    if WorldMapFrame and details:IsShown() and not details.inspectedKey then
+        local entry = entries[index]
+        local state = {
+            hidden = hidden, index = index, key = entry and entry.key, followUps = followUps,
+            previewSelections = previewSelections, details = details:GetNavigationState(),
+        }
+        mapReturn = state
+        if not WorldMapFrame:IsShown() then
+            -- Forever can deliver the map open after the action returns.
+            C_Timer.After(1, function()
+                if mapReturn == state and not WorldMapFrame:IsShown() then mapReturn = nil end
+            end)
+        end
+    end
     panel:Hide()
     SelectQuestInMapLog(id)
     if quest and utils.FlashFinisher then utils:FlashFinisher(quest) end
@@ -705,11 +720,13 @@ end
 
 local function CloseForGameMenu()
     CancelResume()
+    mapReturn = nil
     panel:Hide()
 end
 
 local function CloseForCombat()
     resumeTimer = nil
+    mapReturn = nil
     if panel:IsShown() then
         local settings = QuestieControllerDetailsSettings
         local entry = entries[index]
@@ -1109,7 +1126,8 @@ local function OpenTracker(state)
         if not state then print("Questie Controller Details: Tracker controls require a compatible Questie version.") end
     else
         entries, index, hidden = {}, state and state.index or 1, state and state.hidden or false
-        previewSelections = {}
+        previewSelections = state and state.previewSelections or {}
+        followUps = state and state.followUps
         tracker:Expand()
         AnchorTrackerPanel()
         panel:SetPropagateKeyboardInput(false)
@@ -1117,6 +1135,10 @@ local function OpenTracker(state)
         panel:EnableKeyboard(true)
         panel:Show()
         Refresh(state and state.key)
+        if state and state.details then
+            local saved = state.details
+            OpenDetails({id = saved.id, text = saved.name}, saved)
+        end
     end
 end
 
@@ -1150,9 +1172,22 @@ panel:SetScript("OnEvent", function(self, event, id)
 end)
 
 if GameMenuFrame then GameMenuFrame:HookScript("OnShow", CloseForGameMenu) end
+if WorldMapFrame then
+    WorldMapFrame:HookScript("OnHide", function()
+        local state = mapReturn
+        if not state then return end
+        -- Let the map finish releasing its controller input before reopening the details.
+        C_Timer.After(0, function()
+            if mapReturn ~= state or WorldMapFrame:IsShown() then return end
+            mapReturn = nil
+            if CanResumeTracker() then OpenTracker(state) end
+        end)
+    end)
+end
 
 function QuestieControllerDetails_ToggleTracker()
     CancelResume()
+    mapReturn = nil
     if panel:IsShown() then panel:Hide() else OpenTracker() end
 end
 

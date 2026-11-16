@@ -807,11 +807,18 @@ function card:FitToContent()
     self:FitToHeight(math.max(368, content:GetHeight() + detailTop + detailBottom + 4), detailTop)
 end
 
-function card:Open(id, name, preview, alignLeft, hint)
-    self.history, self.hint, self.alignLeft = {}, hint, alignLeft
+function card:Open(id, name, preview, alignLeft, hint, state)
+    self.history, self.hint, self.alignLeft = state and state.history or {}, hint, alignLeft
     self:ClearAllPoints()
     self:SetPoint("TOPLEFT", preview, "TOPLEFT", 0, 0)
-    self:LoadQuest(id, name)
+    self:LoadQuest(id, name, state)
+end
+
+function card:GetNavigationState()
+    return {
+        id = self.questId, name = self.questName, history = self.history,
+        focus = self.focusKey, scroll = scroll:GetVerticalScroll(), showQuestText = self.showQuestText,
+    }
 end
 
 function card:Activate()
