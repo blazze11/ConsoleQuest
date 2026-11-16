@@ -63,7 +63,7 @@ panel:Hide()
 
 local chrome = CreateFrame("Frame", nil, panel, "BackdropTemplate")
 chrome:SetAllPoints()
-addon.StyleQuestPanel(chrome, 47, 65)
+local footerRule = addon.StyleQuestPanel(chrome, 47, 65)
 
 local title = chrome:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
 title:SetPoint("TOP", 0, -10)
@@ -102,6 +102,10 @@ navigation:SetWidth(panelWidth - 20)
 navigation:SetMaxLines(1)
 local actions = chrome:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
 actions:SetPoint("BOTTOM", 0, 10)
+local focusJumpHint = chrome:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+local focusJumpRowHeight = 27
+focusJumpHint:SetPoint("BOTTOM", 0, 37 + focusJumpRowHeight)
+focusJumpHint:Hide()
 addon.CreateQuestPanelCloseButton(chrome, function() panel:Hide() end)
 local dragHeader = CreateFrame("Frame", nil, chrome)
 dragHeader:SetPoint("TOPLEFT", 4, -4)
@@ -129,6 +133,7 @@ highlight:Hide()
 local entries, index, hidden, questCount = {}, 1, false, 0
 local previewSelections = {}
 local pendingRefresh, closeOnRelease, followUps, menuKey, showOnMapKey
+local pendingFocusJump
 local resumeState, resumeTimer
 local mapReturn
 local previewId, previewRequest
@@ -176,6 +181,7 @@ end
 local function RenderPreview(entry)
     local id = entry and entry.id
     local visible = id ~= nil
+    local extraHeight = focusJumpHint:IsShown() and focusJumpRowHeight or 0
     for _, section in ipairs(previewSections) do
         section.heading:SetShown(visible)
         section.body:SetShown(visible)
@@ -184,13 +190,13 @@ local function RenderPreview(entry)
         previewId, previewRequest = id, nil
     end
     if not visible then
-        panel:SetHeight(baseHeight)
+        panel:SetHeight(baseHeight + extraHeight)
         return
     end
 
     local zoneName, objectives, rewards, loaded = addon.GetQuestPreview(id)
     local text = {zoneName, objectives, rewards ~= "" and rewards or (loaded and "None reported" or "Unavailable")}
-    local height = previewTop + 65
+    local height = previewTop + 65 + extraHeight
     for i, section in ipairs(previewSections) do
         local body = section.body
         body:SetHeight(0)
@@ -265,7 +271,23 @@ local function GetFocusTarget(entry)
     if capabilities and capabilities.canFocusQuest then return capabilities.quest, "Focus" end
 end
 
+local function GetTrackedFocusId()
+    local id = Questie.db.char.TrackerFocus
+    if type(id) == "number" and tracker.IsTrackedByQuestie(id) and data.ContainsQuest(id) then return id end
+end
+
 local function RefreshLegend(entry)
+    local showFocusJump = not followUps and GetTrackedFocusId() ~= nil
+    if focusJumpHint:IsShown() ~= showFocusJump then
+        focusJumpHint:SetShown(showFocusJump)
+        local footerHeight = 65 + (showFocusJump and focusJumpRowHeight or 0)
+        footerRule:ClearAllPoints()
+        footerRule:SetPoint("BOTTOMLEFT", 17, footerHeight)
+        footerRule:SetPoint("BOTTOMRIGHT", -17, footerHeight)
+    end
+    if showFocusJump then
+        focusJumpHint:SetText(ControlPrompt("PADRTRIGGER", "RT", "Jump to focused quest"))
+    end
     if followUps then
         navigation:SetText("After " .. followUps.source)
         local controls = {}
@@ -535,10 +557,33 @@ local function RefreshAfterLayout()
         C_Timer.After(0, function()
             pendingRefresh = false
             if panel:IsShown() then
-                Refresh()
+                local id = pendingFocusJump
+                if id ~= GetTrackedFocusId() then id, pendingFocusJump = nil, nil end
+                Refresh(id)
+                if id and entries[index] and entries[index].id == id then pendingFocusJump = nil end
                 details:Refresh()
             end
         end)
+    end
+end
+
+local function JumpToFocusedQuest()
+    local id = GetTrackedFocusId()
+    if not id then return end
+    if hidden then
+        local entry = entries[index]
+        previewSelections[true] = entry and entry.key
+        entries, index, hidden = {}, 1, false
+    end
+    local quest = data.GetQuest(id)
+    local group = quest and utils.GetQuestGroupName and utils.GetQuestGroupName(quest)
+    local collapsed = Questie.db.char.collapsedZones
+    if group and collapsed and collapsed[group] then
+        collapsed[group] = nil
+        pendingFocusJump = id
+        tracker:Update()
+    else
+        Refresh(id)
     end
 end
 
@@ -579,7 +624,10 @@ end
 
 for _, method in ipairs({"FocusQuest", "UnFocus"}) do
     if type(utils[method]) == "function" then
-        hooksecurefunc(utils, method, UpdateFocusedTrackerTitle)
+        hooksecurefunc(utils, method, function()
+            UpdateFocusedTrackerTitle()
+            RefreshAfterLayout()
+        end)
     end
 end
 
@@ -970,6 +1018,7 @@ panel:SetScript("OnGamePadButtonDown", function(self, button)
         CloseForCombat()
         return true
     end
+    if button ~= "PADRTRIGGER" then pendingFocusJump = nil end
     self:SetPropagateKeyboardInput(false)
     if IsGameMenuInput(button) then
         StopDetailScroll()
@@ -1024,6 +1073,8 @@ panel:SetScript("OnGamePadButtonDown", function(self, button)
         MoveBetweenPreviews(button)
     elseif button == "PADRSHOULDER" then
         OpenQuestActions(entries[index])
+    elseif button == "PADRTRIGGER" then
+        JumpToFocusedQuest()
     elseif button == "PADLSHOULDER" then
         ChangeExpansion(entries[index])
     elseif button == "PAD1" then
@@ -1117,6 +1168,7 @@ panel:SetScript("OnHide", function(self)
     details:Close()
     CloseQuestActions()
     closeOnRelease, menuKey, showOnMapKey, followUps = false, nil, nil, nil
+    pendingFocusJump = nil
     previewId, previewRequest = nil, nil
 end)
 

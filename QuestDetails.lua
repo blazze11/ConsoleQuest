@@ -181,6 +181,7 @@ function addon.StyleQuestPanel(frame, headerHeight, footerHeight)
     footerRule:SetPoint("BOTTOMRIGHT", -17, footerHeight)
     footerRule:SetHeight(1)
     footerRule:SetColorTexture(0.65, 0.48, 0.26, 0.42)
+    return footerRule
 end
 
 function addon.CreateQuestPanelCloseButton(frame, onClick)
