@@ -134,6 +134,42 @@ local previewId, previewRequest
 local requestedPreviews = {}
 local displayedTrackerSort
 local questActions
+local focusedTrackerTitle
+
+local function UpdateFocusedTrackerTitle()
+    local focusId = Questie.db.char.TrackerFocus
+    local target
+    if focusId and lines.ForEachQuestTitleLine then
+        lines.ForEachQuestTitleLine(function(line)
+            if line.Quest and line.Quest.Id == focusId then target = line end
+        end)
+    end
+    local previous = focusedTrackerTitle
+    if previous then
+        local line = previous.line
+        if line.label:GetText() == previous.tinted then
+            if line == target and previous.id == focusId then return end
+            line.label:SetText(previous.text)
+        end
+        focusedTrackerTitle = nil
+    end
+    local text = target and target.label:GetText()
+    if not text then return end
+    -- Replace only the title color so Questie's inline completion and failure colors survive.
+    local tinted, replacements = text:gsub("^|c%x%x%x%x%x%x%x%x", "|cffc4a5ff", 1)
+    if replacements == 0 then tinted = "|cffc4a5ff" .. text .. "|r" end
+    focusedTrackerTitle = {line = target, id = focusId, text = text, tinted = tinted}
+    target.label:SetText(tinted)
+end
+
+local function GetTrackerTitle(line)
+    local text = line.label:GetText()
+    local focused = focusedTrackerTitle
+    if focused and focused.line == line and text == focused.tinted then
+        return focused.text
+    end
+    return text or line.Quest.name
+end
 
 local function RenderPreview(entry)
     local id = entry and entry.id
@@ -461,7 +497,7 @@ local function Refresh(preferredKey)
         while line and line:IsVisible() do
             if line.mode == "quest" and line.Quest then
                 local id = line.Quest.Id
-                entries[#entries + 1] = {key = id, id = id, line = line, text = line.label:GetText() or line.Quest.name}
+                entries[#entries + 1] = {key = id, id = id, line = line, text = GetTrackerTitle(line)}
             elseif line.mode == "zone" and line.expandZone:IsShown() then
                 entries[#entries + 1] = {key = "zone:" .. tostring(line.expandZone.zoneId), line = line,
                     zone = true, text = line.label:GetText() or ""}
@@ -532,7 +568,14 @@ end
 if type(lines.HideUnusedLines) == "function" then
     hooksecurefunc(lines, "HideUnusedLines", function()
         displayedTrackerSort = Questie.db.profile.trackerSortObjectives
+        UpdateFocusedTrackerTitle()
     end)
+end
+
+for _, method in ipairs({"FocusQuest", "UnFocus"}) do
+    if type(utils[method]) == "function" then
+        hooksecurefunc(utils, method, UpdateFocusedTrackerTitle)
+    end
 end
 
 local function ChangeVisibility(id)
