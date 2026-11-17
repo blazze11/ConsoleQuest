@@ -139,6 +139,7 @@ local pendingRefresh, closeOnRelease, followUps, menuKey, showOnMapKey
 local pendingFocusJump
 local resumeState, resumeTimer
 local mapReturn
+local mapCenterRequest
 local closeMapDetails
 local previewId, previewRequest
 local requestedPreviews = {}
@@ -419,7 +420,7 @@ local function QuestMapDestination(id)
     if capabilities and capabilities.canNavigateQuest then
         local spawn, areaId = distance.GetNearestSpawnForQuest(quest)
         local mapId = spawn and areaId and zones:GetUiMapIdByAreaId(areaId)
-        if mapId and mapId > 0 then return mapId, capabilities.quest end
+        if mapId and mapId > 0 then return mapId, capabilities.quest, spawn end
     end
 
     local mapId = compat.GetQuestUiMapID and compat.GetQuestUiMapID(id)
@@ -832,12 +833,65 @@ local function SelectQuestInMapLog(id)
     if log:IsShown() then QuestMapFrame_ShowQuestDetails(id) end
 end
 
+local function IsMapPoint(x, y)
+    return not (issecretvalue and (issecretvalue(x) or issecretvalue(y)))
+        and type(x) == "number" and type(y) == "number" and x >= 0 and x <= 1 and y >= 0 and y <= 1
+end
+
+local function GetMapPoint(request)
+    local spawn = request.spawn
+    if spawn and type(spawn[1]) == "number" and type(spawn[2]) == "number" then
+        local x, y = spawn[1] / 100, spawn[2] / 100
+        if IsMapPoint(x, y) then return x, y end
+    end
+    if not C_QuestLog then return end
+    local pins = C_QuestLog.GetQuestsOnMap and C_QuestLog.GetQuestsOnMap(request.mapId)
+    for _, pin in ipairs(pins or {}) do
+        if not pin.isMapIndicatorQuest and pin.questID == request.id and IsMapPoint(pin.x, pin.y) then
+            return pin.x, pin.y
+        end
+    end
+    if C_QuestLog.GetNextWaypointForMap then
+        local x, y = C_QuestLog.GetNextWaypointForMap(request.id, request.mapId)
+        if IsMapPoint(x, y) then return x, y end
+    end
+end
+
+local function CenterOpenedMap(request)
+    -- Let Blizzard open the map and OpenMap finish restoring its view before starting the glide.
+    C_Timer.After(0, function()
+        if mapCenterRequest ~= request then return end
+        mapCenterRequest = nil
+        local api = request.api
+        if not (api.IsStitched() and WorldMapFrame and WorldMapFrame:IsShown())
+            or InCombatLockdown() then return end
+        local x, y = GetMapPoint(request)
+        if not x then return end
+        local u, v = api.WorldFromMap(request.mapId, x, y)
+        if u and v then api.ShowWorld(u, v) end
+    end)
+end
+
 function QuestieControllerDetails_ShowQuestOnMap()
     if InCombatLockdown() or not panel:IsShown() then return end
     local id = SelectedQuestID()
     if not id then return end
-    local mapId, quest = QuestMapDestination(id)
-    if not (mapId and compat.OpenWorldMap and compat.OpenWorldMap(mapId)) then return end
+    local mapId, quest, spawn = QuestMapDestination(id)
+    if not (mapId and compat.OpenWorldMap) then return end
+    local api = OpenMapAPI
+    local request = api and api.IsStitched and api.WorldFromMap and api.ShowWorld
+        and {api = api, id = id, mapId = mapId, spawn = spawn}
+    mapCenterRequest = request
+    if not compat.OpenWorldMap(mapId) then
+        mapCenterRequest = nil
+        return
+    end
+    if request then
+        if not (C_Map and C_Map.OpenWorldMap) then CenterOpenedMap(request) end
+        C_Timer.After(1, function()
+            if mapCenterRequest == request then mapCenterRequest = nil end
+        end)
+    end
 
     CancelResume()
     if WorldMapFrame and details:IsShown() and not details.inspectedKey and not closeMapDetails then
@@ -862,12 +916,14 @@ end
 local function CloseForGameMenu()
     CancelResume()
     mapReturn = nil
+    mapCenterRequest = nil
     panel:Hide()
 end
 
 local function CloseForCombat()
     resumeTimer = nil
     mapReturn = nil
+    mapCenterRequest = nil
     if panel:IsShown() then
         local settings = QuestieControllerDetailsSettings
         local entry = entries[index]
@@ -1363,6 +1419,7 @@ end
 panel:RegisterEvent("PLAYER_REGEN_DISABLED")
 panel:RegisterEvent("PLAYER_REGEN_ENABLED")
 panel:RegisterEvent("SUPER_TRACKING_CHANGED")
+panel:RegisterEvent("WORLD_MAP_OPEN")
 if addon.RequestQuestPreview then panel:RegisterEvent("QUEST_DATA_LOAD_RESULT") end
 panel:SetScript("OnEvent", function(self, event, id)
     if event == "PLAYER_REGEN_ENABLED" then ScheduleAutoFocus() end
@@ -1382,12 +1439,15 @@ panel:SetScript("OnEvent", function(self, event, id)
         RefreshAfterLayout()
     elseif event == "SUPER_TRACKING_CHANGED" then
         OnQuestFocusChanged()
+    elseif event == "WORLD_MAP_OPEN" and mapCenterRequest and mapCenterRequest.mapId == id then
+        CenterOpenedMap(mapCenterRequest)
     end
 end)
 
 if GameMenuFrame then GameMenuFrame:HookScript("OnShow", CloseForGameMenu) end
 if WorldMapFrame then
     WorldMapFrame:HookScript("OnHide", function()
+        mapCenterRequest = nil
         if closeMapDetails then panel:Hide() end
         local state = mapReturn
         if not state then return end
