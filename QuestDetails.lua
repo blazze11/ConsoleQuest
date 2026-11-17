@@ -523,6 +523,15 @@ local stepStatusIcons = {
 }
 local chainIcon = "Interface\\AddOns\\QuestieControllerDetails\\Media\\QuestChain.tga"
 
+function card:GetQuestChain()
+    if not (self.questId and addon.GetDungeonChain) then return end
+    for index = #(self.history or {}), 1, -1 do
+        local route = self.history[index].chain
+        if route and route.grouped then return addon.GetDungeonChain(self.questId, route) end
+    end
+    return addon.GetDungeonChain(self.questId)
+end
+
 local function AddRow(index, y, text, style, icon, key, reward, quest, description)
     local row = rows[index]
     if not row then
@@ -663,7 +672,7 @@ function card:Refresh(resetScroll, restoredPosition)
     else
         local quest = data.GetQuest and data.GetQuest(id)
         zone:SetText(ZoneName(id, quest) or "Zone unavailable")
-        local dungeonRoute = addon.GetDungeonChain and addon.GetDungeonChain(id)
+        local dungeonRoute = self:GetQuestChain()
         local preview = dungeonRoute and addon.GetDungeonQuestPreview(dungeonRoute, id)
         self.loaded = self.loaded or Read(rewardDataAvailable, id) == true
         local summary, fixed, choices = Rewards(id, self.loaded)
@@ -906,7 +915,7 @@ function card:LoadQuest(id, name, previous)
     self.expandedQuest = previous and previous.expandedQuest
     self.dungeons = previous and previous.dungeons
     self.showQuestText = previous and previous.showQuestText
-    if not previous then self.showQuestText = not (addon.GetDungeonChain and addon.GetDungeonChain(id)) end
+    if not previous then self.showQuestText = not self:GetQuestChain() end
     self.focusKey = previous and previous.focus
     self.pending = false
     if not (self.chain or self.dungeons) then
@@ -978,7 +987,7 @@ end
 
 function card:OpenQuestChain()
     if self.chain or self.dungeons or self.inspectedKey or not addon.GetDungeonChain then return end
-    local route = addon.GetDungeonChain(self.questId)
+    local route = self:GetQuestChain()
     if not route then return end
     local id = self.questId
     local _, _, groups = addon.GetDungeonChainSteps(route)
@@ -1108,8 +1117,7 @@ card:SetScript("OnEvent", function(self, event, id, success)
         self.loaded = self.loaded or (success == true and (not HaveQuestRewardData or Read(HaveQuestRewardData, id) == true))
         self:Refresh()
     elseif event == "QUEST_LOG_UPDATE" then
-        if self:IsShown() and (self.chain and self.chain.grouped
-            or (not self.chain and self.questId and addon.GetDungeonChain and addon.GetDungeonChain(self.questId))) then
+        if self:IsShown() and (self.chain and self.chain.grouped or (not self.chain and self:GetQuestChain())) then
             self:Refresh()
         end
     elseif self.inspectedKey then

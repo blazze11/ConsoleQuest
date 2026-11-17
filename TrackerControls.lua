@@ -494,7 +494,7 @@ local function DetailsHint(action, inspecting, destination, canScroll, hasChoice
     if CanOpenDetailsActions(details.questId) then
         navigation[#navigation + 1] = ControlPrompt("PADRSHOULDER", "RB", "Actions")
     end
-    if addon.GetDungeonChain and addon.GetDungeonChain(details.questId) then
+    if details:GetQuestChain() then
         navigation[#navigation + 1] = ControlPrompt("PADLTRIGGER", "LT", "Show Quest Chain")
     end
     if action then

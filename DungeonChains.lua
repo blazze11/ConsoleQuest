@@ -6,6 +6,9 @@ local distance = QuestieLoader:ImportModule("DistanceUtils")
 local zones = QuestieLoader:ImportModule("ZoneDB")
 local questLib = QuestieLoader:ImportModule("QuestieLib")
 local corrections = QuestieLoader:ImportModule("QuestieCorrections")
+local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
+local catalogueQuests = addon.foreverDungeonQuests or {}
+local questOverrides = addon.foreverDungeonQuestOverrides or {}
 
 local drownedCityName = "The Drowned City"
 
@@ -146,7 +149,8 @@ function addon.GetDungeonCatalogue()
 end
 
 local function QuestName(id)
-    return db.QueryQuestSingle(id, "name")
+    local override = questOverrides[id]
+    return db.QueryQuestSingle(id, "name") or (override and override.name)
 end
 
 local function IsTurnedIn(id)
@@ -171,7 +175,7 @@ local function HasCompletedPrerequisites(any, all)
     return true
 end
 
-function addon.GetDungeonChain(id)
+local function GetDrownedRoute(id)
     if not db.QueryQuestSingle then return end
     local route = UnitFactionGroup and drownedCity[UnitFactionGroup("player")]
     if not route then return end
@@ -181,9 +185,83 @@ function addon.GetDungeonChain(id)
     end
 end
 
+local knownRoutes, routeByQuest, dungeonByQuest = {}, {}, {}
+for area, factions in pairs(catalogueQuests) do
+    for _, entries in pairs(factions) do
+        for _, id in ipairs(entries) do
+            local previous = dungeonByQuest[id]
+            if not previous or tostring(area) < tostring(previous) then dungeonByQuest[id] = area end
+        end
+    end
+end
+
+local function ReadPrerequisites(id)
+    local override = questOverrides[id]
+    if override and (override.any or override.all) then return override.any, override.all end
+    local any = db.QueryQuestSingle(id, "preQuestSingle")
+    if any and next(any) then return any, nil end
+    return nil, db.QueryQuestSingle(id, "preQuestGroup")
+end
+
+local function CharacterMatches(id)
+    local races = db.QueryQuestSingle(id, "requiredRaces")
+    local classes = db.QueryQuestSingle(id, "requiredClasses")
+    return (not player.HasRequiredRace or player.HasRequiredRace(races))
+        and (not player.HasRequiredClass or player.HasRequiredClass(classes))
+end
+
+local function AddRouteQuest(route, seen, id)
+    if seen[id] or not QuestName(id) or not CharacterMatches(id) then return end
+    seen[id] = true
+    local any, all = ReadPrerequisites(id)
+    for _, requirement in ipairs(any or all or {}) do
+        AddRouteQuest(route, seen, math.abs(requirement))
+    end
+    route[#route + 1] = id
+    if not routeByQuest[id] then routeByQuest[id] = route end
+end
+
+local function GetCatalogueRoute(area, name)
+    local faction = UnitFactionGroup and UnitFactionGroup("player")
+    if not (faction and db.QueryQuestSingle) then return end
+    if knownRoutes[area] then return knownRoutes[area] end
+    local factions = catalogueQuests[area]
+    if not factions then return end
+    local route, seen = {name = name, grouped = true, entries = {}}, {}
+    for _, list in ipairs({factions.neutral or {}, factions[faction] or {}}) do
+        for _, id in ipairs(list) do
+            AddRouteQuest(route, seen, id)
+            if seen[id] then route.entries[#route.entries + 1] = id end
+        end
+    end
+    knownRoutes[area] = route
+    return route
+end
+
+function addon.GetDungeonChain(id, preferredRoute)
+    for _, questId in ipairs(preferredRoute or {}) do
+        if questId == id then return preferredRoute end
+    end
+    local route = GetDrownedRoute(id)
+    if route or not id then return route end
+    if routeByQuest[id] then return routeByQuest[id] end
+    if not db.QueryQuestSingle then return end
+    local _, areas = addon.GetDungeonCatalogue()
+    local area = db.QueryQuestSingle(id, "zoneOrSort")
+    local dungeon = areas[area]
+    if dungeon then GetCatalogueRoute(dungeon.id, dungeon.name) end
+    if not routeByQuest[id] then
+        local catalogueDungeon = areas[dungeonByQuest[id]]
+        if catalogueDungeon then GetCatalogueRoute(catalogueDungeon.id, catalogueDungeon.name) end
+    end
+    return routeByQuest[id]
+end
+
 local dungeonRoutes
 function addon.GetDungeonRoute(dungeon)
-    if dungeon.id == "drowned" then return addon.GetDungeonChain() or {name = dungeon.name} end
+    if dungeon.id == "drowned" then return GetDrownedRoute() or {name = dungeon.name} end
+    local route = GetCatalogueRoute(dungeon.id, dungeon.name)
+    if route then return route end
     local _, areas = addon.GetDungeonCatalogue()
     if not dungeonRoutes and db.QuestPointers and db.QueryQuestSingle then
         dungeonRoutes = {}
@@ -207,10 +285,10 @@ function addon.GetDungeonRoute(dungeon)
     return dungeonRoutes and dungeonRoutes[dungeon.id] or {name = dungeon.name, zoneQuests = true}
 end
 
-local function GetStarter(id)
-    local starts = db.QueryQuestSingle(id, "startedBy")
-    if not starts then return end
-    local npcs, objects, items = starts[1], starts[2], starts[3]
+local function GetEndpoint(id, field)
+    local endpoint = db.QueryQuestSingle(id, field)
+    if not endpoint then return end
+    local npcs, objects, items = endpoint[1], endpoint[2], endpoint[3]
     if items and items[1] and db.QueryItemSingle then
         return db.QueryItemSingle(items[1], "name")
     end
@@ -227,7 +305,7 @@ function addon.GetDungeonQuestStarter(id)
     local questArea = dungeonByArea and db.QueryQuestSingle and db.QueryQuestSingle(id, "zoneOrSort")
     if not (addon.GetDungeonChain(id) or dungeonByArea and dungeonByArea[questArea]) then return end
     if IsTurnedIn(id) or data.ContainsQuest(id) then return end
-    local _, starters = GetStarter(id)
+    local _, starters = GetEndpoint(id, "startedBy")
     if not (starters and distance.GetNearestFinisherOrStarter and zones.GetUiMapIdByAreaId) then return end
     local spawn, area = distance.GetNearestFinisherOrStarter(starters)
     local mapId = spawn and area and zones:GetUiMapIdByAreaId(area)
@@ -262,17 +340,53 @@ local function ListPrerequisites(quest, steps, byId)
     return prerequisites
 end
 
-local function GroupDungeonSteps(steps)
+local function ListCataloguePrerequisites(quest, byId)
+    local prerequisites, seen = {}, {}
+    local function Visit(id)
+        local step = byId[math.abs(id)]
+        if not step or seen[step.id] then return end
+        seen[step.id] = true
+        if step.any then
+            local alternative, priority
+            for _, candidate in ipairs(step.any) do
+                local option = byId[math.abs(candidate)]
+                if option then
+                    local rank = option.state == "completed" and 4 or option.state == "ready" and 3
+                        or option.state == "active" and 2 or option.state == "locked" and 0 or 1
+                    if not priority or rank > priority then alternative, priority = candidate, rank end
+                end
+            end
+            if alternative then Visit(alternative) end
+        else
+            for _, requirement in ipairs(step.requires or {}) do Visit(requirement) end
+        end
+        if step ~= quest then prerequisites[#prerequisites + 1] = step end
+    end
+    Visit(quest.id)
+    return prerequisites
+end
+
+local function GroupDungeonSteps(route, steps)
     local quests, byId = {}, {}
     for _, step in ipairs(steps) do byId[step.id] = step end
+    local function AddEntry(entry, prerequisites)
+        entry.prerequisites = prerequisites
+        entry.expandable = #prerequisites > 0
+        entry.summary = entry.minLevel and entry.minLevel > 0
+            and "Available from level " .. entry.minLevel or entry.shortStatus
+        quests[#quests + 1] = entry
+    end
+    if route.entries then
+        for _, id in ipairs(route.entries) do
+            local entry = byId[id]
+            if entry then AddEntry(entry, ListCataloguePrerequisites(entry, byId)) end
+        end
+        return {quests = quests}
+    end
     for _, quest in ipairs(steps) do
         if dungeonQuests[quest.id] then
             local entry = byId[finalHandIns[quest.id]] or quest
-            entry.prerequisites = ListPrerequisites(entry, steps, byId)
-            entry.expandable = #entry.prerequisites > 0
-            entry.summary = entry.minLevel and entry.minLevel > 0
-                and "Available from level " .. entry.minLevel or entry.shortStatus
-            quests[#quests + 1] = entry
+            AddEntry(entry, ListPrerequisites(entry, steps, byId))
         end
     end
     return {quests = quests}
@@ -298,9 +412,7 @@ function addon.GetDungeonChainSteps(route)
             local level = db.QueryQuestSingle(id, "requiredLevel")
             local races = db.QueryQuestSingle(id, "requiredRaces")
             local classes = db.QueryQuestSingle(id, "requiredClasses")
-            local any = db.QueryQuestSingle(id, "preQuestSingle")
-            if any and not next(any) then any = nil end
-            local all = not any and db.QueryQuestSingle(id, "preQuestGroup")
+            local any, all = ReadPrerequisites(id)
             local status, state
             if IsTurnedIn(id) then
                 status, state = "Turned in", "completed"
@@ -322,7 +434,7 @@ function addon.GetDungeonChainSteps(route)
                 status = "Requirements met"
                 nextId = nextId or id
             end
-            local starter = GetStarter(id)
+            local starter = GetEndpoint(id, "startedBy")
             local meta = {status}
             if level and level > 0 then meta[#meta + 1] = "Min. level " .. level end
             local detail = table.concat(meta, "  ·  ")
@@ -334,22 +446,31 @@ function addon.GetDungeonChainSteps(route)
             end
             steps[#steps + 1] = {
                 id = id, text = QuestTitle(id, name, route.grouped), detail = detail, state = state, requires = any or all,
-                grouped = route.grouped,
+                grouped = route.grouped, any = any,
                 shortStatus = state == "locked" and "Locked" or not state and "Available" or status,
                 minLevel = level,
             }
         end
     end
-    local grouped = route.grouped and GroupDungeonSteps(steps)
+    local grouped = route.grouped and GroupDungeonSteps(route, steps)
     return steps, activeId or nextId or (steps[1] and steps[1].id), grouped
 end
 
 function addon.GetDungeonQuestCount(dungeon)
-    if dungeon.id ~= "drowned" then return "Unverified" end
-    local route = addon.GetDungeonChain()
-    if not route then return "Unavailable" end
-    local _, _, grouped = addon.GetDungeonChainSteps(route)
-    return #grouped.quests
+    if dungeon.id == "drowned" then
+        local route = GetDrownedRoute()
+        return route and #select(3, addon.GetDungeonChainSteps(route)).quests or "Unavailable"
+    end
+    local route = GetCatalogueRoute(dungeon.id, dungeon.name)
+    return route and #route.entries or "Unverified"
+end
+
+local function GetQuestLocation(id, field)
+    local name, endpoints = GetEndpoint(id, field)
+    if not name or not endpoints or not distance.GetNearestFinisherOrStarter then return name end
+    local _, area, nearestName = distance.GetNearestFinisherOrStarter(endpoints)
+    local zone = area and trackerUtils.GetZoneNameByID and trackerUtils:GetZoneNameByID(area)
+    return zone and (nearestName or name) .. ", " .. zone or name
 end
 
 function addon.GetDungeonQuestPreview(route, id)
@@ -359,7 +480,8 @@ function addon.GetDungeonQuestPreview(route, id)
     local quest = byId[id]
     if not quest then return end
 
-    local prerequisites = quest.prerequisites or ListPrerequisites(quest, steps, byId)
+    local prerequisites = quest.prerequisites
+        or (route.entries and ListCataloguePrerequisites(quest, byId) or ListPrerequisites(quest, steps, byId))
     local location = questLocations[id]
     local progress
     if #prerequisites > 0 then
@@ -374,8 +496,8 @@ function addon.GetDungeonQuestPreview(route, id)
     end
     return {
         objective = questObjectives[id],
-        pickup = location and location[1],
-        turnIn = location and (location[2] or location[1]),
+        pickup = location and location[1] or GetQuestLocation(id, "startedBy"),
+        turnIn = location and (location[2] or location[1]) or GetQuestLocation(id, "finishedBy"),
         progress = progress,
     }
 end
