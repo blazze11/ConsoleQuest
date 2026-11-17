@@ -77,38 +77,39 @@ local extraDungeons = {
 }
 local catalogue, dungeonByArea
 
--- Forever's recommended ranges and encounter counts, with the wings combined where the browser groups them.
+-- Forever's recommended ranges and regular encounters. Combined wings use their total.
 -- https://forevermastery.com/en/dungeons
+-- Encounter rosters cross-checked against NeedRoll and Forever Dungeon Journal, excluding rares and loot-only entries.
 -- Minimum level, maximum level, entrance zone, encounters, entrance faction.
 local dungeonFacts = {
     [2437] = {13, 18, "Orgrimmar", 4, "Horde"},
     [16919] = {13, 18, "Ironforge", 4, "Alliance"},
-    [16611] = {15, 20, "Tirisfal Glades", 7, "Horde"},
+    [16611] = {15, 20, "Tirisfal Glades", 6, "Horde"},
     [718] = {15, 24, "The Barrens", 8, "Horde"},
     [1581] = {17, 26, "Westfall", 8, "Alliance"},
     [209] = {20, 30, "Silverpine Forest", 8, "Horde"},
-    [16732] = {24, 29, "Wetlands", 4},
-    [719] = {24, 32, "Ashenvale", 7},
+    [16732] = {24, 29, "Wetlands", 3},
+    [719] = {24, 32, "Ashenvale", 8},
     [717] = {24, 32, "Stormwind City", 5, "Alliance"},
-    [16544] = {28, 33, "Alterac Mountains", 9},
+    [16544] = {28, 33, "Alterac Mountains", 7},
     [721] = {29, 38, "Dun Morogh", 5, "Alliance"},
     [491] = {29, 38, "The Barrens", 6, "Horde"},
-    [796] = {30, 46, "Tirisfal Glades", 7, "Horde"},
-    drowned = {35, 40, "Stranglethorn Vale", 6},
-    [722] = {37, 46, "The Barrens", 6, "Horde"},
-    [17780] = {40, 45, "Riverglades", 5},
+    [796] = {30, 46, "Tirisfal Glades", 8, "Horde"},
+    drowned = {35, 40, "Stranglethorn Vale", 5},
+    [722] = {37, 46, "The Barrens", 4, "Horde"},
+    [17780] = {40, 45, "Riverglades", 6},
     [1337] = {41, 51, "Badlands", 8},
-    [1176] = {44, 54, "Tanaris", 8},
+    [1176] = {44, 54, "Tanaris", 9},
     [2100] = {46, 55, "Desolace", 8},
     alcaz = {48, 53, "Dustwallow Marsh", 5},
-    [1477] = {50, 60, "Swamp of Sorrows", 8},
+    [1477] = {50, 60, "Swamp of Sorrows", 9},
     [1584] = {52, 60, "Blackrock Mountain", 21},
-    [2557] = {54, 60, "Feralas", 19},
-    [1583] = {55, 60, "Blackrock Mountain", 14},
+    [2557] = {54, 60, "Feralas", 18},
+    [1583] = {55, 60, "Blackrock Mountain", 16},
     [1216] = {55, 60, "Azshara", 7},
     [2057] = {58, 60, "Western Plaguelands", 14},
-    [2017] = {58, 60, "Eastern Plaguelands", 19},
-    [16985] = {58, 60, "Un'Goro Crater", 11},
+    [2017] = {58, 60, "Eastern Plaguelands", 13},
+    [16985] = {58, 60, "Un'Goro Crater", 9},
 }
 
 local function AddDungeon(list, areas, id, name, aliases)
@@ -500,6 +501,10 @@ function addon.GetDungeonChainSteps(route)
                 nextId = nextId or id
             end
             local starter = GetEndpoint(id, "startedBy")
+            local override = questOverrides[id]
+            local objectiveArea = override and override.objectiveDungeon
+            local objectiveDungeon = objectiveArea and (zones.GetLocalizedDungeonName
+                and zones:GetLocalizedDungeonName(objectiveArea) or "The Stockade")
             local meta = {status}
             if level and level > 0 then meta[#meta + 1] = "Min. level " .. level end
             local detail = table.concat(meta, "  ·  ")
@@ -512,6 +517,7 @@ function addon.GetDungeonChainSteps(route)
             steps[#steps + 1] = {
                 id = id, name = name, text = QuestTitle(id, name, route.grouped), detail = detail, state = state,
                 requires = any or all, pickupDungeon = route.grouped and GetPickupDungeon(id),
+                objectiveDungeon = objectiveDungeon,
                 grouped = route.grouped, any = any,
                 shortStatus = state == "locked" and "Locked" or not state and "Available" or status,
                 minLevel = level,

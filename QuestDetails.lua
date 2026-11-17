@@ -679,6 +679,7 @@ function card:Refresh(resetScroll, restoredPosition)
     local function AddChainStep(step, style, number)
         local text = step.grouped and step.text or step.text .. "\n" .. step.detail
         if step.pickupDungeon then text = text .. dungeonPickupIcon end
+        if step.objectiveDungeon then text = text .. "  ·  Requires " .. step.objectiveDungeon end
         if number then text = ("%d. %s"):format(number, text) .. (stepStatusIcons[step.state] or "") end
         local icon = "Interface\\GossipFrame\\AvailableQuestIcon"
         if step.expandable then icon = chainIcon end

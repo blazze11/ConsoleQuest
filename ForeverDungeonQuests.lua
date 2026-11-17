@@ -38,7 +38,7 @@ addon.foreverDungeonQuests = {
         Horde = {6561, 6563, 6565, 6921, 6922, 95140},
     },
     [717] = { -- The Stockade
-        Alliance = {377, 378, 386, 387, 388, 391},
+        Alliance = {377, 378, 386, 387, 388, 396},
     },
     [16544] = { -- City of Dalaran
         Alliance = {92456, 92457, 92459, 92489},
@@ -131,6 +131,7 @@ addon.foreverDungeonQuests = {
 
 -- Forever gates confirmed outside the installed QuestieDB rows.
 addon.foreverDungeonQuestOverrides = {
+    [391] = {objectiveDungeon = 717}, -- The Stockade Riots, part of the Defias chain.
     [92415] = {pickupDungeon = 16611}, -- The Blood-Stained Letter is found inside Ruins of Lordaeron.
     [95483] = {all = {96369}}, -- Thrall Needs to Know
     [94982] = {all = {94891}}, -- Eye of Mugg (Alliance)
