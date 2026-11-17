@@ -551,7 +551,7 @@ end
 function card:Refresh(resetScroll, restoredPosition)
     local id = self.questId
     -- Reflow quest text only while its scroll content is visible.
-    if not id or not self:IsShown() or self.inspectedKey then return end
+    if not (id or self.chain or self.dungeons) or not self:IsShown() or self.inspectedKey then return end
     self.refreshing = true
     content:Show()
     scroll:Show()
@@ -566,9 +566,16 @@ function card:Refresh(resetScroll, restoredPosition)
         index = index + 1
         y = AddRow(index, y, text, style, icon, key, reward, nextQuest)
     end
-    if self.chain then
+    if self.dungeons then
+        zone:SetText("Select a dungeon")
+        for _, dungeon in ipairs(self.dungeons) do
+            Add(dungeon.name, "quest", "Interface\\GossipFrame\\AvailableQuestIcon", "dungeon:" .. dungeon.id, nil,
+                {dungeon = dungeon})
+        end
+    elseif self.chain then
         local steps = addon.GetDungeonChainSteps(self.chain)
-        zone:SetText("Quest chains and dungeon pickups")
+        zone:SetText(self.chain.zoneQuests and "Questie dungeon listings" or "Quest chains and dungeon pickups")
+        if #steps == 0 then Add("No quests listed for your character") end
         for _, step in ipairs(steps) do
             Add(step.text .. "\n" .. step.detail, "quest", "Interface\\GossipFrame\\AvailableQuestIcon",
                 "chain:" .. step.id, nil, step)
@@ -652,7 +659,8 @@ function card:UpdateKeyHint()
     content:SetShown(not inspecting)
     scroll:SetShown(not inspecting)
     if scrollBar then scrollBar:SetShown(not inspecting and scroll:GetVerticalScrollRange() > 0) end
-    local destination = not self.chain and self.hasQuestText and (self.showQuestText and "Objectives" or "Quest text")
+    local destination = not (self.chain or self.dungeons) and self.hasQuestText
+        and (self.showQuestText and "Objectives" or "Quest text")
     textToggle:SetText(destination or "")
     textToggle:SetShown(not not destination and not inspecting)
     textToggle:SetEnabled(not not destination and not inspecting)
@@ -794,13 +802,17 @@ function card:LoadQuest(id, name, previous)
     self.questId = id
     self.questName = name
     self.chain = previous and previous.chain
+    self.dungeons = previous and previous.dungeons
     self.showQuestText = not previous or previous.showQuestText
     self.focusKey = previous and previous.focus
-    self.followUps, self.noFollowUps = addon.GetFollowUps(id)
-    self.loaded = Read(rewardDataAvailable, id) == true
-    self.pending = not self.chain and not self.loaded and log.RequestLoadQuestByID ~= nil
+    self.pending = false
+    if not (self.chain or self.dungeons) then
+        self.followUps, self.noFollowUps = addon.GetFollowUps(id)
+        self.loaded = Read(rewardDataAvailable, id) == true
+        self.pending = not self.loaded and log.RequestLoadQuestByID ~= nil
+    end
     local plainName = name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-    nameText:SetText(self.chain and "The Drowned City" or plainName)
+    nameText:SetText(self.chain and self.chain.name or plainName)
     self:Show()
     self:Refresh(true)
     if previous then
@@ -844,21 +856,24 @@ function card:Open(id, name, preview, alignLeft, hint, state)
     self:LoadQuest(id, name, state)
 end
 
-function card:GetNavigationState()
+local function CaptureNavigation(self)
     return {
-        id = self.questId, name = self.questName, history = self.history,
+        id = self.questId, name = self.questName, dungeons = self.dungeons,
         focus = self.focusKey, scroll = scroll:GetVerticalScroll(), showQuestText = self.showQuestText, chain = self.chain,
     }
 end
 
+function card:GetNavigationState()
+    local state = CaptureNavigation(self)
+    state.history = self.history
+    return state
+end
+
 function card:OpenQuestChain()
-    if self.chain or self.inspectedKey or not addon.GetDungeonChain then return end
+    if self.chain or self.dungeons or self.inspectedKey or not addon.GetDungeonChain then return end
     local route = addon.GetDungeonChain(self.questId)
     if not route then return end
-    self.history[#self.history + 1] = {
-        id = self.questId, name = self.questName, focus = self.focusKey,
-        scroll = scroll:GetVerticalScroll(), showQuestText = self.showQuestText,
-    }
+    self.history[#self.history + 1] = CaptureNavigation(self)
     self:LoadQuest(self.questId, self.questName, {chain = route, focus = "chain:" .. self.questId, scroll = 0})
 end
 
@@ -879,12 +894,15 @@ function card:Activate()
         rewardInspection.rewards = rewards
         InspectReward(self, position)
     elseif row.quest then
-        self.history[#self.history + 1] = {
-            id = self.questId, name = self.questName, focus = row.key, scroll = scroll:GetVerticalScroll(),
-            showQuestText = self.showQuestText, chain = self.chain,
-        }
+        self.history[#self.history + 1] = CaptureNavigation(self)
         HideReward()
-        self:LoadQuest(row.quest.id, row.quest.text)
+        if row.quest.dungeon then
+            local route = addon.GetDungeonRoute(row.quest.dungeon)
+            local _, selected = addon.GetDungeonChainSteps(route)
+            self:LoadQuest(selected, route.name, {chain = route, focus = selected and "chain:" .. selected, scroll = 0})
+        else
+            self:LoadQuest(row.quest.id, row.quest.text)
+        end
     end
 end
 
@@ -910,7 +928,7 @@ local function ResetQuestDetails(self)
     self.questId, self.request, self.pending = nil, nil, false
     self.rewardHoverX, self.rewardHoverY = nil, nil
     self.inspectedKey, self.itemRequested, self.focused, self.history = nil, nil, nil, nil
-    self.chain = nil
+    self.chain, self.dungeons = nil, nil
     HideReward()
     HideRewardInspection()
 end

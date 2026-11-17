@@ -5,18 +5,60 @@ local data = QuestieLoader:ImportModule("TrackerData")
 local distance = QuestieLoader:ImportModule("DistanceUtils")
 local zones = QuestieLoader:ImportModule("ZoneDB")
 local questLib = QuestieLoader:ImportModule("QuestieLib")
+local corrections = QuestieLoader:ImportModule("QuestieCorrections")
+
+local drownedCityName = "The Drowned City"
 
 -- The guide index supplies membership and display order. Questie supplies the actual links and requirements.
 -- https://www.wowhead.com/forever/guide/the-drowned-city-dungeon-overview-location-rewards
 local drownedCity = {
-    Alliance = {203, 204, 207, 205, 95786, 95787, 95788, 97130, 95789, 95791, 95799, 95798},
-    Horde = {629, 95748, 95770, 95773, 95775, 95776, 96774, 95789, 95791, 96078},
+    Alliance = {203, 204, 207, 205, 95786, 95787, 95788, 97130, 95789, 95791, 95799, 95798, name = drownedCityName},
+    Horde = {629, 95748, 95770, 95773, 95775, 95776, 96774, 95789, 95791, 96078, name = drownedCityName},
 }
 local dungeonQuests = {
     [95775] = true, [95776] = true, [95787] = true, [95788] = true,
     [95789] = true, [95791] = true, [96774] = true, [97130] = true,
 }
 local followUps = {[95798] = true, [95799] = true, [96078] = true}
+
+-- ZoneDB also contains raids, battlegrounds and expansion dungeons. List only Forever five-player areas.
+local dungeonAreas = {
+    209, 491, 717, 718, 719, 721, 722, 796, 1176, 1337, 1477, 1581, 1583, 1584,
+    2017, 2057, 2100, 2437, 2557, 16544, 16611, 16732, 16919,
+}
+local extraDungeons = {
+    [1216] = "Blackmaw Hold", alcaz = "Alcaz Prison", [16985] = "Shaper's Terrace",
+    [17780] = "Krol'dok Stronghold",
+}
+local catalogue, dungeonByArea
+
+local function AddDungeon(list, areas, id, name, aliases)
+    local dungeon = {id = id, name = name}
+    list[#list + 1] = dungeon
+    areas[id] = dungeon
+    for _, alias in ipairs(aliases or {}) do areas[alias] = dungeon end
+end
+
+function addon.GetDungeonCatalogue()
+    if catalogue then return catalogue, dungeonByArea end
+    local zoneDungeons = zones.GetDungeons and zones:GetDungeons()
+    local list, areas = {}, {}
+    for _, area in ipairs(dungeonAreas) do
+        local dungeon = zoneDungeons and zoneDungeons[area]
+        if dungeon then
+            local name = zones.GetLocalizedDungeonName and zones:GetLocalizedDungeonName(area) or dungeon[1]
+            AddDungeon(list, areas, area, name, dungeon[2])
+        end
+    end
+    for area, name in pairs(extraDungeons) do AddDungeon(list, areas, area, name) end
+    if areas[16544] then areas[16560] = areas[16544] end
+    -- Dire Maul's wings have separate Questie area IDs.
+    for area = 10022, 10027 do areas[area] = areas[2557] end
+    list[#list + 1] = {id = "drowned", name = drownedCityName}
+    table.sort(list, function(a, b) return a.name < b.name end)
+    if zoneDungeons then catalogue, dungeonByArea = list, areas end
+    return list, areas
+end
 
 local function QuestName(id)
     return db.QueryQuestSingle(id, "name")
@@ -38,6 +80,32 @@ function addon.GetDungeonChain(id)
     end
 end
 
+local dungeonRoutes
+function addon.GetDungeonRoute(dungeon)
+    if dungeon.id == "drowned" then return addon.GetDungeonChain() or {name = dungeon.name} end
+    local _, areas = addon.GetDungeonCatalogue()
+    if not dungeonRoutes and db.QuestPointers and db.QueryQuestSingle then
+        dungeonRoutes = {}
+        local hiddenQuests = corrections.hiddenQuests or {}
+        for id in pairs(db.QuestPointers) do
+            local area = db.QueryQuestSingle(id, "zoneOrSort")
+            local owner = areas[area]
+            if owner and not hiddenQuests[id] then
+                local races = db.QueryQuestSingle(id, "requiredRaces")
+                local classes = db.QueryQuestSingle(id, "requiredClasses")
+                if (not player.HasRequiredRace or player.HasRequiredRace(races))
+                    and (not player.HasRequiredClass or player.HasRequiredClass(classes)) then
+                    local route = dungeonRoutes[owner.id] or {name = owner.name, zoneQuests = true}
+                    dungeonRoutes[owner.id] = route
+                    route[#route + 1] = id
+                end
+            end
+        end
+        for _, route in pairs(dungeonRoutes) do table.sort(route) end
+    end
+    return dungeonRoutes and dungeonRoutes[dungeon.id] or {name = dungeon.name, zoneQuests = true}
+end
+
 local function GetStarter(id)
     local starts = db.QueryQuestSingle(id, "startedBy")
     if not starts then return end
@@ -55,7 +123,9 @@ local function GetStarter(id)
 end
 
 function addon.GetDungeonQuestStarter(id)
-    if not addon.GetDungeonChain(id) or IsTurnedIn(id) or data.ContainsQuest(id) then return end
+    local questArea = dungeonByArea and db.QueryQuestSingle and db.QueryQuestSingle(id, "zoneOrSort")
+    if not (addon.GetDungeonChain(id) or dungeonByArea and dungeonByArea[questArea]) then return end
+    if IsTurnedIn(id) or data.ContainsQuest(id) then return end
     local _, starters = GetStarter(id)
     if not (starters and distance.GetNearestFinisherOrStarter and zones.GetUiMapIdByAreaId) then return end
     local spawn, area = distance.GetNearestFinisherOrStarter(starters)
@@ -81,7 +151,8 @@ function addon.GetDungeonChainSteps(route)
             local classes = db.QueryQuestSingle(id, "requiredClasses")
             local any = db.QueryQuestSingle(id, "preQuestSingle")
             local all = not any and db.QueryQuestSingle(id, "preQuestGroup")
-            local phase = dungeonQuests[id] and "Dungeon quest" or followUps[id] and "Follow-up" or "Lead-in"
+            local phase = (route.zoneQuests or dungeonQuests[id]) and "Dungeon quest"
+                or followUps[id] and "Follow-up" or "Lead-in"
             local status
             if IsTurnedIn(id) then
                 status = "Turned in"
