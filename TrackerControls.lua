@@ -868,7 +868,9 @@ local function CenterOpenedMap(request)
         local x, y = GetMapPoint(request)
         if not x then return end
         local u, v = api.WorldFromMap(request.mapId, x, y)
-        if u and v then api.ShowWorld(u, v) end
+        if u and v and api.ShowWorld(u, v) and addon.FollowCenteredQuestPin then
+            addon.FollowCenteredQuestPin(request.id, api, u, v)
+        end
     end)
 end
 
@@ -878,6 +880,7 @@ function QuestieControllerDetails_ShowQuestOnMap()
     if not id then return end
     local mapId, quest, spawn = QuestMapDestination(id)
     if not (mapId and compat.OpenWorldMap) then return end
+    if addon.CancelCenteredQuestPin then addon.CancelCenteredQuestPin() end
     local api = OpenMapAPI
     local request = api and api.IsStitched and api.WorldFromMap and api.ShowWorld
         and {api = api, id = id, mapId = mapId, spawn = spawn}
@@ -917,6 +920,7 @@ local function CloseForGameMenu()
     CancelResume()
     mapReturn = nil
     mapCenterRequest = nil
+    if addon.CancelCenteredQuestPin then addon.CancelCenteredQuestPin() end
     panel:Hide()
 end
 
@@ -924,6 +928,7 @@ local function CloseForCombat()
     resumeTimer = nil
     mapReturn = nil
     mapCenterRequest = nil
+    if addon.CancelCenteredQuestPin then addon.CancelCenteredQuestPin() end
     if panel:IsShown() then
         local settings = QuestieControllerDetailsSettings
         local entry = entries[index]

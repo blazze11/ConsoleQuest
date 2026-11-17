@@ -68,6 +68,90 @@ local function GetPinQuest(node)
     end
 end
 
+local function SelectQuestPin(id, api, u, v)
+    if not CanUseCursor() then return end
+    local canvas, scroll = map:GetCanvas(), map.ScrollContainer
+    local mapId = map:GetMapID()
+    if not (canvas and scroll and mapId) then return end
+    local x, y = api.MapFromWorld(mapId, u, v)
+    local left, bottom, width, height = canvas:GetRect()
+    local viewLeft, viewBottom, viewWidth, viewHeight = scroll:GetRect()
+    if not (x and y and left and viewLeft) then return end
+
+    local canvasScale, viewScale = canvas:GetEffectiveScale(), scroll:GetEffectiveScale()
+    local targetX, targetY = (left + x * width) * canvasScale, (bottom + (1 - y) * height) * canvasScale
+    local minX, minY = viewLeft * viewScale, viewBottom * viewScale
+    local maxX, maxY = minX + viewWidth * viewScale, minY + viewHeight * viewScale
+    local radiusSquared = (64 * viewScale) ^ 2
+    local candidates = {}
+
+    local function AddPins(template, useIcon)
+        if not template then return end
+        for pin in map:EnumeratePinsByTemplate(template) do
+            local node = useIcon and pin.icon or pin
+            if GetPinQuest(node) == id and not pin:GetAttribute("nodeignore")
+                and not node:GetAttribute("nodeignore") then
+                local pinX, pinY = node:GetCenter()
+                if pinX and pinY then
+                    local scale = node:GetEffectiveScale()
+                    pinX, pinY = pinX * scale, pinY * scale
+                    local d = (pinX - targetX) ^ 2 + (pinY - targetY) ^ 2
+                    if d <= radiusSquared and pinX >= minX and pinX <= maxX and pinY >= minY and pinY <= maxY then
+                        candidates[#candidates + 1] = {node = node, distance = d}
+                    end
+                end
+            end
+        end
+    end
+
+    AddPins("QuestPinTemplate")
+    AddPins(questiePinTemplate, true)
+    table.sort(candidates, function(a, b) return a.distance < b.distance end)
+    for _, pin in ipairs(candidates) do
+        if ConsolePort:GetCursorNode() == pin.node or ConsolePort:SetCursorNodeIfActive(pin.node, true) then
+            return true
+        end
+    end
+end
+
+local centeredPinRequest
+function addon.CancelCenteredQuestPin()
+    centeredPinRequest = nil
+end
+
+function addon.FollowCenteredQuestPin(id, api, u, v)
+    if not (api.GetView and api.MapFromWorld and map.EnumeratePinsByTemplate) then return end
+    local request = {}
+    centeredPinRequest = request
+    local lastU, lastV, lastZoom
+    local stableSamples, attempts = 0, 0
+    local function TrySelect()
+        if centeredPinRequest ~= request then return end
+        if not (map:IsShown() and api.IsStitched()) or GetOpenMenu() or InCombatLockdown()
+            or (GameMenuFrame and GameMenuFrame:IsShown()) then
+            addon.CancelCenteredQuestPin()
+            return
+        end
+        local viewU, viewV, zoom = api.GetView()
+        if viewU and viewV and zoom and lastU and lastV and lastZoom
+            and math.abs(viewU - lastU) < 0.000001 and math.abs(viewV - lastV) < 0.000001
+            and math.abs(zoom - lastZoom) < 0.0001 then
+            stableSamples = stableSamples + 1
+        else
+            stableSamples = 0
+        end
+        lastU, lastV, lastZoom = viewU, viewV, zoom
+        attempts = attempts + 1
+        -- Wait for both the glide and any pin redraw after the final host-map change.
+        if (stableSamples >= 2 and SelectQuestPin(id, api, u, v)) or attempts >= 12 then
+            addon.CancelCenteredQuestPin()
+        else
+            C_Timer.After(0.08, TrySelect)
+        end
+    end
+    C_Timer.After(0.20, TrySelect)
+end
+
 local hint = CreateFrame("Frame", nil, map, "BackdropTemplate")
 hint:SetClampedToScreen(true)
 addon.StyleQuestPanel(hint, 28)
@@ -131,7 +215,10 @@ map:HookScript("OnUpdate", function(_, elapsed)
     UpdateHint()
 end)
 map:HookScript("OnShow", UpdateHint)
-map:HookScript("OnHide", function() hint:Hide() end)
+map:HookScript("OnHide", function()
+    hint:Hide()
+    addon.CancelCenteredQuestPin()
+end)
 
 local function RestoreQuestCursor(list, questId)
     if not (list and questId) then return end
@@ -149,6 +236,7 @@ local function RestoreQuestCursor(list, questId)
 end
 
 local function OpenControllerQuestDetails(list, questId, name, pin, actions)
+    addon.CancelCenteredQuestPin()
     local scope = pin and map or list
     C_Timer.After(0, function()
         if not (map:IsShown() and scope:IsVisible() and not InCombatLockdown()) then return end
@@ -192,6 +280,9 @@ end
 
 local cursor = ConsolePortCursor
 local input = ConsolePortInputHandler
+if cursor and cursor.Navigate then
+    hooksecurefunc(cursor, "Navigate", addon.CancelCenteredQuestPin)
+end
 if cursor and cursor.SetClickButtonsForNode then
     hooksecurefunc(cursor, "SetClickButtonsForNode", function(self, node)
         if not CanUseCursor() then return end
