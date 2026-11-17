@@ -105,10 +105,10 @@ navigation:SetWidth(panelWidth - 20)
 navigation:SetMaxLines(1)
 local actions = chrome:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
 actions:SetPoint("BOTTOM", 0, 10)
-local focusJumpHint = chrome:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-local focusJumpRowHeight = 27
-focusJumpHint:SetPoint("BOTTOM", 0, 37 + focusJumpRowHeight)
-focusJumpHint:Hide()
+local triggerHints = chrome:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+local triggerRowHeight = 27
+triggerHints:SetPoint("BOTTOM", 0, 37 + triggerRowHeight)
+triggerHints:Hide()
 addon.CreateQuestPanelCloseButton(chrome, function() panel:Hide() end)
 local dragHeader = CreateFrame("Frame", nil, chrome)
 dragHeader:SetPoint("TOPLEFT", 4, -4)
@@ -195,7 +195,7 @@ end
 local function RenderPreview(entry)
     local id = entry and entry.id
     local visible = id ~= nil
-    local extraHeight = focusJumpHint:IsShown() and focusJumpRowHeight or 0
+    local extraHeight = triggerHints:IsShown() and triggerRowHeight or 0
     for _, section in ipairs(previewSections) do
         section.heading:SetShown(visible)
         section.body:SetShown(visible)
@@ -290,17 +290,31 @@ local function GetTrackedFocusId()
     if type(id) == "number" and tracker.IsTrackedByQuestie(id) and data.ContainsQuest(id) then return id end
 end
 
+local function CanChangePreviewVisibility(entry)
+    local id = entry and entry.id
+    return id and data.ContainsQuest(id) and (not not tracker.IsTrackedByQuestie(id)) ~= hidden
+end
+
 local function RefreshLegend(entry)
-    local showFocusJump = not followUps and GetTrackedFocusId() ~= nil
-    if focusJumpHint:IsShown() ~= showFocusJump then
-        focusJumpHint:SetShown(showFocusJump)
-        local footerHeight = 65 + (showFocusJump and focusJumpRowHeight or 0)
+    local triggers = {}
+    if not followUps then
+        if CanChangePreviewVisibility(entry) then
+            triggers[#triggers + 1] = ControlPrompt("PADLTRIGGER", "LT", hidden and "Show quest" or "Hide quest")
+        end
+        if GetTrackedFocusId() then
+            triggers[#triggers + 1] = ControlPrompt("PADRTRIGGER", "RT", "Jump to focused quest")
+        end
+    end
+    local showTriggers = #triggers > 0
+    if triggerHints:IsShown() ~= showTriggers then
+        triggerHints:SetShown(showTriggers)
+        local footerHeight = 65 + (showTriggers and triggerRowHeight or 0)
         footerRule:ClearAllPoints()
         footerRule:SetPoint("BOTTOMLEFT", 17, footerHeight)
         footerRule:SetPoint("BOTTOMRIGHT", -17, footerHeight)
     end
-    if showFocusJump then
-        focusJumpHint:SetText(ControlPrompt("PADRTRIGGER", "RT", "Jump to focused quest"))
+    if showTriggers then
+        triggerHints:SetText(table.concat(triggers, "    "))
     end
     if followUps then
         navigation:SetText("After " .. followUps.source)
@@ -346,7 +360,9 @@ local function RefreshLegend(entry)
     if expandLabel then
         controls[#controls + 1] = ControlPrompt("PADLSHOULDER", "LB", expandLabel)
     end
-    controls[#controls + 1] = ControlPrompt("PAD4", "Y", "Sort")
+    if entry and entry.zone then
+        controls[#controls + 1] = ControlPrompt("PAD4", "Y", "Sort")
+    end
     controls[#controls + 1] = ControlPrompt("PAD2", "B", "Close")
     actions:SetText(table.concat(controls, "   "))
 end
@@ -1228,6 +1244,9 @@ panel:SetScript("OnGamePadButtonDown", function(self, button)
         MoveBetweenPreviews(button)
     elseif button == "PADRSHOULDER" then
         OpenQuestActions(entries[index])
+    elseif button == "PADLTRIGGER" then
+        local entry = entries[index]
+        if CanChangePreviewVisibility(entry) then ChangeVisibility(entry.id) end
     elseif button == "PADRTRIGGER" then
         JumpToFocusedQuest()
     elseif button == "PADLSHOULDER" then
@@ -1241,8 +1260,12 @@ panel:SetScript("OnGamePadButtonDown", function(self, button)
     elseif button == "PAD3" then
         ChangeFocus(entries[index])
     elseif button == "PAD4" then
-        Questie.db.profile.trackerSortObjectives = sorts[GetSortIndex() % #sorts + 1][1]
-        tracker:Update()
+        local entry = entries[index]
+        if entry and entry.zone then
+            Questie.db.profile.trackerSortObjectives = sorts[GetSortIndex() % #sorts + 1][1]
+            index = 1
+            tracker:Update()
+        end
     end
     return false
 end)
