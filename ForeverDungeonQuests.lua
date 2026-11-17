@@ -133,6 +133,7 @@ addon.foreverDungeonQuests = {
 addon.foreverDungeonQuestOverrides = {
     [391] = {objectiveDungeon = 717}, -- The Stockade Riots, part of the Defias chain.
     [92415] = {pickupDungeon = 16611}, -- The Blood-Stained Letter is found inside Ruins of Lordaeron.
+    [95790] = {pickupDungeon = 16985, pickup = "Partially Digested Journal on the ground in the Verdant Plains"},
     [95483] = {all = {96369}}, -- Thrall Needs to Know
     [94982] = {all = {94891}}, -- Eye of Mugg (Alliance)
     [78699] = {all = {78676}}, -- The Eye of Bhossca reward hand-in

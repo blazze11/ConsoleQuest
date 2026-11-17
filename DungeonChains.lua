@@ -570,6 +570,7 @@ function addon.GetDungeonQuestPreview(route, id)
     local prerequisites = quest.prerequisites
         or (route.entries and ListCataloguePrerequisites(quest, byId) or ListPrerequisites(quest, steps, byId))
     local location = questLocations[id]
+    local override = questOverrides[id]
     local progress
     if #prerequisites > 0 then
         for index, step in ipairs(prerequisites) do
@@ -583,7 +584,7 @@ function addon.GetDungeonQuestPreview(route, id)
     end
     return {
         objective = questObjectives[id],
-        pickup = location and location[1] or GetQuestLocation(id, "startedBy"),
+        pickup = (location and location[1]) or (override and override.pickup) or GetQuestLocation(id, "startedBy"),
         pickupDungeon = quest.pickupDungeon,
         turnIn = location and (location[2] or location[1]) or GetQuestLocation(id, "finishedBy"),
         progress = progress,
