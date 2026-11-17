@@ -560,57 +560,65 @@ function card:Refresh(resetScroll, restoredPosition)
     local keepVisible = not resetScroll and focused and (focused.reward or focused.quest)
         and (restoredPosition ~= nil
             or (focused.y >= position and focused.y + focused:GetHeight() <= position + scroll:GetHeight()))
-    local quest = data.GetQuest and data.GetQuest(id)
-    local zoneName = ZoneName(id, quest)
-    zone:SetText(zoneName or "Zone unavailable")
-    self.loaded = self.loaded or Read(rewardDataAvailable, id) == true
-    local summary, fixed, choices = Rewards(id, self.loaded)
     local y, index = 0, 0
     wipe(focusRows)
     local function Add(text, style, icon, key, reward, nextQuest)
         index = index + 1
         y = AddRow(index, y, text, style, icon, key, reward, nextQuest)
     end
-    local description, objectives = BlizzardQuestText(id)
-    self.hasQuestText = description ~= nil or objectives ~= nil
-    if not self.hasQuestText and not self.pending then self.showQuestText = false end
-    if self.showQuestText and self.hasQuestText then
-        Add("Quest text", "heading")
-        Add(description or objectives)
-        if description and objectives and description ~= objectives then
-            Add("Objectives", "heading")
-            Add(objectives)
+    if self.chain then
+        local steps = addon.GetDungeonChainSteps(self.chain)
+        zone:SetText("Quest chains and dungeon pickups")
+        for _, step in ipairs(steps) do
+            Add(step.text .. "\n" .. step.detail, "quest", "Interface\\GossipFrame\\AvailableQuestIcon",
+                "chain:" .. step.id, nil, step)
         end
     else
-        Add("Objectives", "heading")
-        Add(Objectives(id, quest))
-    end
-    y = y + 10
-    Add("Rewards", "heading")
-    if #summary > 0 then Add(table.concat(summary, "     ")) end
-    for i, item in ipairs(fixed) do
-        Add(item.name, "item", item.icon, "reward:" .. i, item.slot and item or nil)
-    end
-    if #choices > 0 then
-        Add("Choose one", "heading")
-        for i, item in ipairs(choices) do
-            Add(item.name, "item", item.icon, "choice:" .. i, item)
+        local quest = data.GetQuest and data.GetQuest(id)
+        zone:SetText(ZoneName(id, quest) or "Zone unavailable")
+        self.loaded = self.loaded or Read(rewardDataAvailable, id) == true
+        local summary, fixed, choices = Rewards(id, self.loaded)
+        local description, objectives = BlizzardQuestText(id)
+        self.hasQuestText = description ~= nil or objectives ~= nil
+        if not self.hasQuestText and not self.pending then self.showQuestText = false end
+        if self.showQuestText and self.hasQuestText then
+            Add("Quest text", "heading")
+            Add(description or objectives)
+            if description and objectives and description ~= objectives then
+                Add("Objectives", "heading")
+                Add(objectives)
+            end
+        else
+            Add("Objectives", "heading")
+            Add(Objectives(id, quest))
         end
-    end
-    if self.pending then
-        Add("Loading rewards…")
-    elseif #fixed == 0 and #choices == 0 and #summary == 0 then
-        Add(self.loaded and "No XP, coin, or item rewards reported" or "Reward data unavailable")
-    elseif not self.loaded and #fixed == 0 and #choices == 0 then
-        Add("Item reward data unavailable")
-    end
-    y = y + 10
-    Add("Follow-up quests", "heading")
-    if #self.followUps == 0 then
-        Add(self.noFollowUps)
-    end
-    for _, nextQuest in ipairs(self.followUps) do
-        Add(nextQuest.text, "quest", "Interface\\GossipFrame\\AvailableQuestIcon", "quest:" .. nextQuest.id, nil, nextQuest)
+        y = y + 10
+        Add("Rewards", "heading")
+        if #summary > 0 then Add(table.concat(summary, "     ")) end
+        for i, item in ipairs(fixed) do
+            Add(item.name, "item", item.icon, "reward:" .. i, item.slot and item or nil)
+        end
+        if #choices > 0 then
+            Add("Choose one", "heading")
+            for i, item in ipairs(choices) do
+                Add(item.name, "item", item.icon, "choice:" .. i, item)
+            end
+        end
+        if self.pending then
+            Add("Loading rewards…")
+        elseif #fixed == 0 and #choices == 0 and #summary == 0 then
+            Add(self.loaded and "No XP, coin, or item rewards reported" or "Reward data unavailable")
+        elseif not self.loaded and #fixed == 0 and #choices == 0 then
+            Add("Item reward data unavailable")
+        end
+        y = y + 10
+        Add("Follow-up quests", "heading")
+        if #self.followUps == 0 then
+            Add(self.noFollowUps)
+        end
+        for _, nextQuest in ipairs(self.followUps) do
+            Add(nextQuest.text, "quest", "Interface\\GossipFrame\\AvailableQuestIcon", "quest:" .. nextQuest.id, nil, nextQuest)
+        end
     end
     for i = index + 1, #rows do rows[i]:Hide() end
     content:SetHeight(math.max(1, y))
@@ -644,10 +652,10 @@ function card:UpdateKeyHint()
     content:SetShown(not inspecting)
     scroll:SetShown(not inspecting)
     if scrollBar then scrollBar:SetShown(not inspecting and scroll:GetVerticalScrollRange() > 0) end
-    local destination = self.hasQuestText and (self.showQuestText and "Objectives" or "Quest text")
+    local destination = not self.chain and self.hasQuestText and (self.showQuestText and "Objectives" or "Quest text")
     textToggle:SetText(destination or "")
-    textToggle:SetShown(self.hasQuestText and not inspecting)
-    textToggle:SetEnabled(self.hasQuestText and not inspecting)
+    textToggle:SetShown(not not destination and not inspecting)
+    textToggle:SetEnabled(not not destination and not inspecting)
     if self.hint then
         local row = self.focused
         local action = row and (row.reward and "Inspect item" or row.quest and "Open quest")
@@ -661,7 +669,7 @@ function card:UpdateKeyHint()
 end
 
 function card:ToggleQuestText()
-    if not self.questId or not self.hasQuestText or self.inspectedKey then return end
+    if self.chain or not self.questId or not self.hasQuestText or self.inspectedKey then return end
     self.showQuestText = not self.showQuestText
     self.focusKey = nil
     self:Refresh(true)
@@ -785,13 +793,14 @@ function card:LoadQuest(id, name, previous)
     self.request = nil
     self.questId = id
     self.questName = name
+    self.chain = previous and previous.chain
     self.showQuestText = not previous or previous.showQuestText
     self.focusKey = previous and previous.focus
     self.followUps, self.noFollowUps = addon.GetFollowUps(id)
     self.loaded = Read(rewardDataAvailable, id) == true
-    self.pending = not self.loaded and log.RequestLoadQuestByID ~= nil
+    self.pending = not self.chain and not self.loaded and log.RequestLoadQuestByID ~= nil
     local plainName = name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-    nameText:SetText(plainName)
+    nameText:SetText(self.chain and "The Drowned City" or plainName)
     self:Show()
     self:Refresh(true)
     if previous then
@@ -838,8 +847,19 @@ end
 function card:GetNavigationState()
     return {
         id = self.questId, name = self.questName, history = self.history,
-        focus = self.focusKey, scroll = scroll:GetVerticalScroll(), showQuestText = self.showQuestText,
+        focus = self.focusKey, scroll = scroll:GetVerticalScroll(), showQuestText = self.showQuestText, chain = self.chain,
     }
+end
+
+function card:OpenQuestChain()
+    if self.chain or self.inspectedKey or not addon.GetDungeonChain then return end
+    local route = addon.GetDungeonChain(self.questId)
+    if not route then return end
+    self.history[#self.history + 1] = {
+        id = self.questId, name = self.questName, focus = self.focusKey,
+        scroll = scroll:GetVerticalScroll(), showQuestText = self.showQuestText,
+    }
+    self:LoadQuest(self.questId, self.questName, {chain = route, focus = "chain:" .. self.questId, scroll = 0})
 end
 
 function card:Activate()
@@ -861,7 +881,7 @@ function card:Activate()
     elseif row.quest then
         self.history[#self.history + 1] = {
             id = self.questId, name = self.questName, focus = row.key, scroll = scroll:GetVerticalScroll(),
-            showQuestText = self.showQuestText,
+            showQuestText = self.showQuestText, chain = self.chain,
         }
         HideReward()
         self:LoadQuest(row.quest.id, row.quest.text)
@@ -890,6 +910,7 @@ local function ResetQuestDetails(self)
     self.questId, self.request, self.pending = nil, nil, false
     self.rewardHoverX, self.rewardHoverY = nil, nil
     self.inspectedKey, self.itemRequested, self.focused, self.history = nil, nil, nil, nil
+    self.chain = nil
     HideReward()
     HideRewardInspection()
 end

@@ -141,6 +141,7 @@ local resumeState, resumeTimer
 local mapReturn
 local mapCenterRequest
 local closeMapDetails
+local standaloneDungeonChain
 local previewId, previewRequest
 local requestedPreviews = {}
 local displayedTrackerSort
@@ -424,6 +425,7 @@ end)
 dragHeader:SetScript("OnDragStop", FinishDrag)
 
 local function QuestMapDestination(id)
+    if not id then return end
     local quest = data.GetQuest(id)
     local capabilities = mapEligibility.GetCapabilities and mapEligibility.GetCapabilities(quest)
     if capabilities and capabilities.canNavigateQuest then
@@ -432,6 +434,10 @@ local function QuestMapDestination(id)
         if mapId and mapId > 0 then return mapId, capabilities.quest, spawn end
     end
 
+    if addon.GetDungeonQuestStarter then
+        local startMap, spawn = addon.GetDungeonQuestStarter(id)
+        if startMap then return startMap, nil, spawn end
+    end
     local mapId = compat.GetQuestUiMapID and compat.GetQuestUiMapID(id)
     if type(mapId) == "number" and mapId > 0 then return mapId end
 end
@@ -453,6 +459,18 @@ local function DetailsHint(action, inspecting, destination, canScroll, hasChoice
         controls[#controls + 1] = ControlPrompt("PAD2", "B", "Back to quest")
         return "", table.concat(controls, "    ")
     end
+    if details.chain then
+        local row = details.focused
+        local controls = {}
+        if row and row.quest then
+            controls[#controls + 1] = ControlPrompt("PAD1", "A", "Open quest")
+            if QuestMapDestination(row.quest.id) then
+                controls[#controls + 1] = ControlPrompt("PAD3", "X", "Show on Map")
+            end
+        end
+        controls[#controls + 1] = ControlPrompt("PAD2", "B", "Back")
+        return ControlPrompt("DIRPADVERTICAL", "↑↓", "Select step"), table.concat(controls, "    ")
+    end
     local navigation, actions = {}, {}
     if canScroll and hasChoices then
         navigation[#navigation + 1] = ControlPrompt("DIRPADVERTICAL", "↑↓", "Scroll / select")
@@ -464,6 +482,9 @@ local function DetailsHint(action, inspecting, destination, canScroll, hasChoice
     end
     if CanOpenDetailsActions(details.questId) then
         navigation[#navigation + 1] = ControlPrompt("PADRSHOULDER", "RB", "Actions")
+    end
+    if addon.GetDungeonChain and addon.GetDungeonChain(details.questId) then
+        navigation[#navigation + 1] = ControlPrompt("PADLTRIGGER", "LT", "Quest Chain")
     end
     if action then
         actions[#actions + 1] = ControlPrompt("PAD1", "A", action)
@@ -810,6 +831,10 @@ end
 
 local function SelectedQuestID()
     if details:IsShown() then
+        if details.chain then
+            local row = details.focused
+            return row and row.quest and row.quest.id
+        end
         return details.questId
     end
     local entry
@@ -911,6 +936,7 @@ function QuestieControllerDetails_ShowQuestOnMap()
         local state = {
             hidden = hidden, index = index, key = entry and entry.key, followUps = followUps,
             previewSelections = previewSelections, details = details:GetNavigationState(),
+            dungeonChain = standaloneDungeonChain,
         }
         mapReturn = state
         if not WorldMapFrame:IsShown() then
@@ -1196,20 +1222,24 @@ panel:SetScript("OnGamePadButtonDown", function(self, button)
             questActions.pressed = button
         end
     elseif IsShowOnMapInput(button) or (button == "PAD3" and details:IsShown() and not details.inspectedKey
-        and QuestMapDestination(details.questId)) then
+        and QuestMapDestination(SelectedQuestID())) then
         StopDetailScroll()
         showOnMapKey = button
     elseif button == "PAD2" then
         StopDetailScroll()
         closeOnRelease = true
     elseif details:IsShown() then
-        if button == "PADDUP" or button == "PADDDOWN" then
+        if details.chain and (button == "PADDUP" or button == "PADDDOWN") then
+            details:MoveSelection(button == "PADDUP" and -1 or 1)
+        elseif button == "PADDUP" or button == "PADDDOWN" then
             StartDetailScroll(button)
         else
             StopDetailScroll()
             if button == "PAD1" then
                 details:Activate()
-            elseif button == "PADRSHOULDER" then
+            elseif button == "PADLTRIGGER" then
+                details:OpenQuestChain()
+            elseif button == "PADRSHOULDER" and not details.chain then
                 OpenDetailsActions()
             elseif button == "PAD4" then
                 details:ToggleQuestText()
@@ -1340,6 +1370,7 @@ panel:SetScript("OnHide", function(self)
     closeOnRelease, menuKey, showOnMapKey, followUps = false, nil, nil, nil
     pendingFocusJump = nil
     previewId, previewRequest = nil, nil
+    standaloneDungeonChain = nil
     if closeMapDetails then
         local callback = closeMapDetails
         closeMapDetails = nil
@@ -1404,11 +1435,16 @@ function addon.OpenWorldMapQuestDetails(id, name, onClose, fromPin, actions)
 end
 
 details:HookScript("OnHide", function()
-    if closeMapDetails and panel:IsShown() and not details.suspended then panel:Hide() end
+    if (closeMapDetails or standaloneDungeonChain) and panel:IsShown() and not details.suspended then panel:Hide() end
 end)
 
 local function OpenTracker(state)
-    if InCombatLockdown() or not tracker.started or not Questie_BaseFrame
+    if state and state.dungeonChain and not InCombatLockdown() then
+        standaloneDungeonChain = true
+        ShowControllerPanel()
+        local saved = state.details
+        OpenDetails({id = saved.id, text = saved.name}, saved)
+    elseif InCombatLockdown() or not tracker.started or not Questie_BaseFrame
         or not (Questie.db and Questie.db.profile.trackerEnabled) then
         if not state then print("Questie Controller Details: Enable the Questie tracker and open its controls out of combat.") end
     elseif not (lines.GetLine and data.GetQuest and data.ContainsQuest and data.GetColoredQuestName
@@ -1489,6 +1525,28 @@ end
 SLASH_QUESTIECONTROLLERTRACKER1 = "/qct"
 SlashCmdList.QUESTIECONTROLLERTRACKER = function(message)
     local command = message:match("^%s*(%S+)%s*$")
+    if command == "drowned" then
+        if InCombatLockdown() then return end
+        local route = addon.GetDungeonChain and addon.GetDungeonChain()
+        local steps, selected
+        if route then steps, selected = addon.GetDungeonChainSteps(route) end
+        if not selected then
+            print("Questie Controller Details: The Drowned City quest data is unavailable.")
+            return
+        end
+        if panel:IsShown() then panel:Hide() end
+        CancelResume()
+        mapReturn = nil
+        standaloneDungeonChain = true
+        ShowControllerPanel()
+        for _, step in ipairs(steps) do
+            if step.id == selected then
+                OpenDetails(step, {chain = route, focus = "chain:" .. selected, scroll = 0})
+                break
+            end
+        end
+        return
+    end
     if command == "autofocus" then
         if not canAutoFocus then
             print("Questie Controller Details: Auto-focus on progress requires a compatible Questie version.")
