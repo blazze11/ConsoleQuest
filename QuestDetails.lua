@@ -531,7 +531,6 @@ local function AddRow(index, y, text, style, icon, key, reward, quest)
         row.icon:SetPoint("TOPLEFT", 4, -4)
         row.icon:SetSize(24, 24)
         row.bg = row:CreateTexture(nil, "BACKGROUND")
-        row.bg:SetAllPoints()
         row:SetScript("OnClick", function(self)
             if not card.inspectedKey and (self.reward or self.quest) then
                 card:SelectRow(self)
@@ -555,26 +554,31 @@ local function AddRow(index, y, text, style, icon, key, reward, quest)
     end
     row.key, row.y, row.style, row.reward, row.quest = key, y, style, reward, quest
     row:EnableMouse(reward ~= nil or quest ~= nil)
-    local tile = style == "item" or style == "quest" or style == "prerequisite"
+    local prerequisite = style == "prerequisite"
+    local stage = style == "stage"
+    local tile = style == "item" or style == "quest" or prerequisite
     row:ClearAllPoints()
     row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
-    local showIcon = tile and style ~= "prerequisite"
+    row.bg:ClearAllPoints()
+    row.bg:SetPoint("TOPLEFT", row, "TOPLEFT", (prerequisite or stage) and 18 or 0, 0)
+    row.bg:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0)
+    local showIcon = tile and not prerequisite
     row.icon:SetShown(showIcon)
     if showIcon then
         row.icon:SetTexture(icon or 134400)
     end
-    local inset = style == "prerequisite" and 49 or tile and 35 or 4
+    local inset = prerequisite and 48 or stage and 26 or tile and 35 or 4
     local dungeon = quest and quest.dungeon
     local grouped = quest and quest.grouped
     local width = detailContentWidth - inset - 4
     row.text:ClearAllPoints()
-    row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset, tile and -7 or 0)
+    row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset, tile and -7 or stage and -4 or 0)
     row.text:SetWidth(width - (dungeon and 56 or 0))
     row.text:SetFontObject(style == "heading" and GameFontNormalLarge or GameFontHighlight)
     local color = grouped and statusColors[quest.state]
     if color then
         row.text:SetTextColor(unpack(color))
-    elseif style == "heading" then
+    elseif style == "heading" or stage then
         row.text:SetTextColor(1, 0.82, 0)
     else
         row.text:SetTextColor(1, 1, 1)
@@ -599,9 +603,9 @@ local function AddRow(index, y, text, style, icon, key, reward, quest)
         row.description:SetText(quest.detail)
         height = height + 3 + math.ceil(row.description:GetStringHeight())
     end
-    row:SetHeight(tile and math.max(32, height + 14) or math.max(14, height))
+    row:SetHeight(tile and math.max(32, height + 14) or stage and height + 8 or math.max(14, height))
     if reward or quest then focusRows[#focusRows + 1] = row end
-    return y + row:GetHeight() + (style == "heading" and 7 or 5)
+    return y + row:GetHeight() + (style == "heading" and 7 or stage and 1 or 5)
 end
 
 function card:Refresh(resetScroll, restoredPosition)
@@ -622,9 +626,8 @@ function card:Refresh(resetScroll, restoredPosition)
         index = index + 1
         y = AddRow(index, y, text, style, icon, key, reward, nextQuest)
     end
-    local function AddChainStep(step, style, number)
+    local function AddChainStep(step, style)
         local text = step.grouped and step.text or step.text .. "\n" .. step.detail
-        if number then text = ("%d. %s"):format(number, text) end
         local icon = "Interface\\GossipFrame\\AvailableQuestIcon"
         if step.prerequisites and #step.prerequisites > 0 then
             local expanded = self.expandedQuest == step.id
@@ -634,12 +637,11 @@ function card:Refresh(resetScroll, restoredPosition)
     end
     local function AddPrerequisiteStages(prerequisites, chainSteps)
         for number, stage in ipairs(addon.GetDungeonPrerequisiteStages(prerequisites, chainSteps)) do
-            if #stage > 1 then
-                Add(("%d. Both required · any order"):format(number))
-                for _, step in ipairs(stage) do AddChainStep(step, "prerequisite") end
-            else
-                AddChainStep(stage[1], "prerequisite", number)
-            end
+            local label = ("Step %d"):format(number)
+            if #stage > 1 then label = label .. "  ·  Both required, any order" end
+            Add(label, "stage")
+            for _, step in ipairs(stage) do AddChainStep(step, "prerequisite") end
+            y = y + 3
         end
     end
     if self.dungeons then
@@ -795,6 +797,12 @@ function card:SelectRow(row)
     for _, tile in ipairs(rows) do
         if tile == row then
             tile.bg:SetColorTexture(0.45, 0.30, 0.12, 0.72)
+            tile.bg:Show()
+        elseif tile.style == "stage" then
+            tile.bg:SetColorTexture(0.40, 0.28, 0.12, 0.65)
+            tile.bg:Show()
+        elseif tile.style == "prerequisite" then
+            tile.bg:SetColorTexture(0.23, 0.16, 0.08, 0.36)
             tile.bg:Show()
         else
             tile.bg:SetColorTexture(0.23, 0.16, 0.08, 0.55)

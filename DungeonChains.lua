@@ -227,6 +227,18 @@ local function GroupDungeonSteps(steps)
     return {quests = quests}
 end
 
+local function QuestTitle(id, name, grouped)
+    if not grouped then
+        return questLib.GetColoredQuestName and questLib:GetColoredQuestName(id, true, false) or name
+    end
+    local level = questLib.GetEffectiveQuestLevel and questLib.GetEffectiveQuestLevel(id)
+        or db.QueryQuestSingle(id, "questLevel")
+    if not level or level <= 0 then return name end
+    if dungeonQuests[id] then return ("[%dD] %s"):format(level, name) end
+    local prefix = questLib.GetLevelString and questLib:GetLevelString(id, level) or ("[%d] "):format(level)
+    return prefix .. name
+end
+
 function addon.GetDungeonChainSteps(route)
     local steps, activeId, nextId = {}, nil, nil
     for _, id in ipairs(route) do
@@ -268,10 +280,8 @@ function addon.GetDungeonChainSteps(route)
             elseif all and #all > 0 then
                 detail = detail .. "\nComplete all: " .. RequirementNames(all)
             end
-            local title = not route.grouped and questLib.GetColoredQuestName
-                and questLib:GetColoredQuestName(id, true, false) or name
             steps[#steps + 1] = {
-                id = id, text = title, detail = detail, state = state, requires = any or all,
+                id = id, text = QuestTitle(id, name, route.grouped), detail = detail, state = state, requires = any or all,
                 requiresAll = all, grouped = route.grouped,
             }
         end
