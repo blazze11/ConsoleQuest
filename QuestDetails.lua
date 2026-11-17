@@ -194,6 +194,7 @@ end
 
 local card = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
 local detailTop, detailBottom, detailContentWidth = 87, 65, 351
+local dungeonListTop, dungeonListHeight = 135, 500
 addon.QuestDetails = card
 card:SetSize(addon.QuestPanelWidth, 368)
 card:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -213,6 +214,28 @@ zone:SetWidth(238)
 zone:SetJustifyH("LEFT")
 zone:SetMaxLines(1)
 zone:SetTextColor(0.85, 0.73, 0.52)
+
+local dungeonSummary = CreateFrame("Frame", nil, card)
+dungeonSummary:SetPoint("TOPLEFT", 20, -48)
+dungeonSummary:SetSize(detailContentWidth, 80)
+dungeonSummary:Hide()
+local function CreateDungeonFact(label, x, y, width)
+    local heading = dungeonSummary:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    heading:SetPoint("TOPLEFT", x, y)
+    heading:SetText(label)
+    local value = dungeonSummary:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    value:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -3)
+    value:SetWidth(width)
+    value:SetJustifyH("LEFT")
+    value:SetMaxLines(1)
+    return value
+end
+local dungeonLevels = CreateDungeonFact("Level range", 0, 0, 94)
+local dungeonZone = CreateDungeonFact("Zone", 104, 0, 145)
+local dungeonEncounters = CreateDungeonFact("Encounters", 264, 0, 87)
+local dungeonFaction = CreateDungeonFact("Entrance faction", 0, -38, 150)
+local dungeonQuestCount = CreateDungeonFact("Dungeon quests", 160, -38, 170)
+
 addon.CreateQuestPanelCloseButton(card, function() card:Back() end)
 
 local modernButton, textToggle = pcall(CreateFrame, "Button", nil, card, "SharedButtonSmallTemplate")
@@ -567,10 +590,10 @@ function card:Refresh(resetScroll, restoredPosition)
         y = AddRow(index, y, text, style, icon, key, reward, nextQuest)
     end
     if self.dungeons then
-        zone:SetText("Select a dungeon")
         for _, dungeon in ipairs(self.dungeons) do
-            Add(dungeon.name, "quest", "Interface\\GossipFrame\\AvailableQuestIcon", "dungeon:" .. dungeon.id, nil,
-                {dungeon = dungeon})
+            local text = dungeon.name .. "  |ffc9aa7b" .. dungeon.levels .. "|r"
+            Add(text, "quest", "Interface\\GossipFrame\\AvailableQuestIcon", "dungeon:" .. dungeon.id,
+                nil, {dungeon = dungeon})
         end
     elseif self.chain then
         local steps = addon.GetDungeonChainSteps(self.chain)
@@ -655,7 +678,16 @@ function card:UpdateKeyHint()
     local inspecting = self.inspectedKey ~= nil
     if not inspecting then HideRewardInspection() end
     nameText:SetShown(not inspecting)
-    zone:SetShown(not inspecting)
+    zone:SetShown(not inspecting and not self.dungeons)
+    local dungeon = self.dungeons and self.focused and self.focused.quest and self.focused.quest.dungeon
+    dungeonSummary:SetShown(dungeon ~= nil)
+    if dungeon then
+        dungeonLevels:SetText(dungeon.levels)
+        dungeonZone:SetText(dungeon.zone)
+        dungeonEncounters:SetText(tostring(dungeon.encounters))
+        dungeonFaction:SetText(dungeon.faction)
+        dungeonQuestCount:SetText(tostring(dungeon.questCount))
+    end
     content:SetShown(not inspecting)
     scroll:SetShown(not inspecting)
     if scrollBar then scrollBar:SetShown(not inspecting and scroll:GetVerticalScrollRange() > 0) end
@@ -846,7 +878,10 @@ function card:FitToHeight(desired, top)
 end
 
 function card:FitToContent()
-    self:FitToHeight(math.max(368, content:GetHeight() + detailTop + detailBottom + 4), detailTop)
+    local top = self.dungeons and dungeonListTop or detailTop
+    scroll:SetPoint("TOPLEFT", 20, -top)
+    local desired = math.max(368, content:GetHeight() + top + detailBottom + 4)
+    self:FitToHeight(self.dungeons and math.min(dungeonListHeight, desired) or desired, top)
 end
 
 function card:Open(id, name, preview, alignLeft, hint, state)

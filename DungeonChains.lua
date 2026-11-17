@@ -32,8 +32,49 @@ local extraDungeons = {
 }
 local catalogue, dungeonByArea
 
+-- Forever's recommended ranges and encounter counts, with the wings combined where the browser groups them.
+-- https://forevermastery.com/en/dungeons
+-- Quest totals come from the dungeon checklists, which list preparation and reward steps separately.
+-- https://wowaddons.gg/dungeons
+-- Minimum level, maximum level, entrance zone, encounters, dungeon quests, entrance faction.
+local dungeonFacts = {
+    [2437] = {13, 18, "Orgrimmar", 4, 5, "Horde"},
+    [16919] = {13, 18, "Ironforge", 4, 5, "Alliance"},
+    [16611] = {15, 20, "Tirisfal Glades", 7, 12, "Horde"},
+    [718] = {15, 24, "The Barrens", 8, 7, "Horde"},
+    [1581] = {17, 26, "Westfall", 8, 9, "Alliance"},
+    [209] = {20, 30, "Silverpine Forest", 8, 7, "Horde"},
+    [16732] = {24, 29, "Wetlands", 4, 8},
+    [719] = {24, 32, "Ashenvale", 7, 11},
+    [717] = {24, 32, "Stormwind City", 5, 6, "Alliance"},
+    [16544] = {28, 33, "Alterac Mountains", 9, 8},
+    [721] = {29, 38, "Dun Morogh", 5, 11, "Alliance"},
+    [491] = {29, 38, "The Barrens", 6, 8, "Horde"},
+    [796] = {30, 46, "Tirisfal Glades", 7, 11, "Horde"},
+    drowned = {35, 40, "Stranglethorn Vale", 6, 8},
+    [722] = {37, 46, "The Barrens", 6, 9, "Horde"},
+    [17780] = {40, 45, "Riverglades", 5, 7},
+    [1337] = {41, 51, "Badlands", 8, 17},
+    [1176] = {44, 54, "Tanaris", 8, 12},
+    [2100] = {46, 55, "Desolace", 8, 13},
+    alcaz = {48, 53, "Dustwallow Marsh", 5, 8},
+    [1477] = {50, 60, "Swamp of Sorrows", 8, 12},
+    [1584] = {52, 60, "Blackrock Mountain", 21, 32},
+    [2557] = {54, 60, "Feralas", 19, 34},
+    [1583] = {55, 60, "Blackrock Mountain", 14, "17 lower / 20 upper"},
+    [1216] = {55, 60, "Azshara", 7, 7},
+    [2057] = {58, 60, "Western Plaguelands", 14, 15},
+    [2017] = {58, 60, "Eastern Plaguelands", 19, 17},
+    [16985] = {58, 60, "Un'Goro Crater", 11, 6},
+}
+
 local function AddDungeon(list, areas, id, name, aliases)
-    local dungeon = {id = id, name = name}
+    local facts = dungeonFacts[id]
+    local dungeon = {
+        id = id, name = name, low = facts[1], high = facts[2],
+        levels = ("%d–%d"):format(facts[1], facts[2]), zone = facts[3],
+        encounters = facts[4], questCount = facts[5], faction = facts[6] or "Neutral",
+    }
     list[#list + 1] = dungeon
     areas[id] = dungeon
     for _, alias in ipairs(aliases or {}) do areas[alias] = dungeon end
@@ -54,8 +95,12 @@ function addon.GetDungeonCatalogue()
     if areas[16544] then areas[16560] = areas[16544] end
     -- Dire Maul's wings have separate Questie area IDs.
     for area = 10022, 10027 do areas[area] = areas[2557] end
-    list[#list + 1] = {id = "drowned", name = drownedCityName}
-    table.sort(list, function(a, b) return a.name < b.name end)
+    AddDungeon(list, areas, "drowned", drownedCityName)
+    table.sort(list, function(a, b)
+        if a.low ~= b.low then return a.low < b.low end
+        if a.high ~= b.high then return a.high < b.high end
+        return a.name < b.name
+    end)
     if zoneDungeons then catalogue, dungeonByArea = list, areas end
     return list, areas
 end
