@@ -526,6 +526,39 @@ local dungeonAtlas = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlas
 local dungeonTexture = "Interface\\Icons\\INV_Misc_Rune_01"
 local dungeonPickupIcon = dungeonAtlas and " |A:Dungeon:21:21|a" or " |T" .. dungeonTexture .. ":21:21|t"
 
+-- Questie uses the client class ID minus one as the bit index.
+local foreverClasses = {"Warrior", "Paladin", "Hunter", "Rogue", "Priest", false,
+    "Shaman", "Mage", "Warlock", false, "Druid"}
+
+local function ClassIcon(class)
+    local atlas = "classicon-" .. class:lower()
+    if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
+        return ("|A:%s:17:17|a"):format(atlas)
+    end
+    local coords = CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[class:upper()]
+    if coords then
+        return ("|TInterface\\Glues\\CharacterCreate\\UI-CharacterCreate-Classes:17:17:0:0:256:256:%d:%d:%d:%d|t")
+            :format(coords[1] * 256, coords[2] * 256, coords[3] * 256, coords[4] * 256)
+    end
+    return ("|TInterface\\Icons\\ClassIcon_%s:17:17|t"):format(class)
+end
+
+local function ClassRequirements(mask, includeNames)
+    if not mask or mask == 0 then return end
+    local classes = {}
+    for id, class in ipairs(foreverClasses) do
+        local flag = 2 ^ (id - 1)
+        if class and mask % (flag * 2) >= flag then
+            local icon = ClassIcon(class)
+            local name = LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[class:upper()] or class
+            classes[#classes + 1] = includeNames and (icon .. " " .. name) or icon
+        end
+    end
+    if #classes > 0 then
+        return table.concat(classes, includeNames and " or " or " "), #classes
+    end
+end
+
 local function DungeonLevelColor(dungeon)
     local level = UnitLevel and UnitLevel("player")
     if not level or level <= 0 then return 0.85, 0.73, 0.52 end
@@ -678,6 +711,8 @@ function card:Refresh(resetScroll, restoredPosition)
     end
     local function AddChainStep(step, style, number)
         local text = step.grouped and step.text or step.text .. "\n" .. step.detail
+        local classIcons = ClassRequirements(step.requiredClasses)
+        if classIcons then text = text .. "  " .. classIcons end
         if step.pickupDungeon then text = text .. dungeonPickupIcon end
         if step.objectiveDungeon then text = text .. "  ·  Requires " .. step.objectiveDungeon end
         if number then text = ("%d. %s"):format(number, text) .. (stepStatusIcons[step.state] or "") end
@@ -729,6 +764,12 @@ function card:Refresh(resetScroll, restoredPosition)
             Add(Objectives(id, quest, preview and preview.objective))
         end
         if preview then
+            if preview.objectiveNote then Add(preview.objectiveNote) end
+            local requiredClasses, classCount = ClassRequirements(preview.requiredClasses, true)
+            if requiredClasses then
+                Add(classCount == 1 and "Required class" or "Required classes", "heading")
+                Add(requiredClasses)
+            end
             if preview.pickup or preview.pickupDungeon then
                 local heading = "Pickup"
                 if preview.pickupDungeon then

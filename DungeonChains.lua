@@ -518,7 +518,7 @@ function addon.GetDungeonChainSteps(route)
                 id = id, name = name, text = QuestTitle(id, name, route.grouped), detail = detail, state = state,
                 requires = any or all, pickupDungeon = route.grouped and GetPickupDungeon(id),
                 objectiveDungeon = objectiveDungeon,
-                grouped = route.grouped, any = any,
+                grouped = route.grouped, any = any, requiredClasses = classes,
                 shortStatus = state == "locked" and "Locked" or not state and "Available" or status,
                 minLevel = level,
             }
@@ -584,6 +584,8 @@ function addon.GetDungeonQuestPreview(route, id)
     end
     return {
         objective = questObjectives[id],
+        objectiveNote = override and override.objectiveNote,
+        requiredClasses = quest.requiredClasses,
         pickup = (location and location[1]) or (override and override.pickup) or GetQuestLocation(id, "startedBy"),
         pickupDungeon = quest.pickupDungeon,
         turnIn = location and (location[2] or location[1]) or (override and override.turnIn)

@@ -150,8 +150,10 @@ addon.foreverDungeonQuestOverrides = {
     [96369] = {pickupDungeon = "alcaz", pickup = "Perfumed Note found after Blazeroar"},
     [92070] = {pickupDungeon = 1216, pickup = "Feathered Charm Necklace looted in Blackmaw Hold"},
     [95790] = {pickupDungeon = 16985, pickup = "Partially Digested Journal on the ground in the Verdant Plains"},
-    [79963] = {pickupDungeon = 796, pickup = "Aeonas, rear chamber of the Scarlet Monastery Cathedral"},
-    [79970] = {pickupDungeon = 796, pickup = "Aeonas, rear chamber of the Scarlet Monastery Cathedral",
+    -- Forever Wowhead quest 79963: player-confirmed room and healing requirement.
+    [79963] = {pickupDungeon = 796, pickup = "Aeonas, in Whitemane's room in the Cathedral",
+        objectiveNote = "Heal Aeonas to full health before handing in the quest."},
+    [79970] = {pickupDungeon = 796, pickup = "Aeonas, in Whitemane's room in the Cathedral",
         turnIn = "Aeonas, Cathedral of Light, Stormwind"},
     [94982] = {all = {94891}}, -- Eye of Mugg (Alliance)
     [78699] = {all = {78676}}, -- The Eye of Bhossca reward hand-in
