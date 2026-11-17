@@ -129,12 +129,27 @@ addon.foreverDungeonQuests = {
     },
 }
 
--- Forever gates confirmed outside the installed QuestieDB rows.
+-- Forever pickup and prerequisite data missing from the installed QuestieDB rows.
+-- Pickup locations are cross-checked against Dungeon Journal and NeedRoll where both list them.
 addon.foreverDungeonQuestOverrides = {
     [391] = {objectiveDungeon = 717}, -- The Stockade Riots, part of the Defias chain.
     [92415] = {pickupDungeon = 16611}, -- The Blood-Stained Letter is found inside Ruins of Lordaeron.
+    [95250] = {pickupDungeon = 16611, pickup = "Captain Truman, just inside the entrance"},
+    [95664] = {pickupDungeon = 16732, pickup = "Titan Relic dropped by a Relic Guardian"},
+    [95795] = {pickupDungeon = 16732, pickup = "Daewyn Songblade"},
+    [95809] = {pickupDungeon = 16732, pickup = "Ardin Grassman"},
+    [95810] = {pickupDungeon = 16732, pickup = "Titan Relic dropped by a Relic Guardian"},
+    [96987] = {pickupDungeon = 16544, pickup = "Rexxie Copperclutch near the sewer entrance"},
+    [94973] = {pickupDungeon = 17780, pickup = "Krol'dok Moulding dropped by Tunk"},
+    [94980] = {pickupDungeon = 17780, pickup = "Krol'dok Moulding dropped by Tunk"},
+    [95263] = {pickupDungeon = "alcaz", pickup = "After discovering what happened to King Varian Wrynn"},
+    [95454] = {pickupDungeon = "alcaz", pickup = "Commander Folkar"},
+    [95483] = {pickupDungeon = "alcaz", pickup = "Commander Folkar", all = {96369}},
+    [96335] = {pickupDungeon = "alcaz", pickup = "Mason Connery, while still chained"},
+    [96337] = {pickupDungeon = "alcaz", pickup = "Mason Connery, after freeing him"},
+    [96369] = {pickupDungeon = "alcaz", pickup = "Perfumed Note found after Blazeroar"},
+    [92070] = {pickupDungeon = 1216, pickup = "Feathered Charm Necklace looted in Blackmaw Hold"},
     [95790] = {pickupDungeon = 16985, pickup = "Partially Digested Journal on the ground in the Verdant Plains"},
-    [95483] = {all = {96369}}, -- Thrall Needs to Know
     [94982] = {all = {94891}}, -- Eye of Mugg (Alliance)
     [78699] = {all = {78676}}, -- The Eye of Bhossca reward hand-in
 
