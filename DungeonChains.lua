@@ -586,7 +586,8 @@ function addon.GetDungeonQuestPreview(route, id)
         objective = questObjectives[id],
         pickup = (location and location[1]) or (override and override.pickup) or GetQuestLocation(id, "startedBy"),
         pickupDungeon = quest.pickupDungeon,
-        turnIn = location and (location[2] or location[1]) or GetQuestLocation(id, "finishedBy"),
+        turnIn = location and (location[2] or location[1]) or (override and override.turnIn)
+            or GetQuestLocation(id, "finishedBy"),
         progress = progress,
     }
 end

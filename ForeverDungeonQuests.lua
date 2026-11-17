@@ -56,7 +56,7 @@ addon.foreverDungeonQuests = {
     },
     [796] = { -- Scarlet Monastery
         neutral = {1951, 78699},
-        Alliance = {1050, 1053, 79946, 96800},
+        Alliance = {1050, 1053, 79970, 96800},
         Horde = {1048, 1049, 1051, 1113, 1394},
     },
     [722] = { -- Razorfen Downs
@@ -99,10 +99,10 @@ addon.foreverDungeonQuests = {
         Horde = {3907, 4004, 4063, 4132, 4134, 7201, 97197},
     },
     [2557] = { -- Dire Maul
-        neutral = {5518, 5525, 5526, 7441, 7463, 7483, 7484, 7485, 7498, 7499, 7500, 7502, 7503,
-            7504, 7506, 7507, 7631, 7703, 7877},
-        Alliance = {5247, 7482, 7488, 7501, 7643},
-        Horde = {7481, 7489, 7505},
+        neutral = {5518, 5525, 5526, 7441, 7463, 7483, 7484, 7485, 7498, 7499, 7500, 7501, 7502, 7503,
+            7504, 7505, 7506, 7508, 7631, 7703, 7877},
+        Alliance = {5247, 7482, 7488, 7643},
+        Horde = {7481, 7489},
     },
     [1583] = { -- Blackrock Spire
         neutral = {4729, 4735, 4742, 4743, 4788, 4862, 4866, 4867, 5047, 5127, 5160, 7761},
@@ -150,6 +150,9 @@ addon.foreverDungeonQuestOverrides = {
     [96369] = {pickupDungeon = "alcaz", pickup = "Perfumed Note found after Blazeroar"},
     [92070] = {pickupDungeon = 1216, pickup = "Feathered Charm Necklace looted in Blackmaw Hold"},
     [95790] = {pickupDungeon = 16985, pickup = "Partially Digested Journal on the ground in the Verdant Plains"},
+    [79963] = {pickupDungeon = 796, pickup = "Aeonas, rear chamber of the Scarlet Monastery Cathedral"},
+    [79970] = {pickupDungeon = 796, pickup = "Aeonas, rear chamber of the Scarlet Monastery Cathedral",
+        turnIn = "Aeonas, Cathedral of Light, Stormwind"},
     [94982] = {all = {94891}}, -- Eye of Mugg (Alliance)
     [78699] = {all = {78676}}, -- The Eye of Bhossca reward hand-in
 
