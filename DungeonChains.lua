@@ -233,7 +233,7 @@ local function GetDrownedRoute(id)
     end
 end
 
-local knownRoutes, routeByQuest, dungeonByQuest = {}, {}, {}
+local knownRoutes, catalogueEntries, routeByQuest, dungeonByQuest = {}, {}, {}, {}
 for area, factions in pairs(catalogueQuests) do
     for _, entries in pairs(factions) do
         for _, id in ipairs(entries) do
@@ -269,19 +269,27 @@ local function AddRouteQuest(route, seen, id)
     if not routeByQuest[id] then routeByQuest[id] = route end
 end
 
-local function GetCatalogueRoute(area, name)
+local function GetCatalogueEntries(area)
+    if catalogueEntries[area] then return catalogueEntries[area] end
     local faction = UnitFactionGroup and UnitFactionGroup("player")
-    if not (faction and db.QueryQuestSingle) then return end
-    if knownRoutes[area] then return knownRoutes[area] end
     local factions = catalogueQuests[area]
-    if not factions then return end
-    local route, seen = {name = name, area = area, grouped = true, entries = {}}, {}
+    if not (faction and factions and db.QueryQuestSingle) then return end
+    local entries = {}
     for _, list in ipairs({factions.neutral or {}, factions[faction] or {}}) do
         for _, id in ipairs(list) do
-            AddRouteQuest(route, seen, id)
-            if seen[id] then route.entries[#route.entries + 1] = id end
+            if QuestName(id) and CharacterMatches(id) then entries[#entries + 1] = id end
         end
     end
+    catalogueEntries[area] = entries
+    return entries
+end
+
+local function GetCatalogueRoute(area, name)
+    if knownRoutes[area] then return knownRoutes[area] end
+    local entries = GetCatalogueEntries(area)
+    if not entries then return end
+    local route, seen = {name = name, area = area, grouped = true, entries = entries}, {}
+    for _, id in ipairs(entries) do AddRouteQuest(route, seen, id) end
     knownRoutes[area] = route
     return route
 end
@@ -515,12 +523,27 @@ function addon.GetDungeonChainSteps(route)
 end
 
 function addon.GetDungeonQuestCount(dungeon)
+    local _, total = addon.GetDungeonQuestProgress(dungeon)
+    return total or (dungeon.id == "drowned" and "Unavailable" or "Unverified")
+end
+
+function addon.GetDungeonQuestProgress(dungeon)
+    local entries
     if dungeon.id == "drowned" then
         local route = GetDrownedRoute()
-        return route and #select(3, addon.GetDungeonChainSteps(route)).quests or "Unavailable"
+        if not route then return end
+        local _, _, groups = addon.GetDungeonChainSteps(route)
+        entries = {}
+        for _, quest in ipairs(groups.quests) do entries[#entries + 1] = quest.id end
+    else
+        entries = GetCatalogueEntries(dungeon.id)
     end
-    local route = GetCatalogueRoute(dungeon.id, dungeon.name)
-    return route and #route.entries or "Unverified"
+    if not entries then return end
+    local completed = 0
+    for _, id in ipairs(entries) do
+        if IsTurnedIn(id) then completed = completed + 1 end
+    end
+    return completed, #entries
 end
 
 local function GetQuestLocation(id, field)

@@ -234,7 +234,7 @@ local dungeonLevels = CreateDungeonFact("Level range", 0, 0, 94)
 local dungeonZone = CreateDungeonFact("Zone", 104, 0, 145)
 local dungeonEncounters = CreateDungeonFact("Encounters", 264, 0, 87)
 local dungeonFaction = CreateDungeonFact("Entrance faction", 0, -38, 150)
-local dungeonQuestCount = CreateDungeonFact("Dungeon quests", 160, -38, 170)
+local dungeonQuestCount = CreateDungeonFact("Quest progress", 160, -38, 170)
 
 addon.CreateQuestPanelCloseButton(card, function() card:Back() end)
 
@@ -522,8 +522,21 @@ local stepStatusIcons = {
     ready = "  |TInterface\\GossipFrame\\ActiveQuestIcon:14:14|t",
 }
 local chainIcon = "Interface\\AddOns\\QuestieControllerDetails\\Media\\QuestChain.tga"
-local dungeonPickupIcon = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("Dungeon")
-    and " |A:Dungeon:14:14|a" or " |TInterface\\Icons\\INV_Misc_Rune_01:14:14|t"
+local dungeonAtlas = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("Dungeon")
+local dungeonTexture = "Interface\\Icons\\INV_Misc_Rune_01"
+local dungeonPickupIcon = dungeonAtlas and " |A:Dungeon:21:21|a" or " |T" .. dungeonTexture .. ":21:21|t"
+
+local function DungeonLevelColor(dungeon)
+    local level = UnitLevel and UnitLevel("player")
+    if not level or level <= 0 then return 0.85, 0.73, 0.52 end
+    if level < dungeon.low then return 1, 0.53, 0.30 end
+    if level > dungeon.high then return 0.67, 0.65, 0.61 end
+    return 0.48, 0.90, 0.55
+end
+
+local function DungeonProgressText(entry)
+    return entry.total and ("%d/%d done"):format(entry.completed, entry.total) or "Unverified"
+end
 
 function card:GetQuestChain()
     if not (self.questId and addon.GetDungeonChain) then return end
@@ -544,6 +557,10 @@ local function AddRow(index, y, text, style, icon, key, reward, quest, descripti
         row.text:SetJustifyV("TOP")
         row.description = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
         row.description:SetJustifyV("TOP")
+        row.levels = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        row.levels:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -7)
+        row.progress = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        row.progress:SetPoint("TOPRIGHT", row.levels, "BOTTOMRIGHT", 0, -3)
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetPoint("TOPLEFT", 4, -4)
         row.icon:SetSize(24, 24)
@@ -579,17 +596,21 @@ local function AddRow(index, y, text, style, icon, key, reward, quest, descripti
     row.bg:SetPoint("TOPLEFT", row, "TOPLEFT", prerequisite and 18 or 0, 0)
     row.bg:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0)
     local showIcon = tile and not prerequisite
+    local dungeon = quest and quest.dungeon
     row.icon:SetShown(showIcon)
     if showIcon then
-        row.icon:SetTexture(icon or 134400)
+        if dungeon and dungeonAtlas and row.icon.SetAtlas then
+            row.icon:SetAtlas("Dungeon")
+        else
+            row.icon:SetTexture(icon or 134400)
+        end
     end
     local inset = prerequisite and 27 or tile and 35 or 4
-    local dungeon = quest and quest.dungeon
     local grouped = quest and quest.grouped
     local width = detailContentWidth - inset - 4
     row.text:ClearAllPoints()
     row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset, prerequisite and -4 or tile and -7 or 0)
-    row.text:SetWidth(width - (dungeon and 56 or 0))
+    row.text:SetWidth(width - (dungeon and 90 or 0))
     row.text:SetFontObject(style == "heading" and GameFontNormalLarge or GameFontHighlight)
     local color = grouped and statusColors[quest.state]
     if prerequisite and (quest.state == "locked" or not quest.state) then
@@ -604,14 +625,25 @@ local function AddRow(index, y, text, style, icon, key, reward, quest, descripti
     row.text:SetText(text)
     row:Show()
     local height = math.ceil(row.text:GetStringHeight())
+    row.levels:SetShown(dungeon ~= nil)
+    row.progress:SetShown(dungeon ~= nil)
     row.description:SetShown(not not (dungeon or (grouped and not prerequisite)))
     if dungeon then
         row.description:ClearAllPoints()
-        row.description:SetPoint("TOPRIGHT", row, "TOPRIGHT", -6, -8)
-        row.description:SetWidth(50)
-        row.description:SetJustifyH("RIGHT")
+        row.description:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -3)
+        row.description:SetWidth(width - 90)
+        row.description:SetJustifyH("LEFT")
         row.description:SetTextColor(0.79, 0.67, 0.48)
-        row.description:SetText(dungeon.levels)
+        row.description:SetText(dungeon.zone .. "  ·  " .. dungeon.encounters .. " encounters")
+        row.levels:SetTextColor(DungeonLevelColor(dungeon))
+        row.levels:SetText(dungeon.levels)
+        row.progress:SetText(DungeonProgressText(quest))
+        if quest.total and quest.total > 0 and quest.completed == quest.total then
+            row.progress:SetTextColor(0.48, 0.90, 0.55)
+        else
+            row.progress:SetTextColor(0.88, 0.83, 0.74)
+        end
+        height = height + 3 + math.ceil(row.description:GetStringHeight())
     elseif grouped and not prerequisite then
         row.description:ClearAllPoints()
         row.description:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -3)
@@ -655,8 +687,9 @@ function card:Refresh(resetScroll, restoredPosition)
     end
     if self.dungeons then
         for _, dungeon in ipairs(self.dungeons) do
-            Add(dungeon.name, "quest", "Interface\\GossipFrame\\AvailableQuestIcon", "dungeon:" .. dungeon.id,
-                nil, {dungeon = dungeon})
+            local completed, total = addon.GetDungeonQuestProgress(dungeon)
+            Add(dungeon.name, "quest", dungeonTexture, "dungeon:" .. dungeon.id,
+                nil, {dungeon = dungeon, completed = completed, total = total})
         end
     elseif self.chain then
         local steps, _, groups = addon.GetDungeonChainSteps(self.chain)
@@ -765,14 +798,17 @@ function card:UpdateKeyHint()
     if not inspecting then HideRewardInspection() end
     nameText:SetShown(not inspecting)
     zone:SetShown(not inspecting and not self.dungeons)
-    local dungeon = self.dungeons and self.focused and self.focused.quest and self.focused.quest.dungeon
+    local dungeonEntry = self.dungeons and self.focused and self.focused.quest
+        or (self.dungeons and focusRows[1] and focusRows[1].quest)
+    local dungeon = dungeonEntry and dungeonEntry.dungeon
     dungeonSummary:SetShown(dungeon ~= nil)
     if dungeon then
         dungeonLevels:SetText(dungeon.levels)
+        dungeonLevels:SetTextColor(DungeonLevelColor(dungeon))
         dungeonZone:SetText(dungeon.zone)
         dungeonEncounters:SetText(tostring(dungeon.encounters))
         dungeonFaction:SetText(dungeon.faction)
-        dungeonQuestCount:SetText(tostring(addon.GetDungeonQuestCount(dungeon)))
+        dungeonQuestCount:SetText(DungeonProgressText(dungeonEntry))
     end
     content:SetShown(not inspecting)
     scroll:SetShown(not inspecting)
@@ -824,10 +860,22 @@ end
 
 function card:ClearFocusOutsideView(top)
     local row = self.focused
-    if row and not self.inspectedKey
-        and (row.y >= top + scroll:GetHeight() or row.y + row:GetHeight() <= top) then
-        self:SelectRow(nil)
+    local bottom = top + scroll:GetHeight()
+    if self.inspectedKey then return end
+    if row and row.y < bottom and row.y + row:GetHeight() > top then return end
+    if self.dungeons then
+        local step = row and row.y >= bottom and -1 or 1
+        local first, last = 1, #focusRows
+        if step < 0 then first, last = last, first end
+        for index = first, last, step do
+            local visible = focusRows[index]
+            if visible.y < bottom and visible.y + visible:GetHeight() > top then
+                self:SelectRow(visible)
+                return
+            end
+        end
     end
+    if row then self:SelectRow(nil) end
 end
 
 scroll:HookScript("OnVerticalScroll", function(_, offset)
@@ -897,6 +945,41 @@ function card:MoveSelection(step)
     if target then
         self:ScrollToRow(target)
         self:SelectRow(target)
+    end
+end
+
+function card:MoveDungeonPage(direction)
+    local current = self.focused
+    if not (self.dungeons and current) then return end
+    local target = current.y + direction * scroll:GetHeight()
+    local best, distance
+    for _, row in ipairs(focusRows) do
+        local candidate = math.abs(row.y - target)
+        if not distance or candidate < distance then best, distance = row, candidate end
+    end
+    if best then
+        self:SelectRow(best)
+        self:ScrollToRow(best)
+    end
+end
+
+function card:JumpToDungeonForLevel()
+    local level = UnitLevel and UnitLevel("player")
+    if not (self.dungeons and level and level > 0) then return end
+    local best, distance, midpointDistance
+    for _, row in ipairs(focusRows) do
+        if row.quest.total and row.quest.total > 0 then
+            local dungeon = row.quest.dungeon
+            local outside = math.max(dungeon.low - level, level - dungeon.high, 0)
+            local midpoint = math.abs(level - (dungeon.low + dungeon.high) / 2)
+            if not distance or outside < distance or (outside == distance and midpoint < midpointDistance) then
+                best, distance, midpointDistance = row, outside, midpoint
+            end
+        end
+    end
+    if best then
+        self:SelectRow(best)
+        self:ScrollToRow(best)
     end
 end
 
@@ -1122,13 +1205,14 @@ card:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 card:RegisterEvent("MODIFIER_STATE_CHANGED")
 card:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 card:RegisterEvent("QUEST_LOG_UPDATE")
+card:RegisterEvent("PLAYER_LEVEL_UP")
 card:SetScript("OnEvent", function(self, event, id, success)
     if event == "QUEST_DATA_LOAD_RESULT" and self.questId == id then
         self.pending = false
         self.loaded = self.loaded or (success == true and (not HaveQuestRewardData or Read(HaveQuestRewardData, id) == true))
         self:Refresh()
-    elseif event == "QUEST_LOG_UPDATE" then
-        if self:IsShown() and (self.chain and self.chain.grouped or (not self.chain and self:GetQuestChain())) then
+    elseif event == "QUEST_LOG_UPDATE" or event == "PLAYER_LEVEL_UP" then
+        if self:IsShown() and (self.dungeons or self.chain and self.chain.grouped or (not self.chain and self:GetQuestChain())) then
             self:Refresh()
         end
     elseif self.inspectedKey then

@@ -461,8 +461,11 @@ local function DetailsHint(action, inspecting, destination, canScroll, hasChoice
         return "", table.concat(controls, "    ")
     end
     if details.dungeons then
-        return ControlPrompt("DIRPADVERTICAL", "↑↓", "Select dungeon"),
-            ControlPrompt("PAD1", "A", "Open dungeon") .. "    " .. ControlPrompt("PAD2", "B", "Back")
+        local navigation = ControlPrompt("DIRPADVERTICAL", "↑↓", "Select dungeon")
+            .. "    " .. ControlPrompt("DIRPADHORIZONTAL", "←→", "Page")
+        local actions = ControlPrompt("PAD1", "A", "Open dungeon") .. "    " .. ControlPrompt("PAD4", "Y", "My level")
+            .. "    " .. ControlPrompt("PAD2", "B", "Back")
+        return navigation, actions
     end
     if details.chain then
         local row = details.focused
@@ -1260,13 +1263,20 @@ panel:SetScript("OnGamePadButtonDown", function(self, button)
             elseif button == "PADRSHOULDER" and not (details.chain or details.dungeons) then
                 OpenDetailsActions()
             elseif button == "PAD4" then
-                if details:CanExpandQuest(details.focused) then
+                if details.dungeons then
+                    details:JumpToDungeonForLevel()
+                elseif details:CanExpandQuest(details.focused) then
                     details:Activate(true)
                 else
                     details:ToggleQuestText()
                 end
             elseif button == "PADDLEFT" or button == "PADDRIGHT" then
-                details:MoveSelection(button == "PADDLEFT" and -1 or 1)
+                local direction = button == "PADDLEFT" and -1 or 1
+                if details.dungeons then
+                    details:MoveDungeonPage(direction)
+                else
+                    details:MoveSelection(direction)
+                end
             end
         end
     elseif followUps then
