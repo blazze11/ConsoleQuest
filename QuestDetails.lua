@@ -622,6 +622,10 @@ function card:Refresh(resetScroll, restoredPosition)
         index = index + 1
         y = AddRow(index, y, text, style, icon, key, reward, nextQuest)
     end
+    local function AddChainStep(step, style)
+        local text = step.grouped and step.text or step.text .. "\n" .. step.detail
+        Add(text, style, "Interface\\GossipFrame\\AvailableQuestIcon", "chain:" .. step.id, nil, step)
+    end
     if self.dungeons then
         for _, dungeon in ipairs(self.dungeons) do
             Add(dungeon.name, "quest", "Interface\\GossipFrame\\AvailableQuestIcon", "dungeon:" .. dungeon.id,
@@ -631,28 +635,39 @@ function card:Refresh(resetScroll, restoredPosition)
         local steps, _, groups = addon.GetDungeonChainSteps(self.chain)
         zone:SetText(groups and "Required steps and dungeon quests" or "Unverified Questie zone list")
         if #steps == 0 or (groups and #groups.quests == 0) then Add("No quests listed for your character") end
-        local function AddStep(step, style)
-            Add(groups and step.text or step.text .. "\n" .. step.detail, style, "Interface\\GossipFrame\\AvailableQuestIcon",
-                "chain:" .. step.id, nil, step)
-        end
         if groups and #groups.quests > 0 then
             if #groups.shared > 0 then
                 Add("Shared prerequisites", "heading")
                 Add("Unlocks " .. table.concat(groups.sharedTargets, " and "))
-                for _, step in ipairs(groups.shared) do AddStep(step, "prerequisite") end
+                for _, step in ipairs(groups.shared) do AddChainStep(step, "prerequisite") end
                 y = y + 8
             end
             Add("Dungeon quests", "heading")
             for _, group in ipairs(groups.quests) do
-                AddStep(group.quest, "quest")
-                for _, step in ipairs(group.prerequisites) do AddStep(step, "prerequisite") end
+                AddChainStep(group.quest, "quest")
+                for _, step in ipairs(group.prerequisites) do AddChainStep(step, "prerequisite") end
             end
         elseif not groups then
-            for _, step in ipairs(steps) do AddStep(step, "quest") end
+            for _, step in ipairs(steps) do AddChainStep(step, "quest") end
         end
     else
         local quest = data.GetQuest and data.GetQuest(id)
         zone:SetText(ZoneName(id, quest) or "Zone unavailable")
+        local dungeonRoute
+        for index = #(self.history or {}), 1, -1 do
+            local route = self.history[index].chain
+            if route and route.grouped then
+                dungeonRoute = route
+                break
+            end
+        end
+        if dungeonRoute then
+            local prerequisites = addon.GetDungeonPrerequisites(dungeonRoute, id)
+            Add("Required quests", "heading")
+            if #prerequisites == 0 then Add("No prerequisite quests") end
+            for _, step in ipairs(prerequisites) do AddChainStep(step, "prerequisite") end
+            y = y + 10
+        end
         self.loaded = self.loaded or Read(rewardDataAvailable, id) == true
         local summary, fixed, choices = Rewards(id, self.loaded)
         local description, objectives = BlizzardQuestText(id)
@@ -688,8 +703,7 @@ function card:Refresh(resetScroll, restoredPosition)
         elseif not self.loaded and #fixed == 0 and #choices == 0 then
             Add("Item reward data unavailable")
         end
-        local previous = self.history and self.history[#self.history]
-        if not (previous and previous.chain and previous.chain.grouped) then
+        if not dungeonRoute then
             y = y + 10
             Add("Follow-up quests", "heading")
             if #self.followUps == 0 then

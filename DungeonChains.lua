@@ -112,6 +112,22 @@ local function IsTurnedIn(id)
         or (completed and completed[id])
 end
 
+local function HasCompletedPrerequisites(any, all)
+    if any then
+        for _, id in ipairs(any) do
+            if IsTurnedIn(id) then return true end
+        end
+        return false
+    end
+    for _, id in ipairs(all or {}) do
+        if not IsTurnedIn(math.abs(id))
+            and not (db.IsPreQuestGroupFulfilled and db:IsPreQuestGroupFulfilled({id})) then
+            return false
+        end
+    end
+    return true
+end
+
 function addon.GetDungeonChain(id)
     if not db.QueryQuestSingle then return end
     local route = UnitFactionGroup and drownedCity[UnitFactionGroup("player")]
@@ -251,8 +267,7 @@ function addon.GetDungeonChainSteps(route)
                 status, state = "Class restricted", "locked"
             elseif level and UnitLevel and UnitLevel("player") < level then
                 status, state = "Level too low", "locked"
-            elseif (any and db.IsPreQuestSingleFulfilled and not db:IsPreQuestSingleFulfilled(any))
-                or (all and db.IsPreQuestGroupFulfilled and not db:IsPreQuestGroupFulfilled(all)) then
+            elseif not HasCompletedPrerequisites(any, all) then
                 status, state = "Prerequisites incomplete", "locked"
             else
                 status = "Requirements met"
@@ -285,4 +300,19 @@ function addon.GetDungeonQuestCount(dungeon)
     if not route then return "Unavailable" end
     local _, _, grouped = addon.GetDungeonChainSteps(route)
     return #grouped.quests
+end
+
+function addon.GetDungeonPrerequisites(route, id)
+    local steps = addon.GetDungeonChainSteps(route)
+    local byId = {}
+    for _, step in ipairs(steps) do byId[step.id] = step end
+    local quest = byId[id]
+    if not quest then return {} end
+    local seen = {[id] = true}
+    CollectPrerequisites(quest, byId, seen)
+    local prerequisites = {}
+    for _, step in ipairs(steps) do
+        if step.id ~= id and seen[step.id] then prerequisites[#prerequisites + 1] = step end
+    end
+    return prerequisites
 end
