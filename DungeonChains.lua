@@ -12,14 +12,13 @@ local drownedCityName = "The Drowned City"
 -- The guide index supplies membership and display order. Questie supplies the actual links and requirements.
 -- https://www.wowhead.com/forever/guide/the-drowned-city-dungeon-overview-location-rewards
 local drownedCity = {
-    Alliance = {203, 204, 207, 205, 95786, 95787, 95788, 97130, 95789, 95791, 95799, 95798, name = drownedCityName},
-    Horde = {629, 95748, 95770, 95773, 95775, 95776, 96774, 95789, 95791, 96078, name = drownedCityName},
+    Alliance = {203, 204, 207, 205, 95786, 95787, 95788, 97130, 95789, 95791, name = drownedCityName, grouped = true},
+    Horde = {629, 95748, 95770, 95773, 95775, 95776, 96774, 95789, 95791, name = drownedCityName, grouped = true},
 }
 local dungeonQuests = {
     [95775] = true, [95776] = true, [95787] = true, [95788] = true,
     [95789] = true, [95791] = true, [96774] = true, [97130] = true,
 }
-local followUps = {[95798] = true, [95799] = true, [96078] = true}
 
 -- ZoneDB also contains raids, battlegrounds and expansion dungeons. List only Forever five-player areas.
 local dungeonAreas = {
@@ -34,38 +33,36 @@ local catalogue, dungeonByArea
 
 -- Forever's recommended ranges and encounter counts, with the wings combined where the browser groups them.
 -- https://forevermastery.com/en/dungeons
--- Quest totals come from the dungeon checklists, which list preparation and reward steps separately.
--- https://wowaddons.gg/dungeons
--- Minimum level, maximum level, entrance zone, encounters, dungeon quests, entrance faction.
+-- Minimum level, maximum level, entrance zone, encounters, entrance faction.
 local dungeonFacts = {
-    [2437] = {13, 18, "Orgrimmar", 4, 5, "Horde"},
-    [16919] = {13, 18, "Ironforge", 4, 5, "Alliance"},
-    [16611] = {15, 20, "Tirisfal Glades", 7, 12, "Horde"},
-    [718] = {15, 24, "The Barrens", 8, 7, "Horde"},
-    [1581] = {17, 26, "Westfall", 8, 9, "Alliance"},
-    [209] = {20, 30, "Silverpine Forest", 8, 7, "Horde"},
-    [16732] = {24, 29, "Wetlands", 4, 8},
-    [719] = {24, 32, "Ashenvale", 7, 11},
-    [717] = {24, 32, "Stormwind City", 5, 6, "Alliance"},
-    [16544] = {28, 33, "Alterac Mountains", 9, 8},
-    [721] = {29, 38, "Dun Morogh", 5, 11, "Alliance"},
-    [491] = {29, 38, "The Barrens", 6, 8, "Horde"},
-    [796] = {30, 46, "Tirisfal Glades", 7, 11, "Horde"},
-    drowned = {35, 40, "Stranglethorn Vale", 6, 8},
-    [722] = {37, 46, "The Barrens", 6, 9, "Horde"},
-    [17780] = {40, 45, "Riverglades", 5, 7},
-    [1337] = {41, 51, "Badlands", 8, 17},
-    [1176] = {44, 54, "Tanaris", 8, 12},
-    [2100] = {46, 55, "Desolace", 8, 13},
-    alcaz = {48, 53, "Dustwallow Marsh", 5, 8},
-    [1477] = {50, 60, "Swamp of Sorrows", 8, 12},
-    [1584] = {52, 60, "Blackrock Mountain", 21, 32},
-    [2557] = {54, 60, "Feralas", 19, 34},
-    [1583] = {55, 60, "Blackrock Mountain", 14, "17 lower / 20 upper"},
-    [1216] = {55, 60, "Azshara", 7, 7},
-    [2057] = {58, 60, "Western Plaguelands", 14, 15},
-    [2017] = {58, 60, "Eastern Plaguelands", 19, 17},
-    [16985] = {58, 60, "Un'Goro Crater", 11, 6},
+    [2437] = {13, 18, "Orgrimmar", 4, "Horde"},
+    [16919] = {13, 18, "Ironforge", 4, "Alliance"},
+    [16611] = {15, 20, "Tirisfal Glades", 7, "Horde"},
+    [718] = {15, 24, "The Barrens", 8, "Horde"},
+    [1581] = {17, 26, "Westfall", 8, "Alliance"},
+    [209] = {20, 30, "Silverpine Forest", 8, "Horde"},
+    [16732] = {24, 29, "Wetlands", 4},
+    [719] = {24, 32, "Ashenvale", 7},
+    [717] = {24, 32, "Stormwind City", 5, "Alliance"},
+    [16544] = {28, 33, "Alterac Mountains", 9},
+    [721] = {29, 38, "Dun Morogh", 5, "Alliance"},
+    [491] = {29, 38, "The Barrens", 6, "Horde"},
+    [796] = {30, 46, "Tirisfal Glades", 7, "Horde"},
+    drowned = {35, 40, "Stranglethorn Vale", 6},
+    [722] = {37, 46, "The Barrens", 6, "Horde"},
+    [17780] = {40, 45, "Riverglades", 5},
+    [1337] = {41, 51, "Badlands", 8},
+    [1176] = {44, 54, "Tanaris", 8},
+    [2100] = {46, 55, "Desolace", 8},
+    alcaz = {48, 53, "Dustwallow Marsh", 5},
+    [1477] = {50, 60, "Swamp of Sorrows", 8},
+    [1584] = {52, 60, "Blackrock Mountain", 21},
+    [2557] = {54, 60, "Feralas", 19},
+    [1583] = {55, 60, "Blackrock Mountain", 14},
+    [1216] = {55, 60, "Azshara", 7},
+    [2057] = {58, 60, "Western Plaguelands", 14},
+    [2017] = {58, 60, "Eastern Plaguelands", 19},
+    [16985] = {58, 60, "Un'Goro Crater", 11},
 }
 
 local function AddDungeon(list, areas, id, name, aliases)
@@ -73,7 +70,7 @@ local function AddDungeon(list, areas, id, name, aliases)
     local dungeon = {
         id = id, name = name, low = facts[1], high = facts[2],
         levels = ("%d–%d"):format(facts[1], facts[2]), zone = facts[3],
-        encounters = facts[4], questCount = facts[5], faction = facts[6] or "Neutral",
+        encounters = facts[4], faction = facts[5] or "Neutral",
     }
     list[#list + 1] = dungeon
     areas[id] = dungeon
@@ -186,6 +183,50 @@ local function RequirementNames(ids)
     return table.concat(names, ", ")
 end
 
+local function CollectPrerequisites(step, byId, seen)
+    for _, requirement in ipairs(step.requires or {}) do
+        local id = math.abs(requirement)
+        local prerequisite = byId[id]
+        if prerequisite and not seen[id] then
+            seen[id] = true
+            CollectPrerequisites(prerequisite, byId, seen)
+        end
+    end
+end
+
+local function GroupDungeonSteps(steps)
+    local groups, shared, sharedTargets = {}, {}, {}
+    local byId, requiredBy = {}, {}
+    for _, step in ipairs(steps) do byId[step.id] = step end
+    for _, step in ipairs(steps) do
+        if dungeonQuests[step.id] then
+            local requires = {[step.id] = true}
+            CollectPrerequisites(step, byId, requires)
+            groups[#groups + 1] = {quest = step, requires = requires, prerequisites = {}}
+            for id in pairs(requires) do
+                if not dungeonQuests[id] then requiredBy[id] = (requiredBy[id] or 0) + 1 end
+            end
+        end
+    end
+    for _, step in ipairs(steps) do
+        if (requiredBy[step.id] or 0) > 1 then shared[#shared + 1] = step end
+    end
+    for _, group in ipairs(groups) do
+        local usesShared = false
+        for _, step in ipairs(steps) do
+            if group.requires[step.id] then
+                if requiredBy[step.id] == 1 then
+                    group.prerequisites[#group.prerequisites + 1] = step
+                elseif (requiredBy[step.id] or 0) > 1 then
+                    usesShared = true
+                end
+            end
+        end
+        if usesShared then sharedTargets[#sharedTargets + 1] = group.quest.text end
+    end
+    return {quests = groups, shared = shared, sharedTargets = sharedTargets}
+end
+
 function addon.GetDungeonChainSteps(route)
     local steps, activeId, nextId = {}, nil, nil
     for _, id in ipairs(route) do
@@ -195,31 +236,30 @@ function addon.GetDungeonChainSteps(route)
             local races = db.QueryQuestSingle(id, "requiredRaces")
             local classes = db.QueryQuestSingle(id, "requiredClasses")
             local any = db.QueryQuestSingle(id, "preQuestSingle")
+            if any and not next(any) then any = nil end
             local all = not any and db.QueryQuestSingle(id, "preQuestGroup")
-            local phase = (route.zoneQuests or dungeonQuests[id]) and "Dungeon quest"
-                or followUps[id] and "Follow-up" or "Lead-in"
-            local status
+            local status, state
             if IsTurnedIn(id) then
-                status = "Turned in"
+                status, state = "Turned in", "completed"
             elseif data.ContainsQuest(id) then
                 activeId = activeId or id
                 local quest = data.GetQuest(id)
                 status = quest and quest.IsComplete and quest:IsComplete() == 1 and "Ready to turn in" or "In quest log"
             elseif player.HasRequiredRace and not player.HasRequiredRace(races) then
-                status = "Faction or race restricted"
+                status, state = "Faction or race restricted", "locked"
             elseif player.HasRequiredClass and not player.HasRequiredClass(classes) then
-                status = "Class restricted"
+                status, state = "Class restricted", "locked"
             elseif level and UnitLevel and UnitLevel("player") < level then
-                status = "Level too low"
+                status, state = "Level too low", "locked"
             elseif (any and db.IsPreQuestSingleFulfilled and not db:IsPreQuestSingleFulfilled(any))
                 or (all and db.IsPreQuestGroupFulfilled and not db:IsPreQuestGroupFulfilled(all)) then
-                status = "Prerequisites incomplete"
+                status, state = "Prerequisites incomplete", "locked"
             else
                 status = "Requirements met"
                 nextId = nextId or id
             end
             local starter = GetStarter(id)
-            local meta = {phase, status}
+            local meta = {status}
             if level and level > 0 then meta[#meta + 1] = "Min. level " .. level end
             local detail = table.concat(meta, "  ·  ")
             if starter then detail = detail .. "\nStarts with " .. starter end
@@ -228,9 +268,21 @@ function addon.GetDungeonChainSteps(route)
             elseif all and #all > 0 then
                 detail = detail .. "\nComplete all: " .. RequirementNames(all)
             end
-            local title = questLib.GetColoredQuestName and questLib:GetColoredQuestName(id, true, false) or name
-            steps[#steps + 1] = {id = id, text = title, detail = detail}
+            local title = not route.grouped and questLib.GetColoredQuestName
+                and questLib:GetColoredQuestName(id, true, false) or name
+            steps[#steps + 1] = {
+                id = id, text = title, detail = detail, state = state, requires = any or all, grouped = route.grouped,
+            }
         end
     end
-    return steps, activeId or nextId or (steps[1] and steps[1].id)
+    local grouped = route.grouped and GroupDungeonSteps(steps)
+    return steps, activeId or nextId or (steps[1] and steps[1].id), grouped
+end
+
+function addon.GetDungeonQuestCount(dungeon)
+    if dungeon.id ~= "drowned" then return "Unverified" end
+    local route = addon.GetDungeonChain()
+    if not route then return "Unavailable" end
+    local _, _, grouped = addon.GetDungeonChainSteps(route)
+    return #grouped.quests
 end

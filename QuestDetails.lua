@@ -515,6 +515,8 @@ local function ShowReward(row)
     end
 end
 
+local statusColors = {completed = {0.35, 0.88, 0.44}, locked = {1, 0.42, 0.40}}
+
 local function AddRow(index, y, text, style, icon, key, reward, quest)
     local row = rows[index]
     if not row then
@@ -523,6 +525,8 @@ local function AddRow(index, y, text, style, icon, key, reward, quest)
         row.text = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
         row.text:SetJustifyH("LEFT")
         row.text:SetJustifyV("TOP")
+        row.description = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        row.description:SetJustifyV("TOP")
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetPoint("TOPLEFT", 4, -4)
         row.icon:SetSize(24, 24)
@@ -551,21 +555,50 @@ local function AddRow(index, y, text, style, icon, key, reward, quest)
     end
     row.key, row.y, row.style, row.reward, row.quest = key, y, style, reward, quest
     row:EnableMouse(reward ~= nil or quest ~= nil)
-    local tile = style == "item" or style == "quest"
+    local tile = style == "item" or style == "quest" or style == "prerequisite"
     row:ClearAllPoints()
     row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
-    row.icon:SetShown(tile)
-    if tile then
+    local showIcon = tile and style ~= "prerequisite"
+    row.icon:SetShown(showIcon)
+    if showIcon then
         row.icon:SetTexture(icon or 134400)
     end
-    local inset = tile and 35 or 4
+    local inset = style == "prerequisite" and 49 or tile and 35 or 4
+    local dungeon = quest and quest.dungeon
+    local grouped = quest and quest.grouped
+    local width = detailContentWidth - inset - 4
     row.text:ClearAllPoints()
     row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset, tile and -7 or 0)
-    row.text:SetWidth(detailContentWidth - inset - 4)
+    row.text:SetWidth(width - (dungeon and 56 or 0))
     row.text:SetFontObject(style == "heading" and GameFontNormalLarge or GameFontHighlight)
+    local color = grouped and statusColors[quest.state]
+    if color then
+        row.text:SetTextColor(unpack(color))
+    elseif style == "heading" then
+        row.text:SetTextColor(1, 0.82, 0)
+    else
+        row.text:SetTextColor(1, 1, 1)
+    end
     row.text:SetText(text)
     row:Show()
     local height = math.ceil(row.text:GetStringHeight())
+    row.description:SetShown(not not (dungeon or grouped))
+    if dungeon then
+        row.description:ClearAllPoints()
+        row.description:SetPoint("TOPRIGHT", row, "TOPRIGHT", -6, -8)
+        row.description:SetWidth(50)
+        row.description:SetJustifyH("RIGHT")
+        row.description:SetTextColor(0.79, 0.67, 0.48)
+        row.description:SetText(dungeon.levels)
+    elseif grouped then
+        row.description:ClearAllPoints()
+        row.description:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -3)
+        row.description:SetWidth(width)
+        row.description:SetJustifyH("LEFT")
+        row.description:SetTextColor(0.87, 0.83, 0.75)
+        row.description:SetText(quest.detail)
+        height = height + 3 + math.ceil(row.description:GetStringHeight())
+    end
     row:SetHeight(tile and math.max(32, height + 14) or math.max(14, height))
     if reward or quest then focusRows[#focusRows + 1] = row end
     return y + row:GetHeight() + (style == "heading" and 7 or 5)
@@ -591,17 +624,31 @@ function card:Refresh(resetScroll, restoredPosition)
     end
     if self.dungeons then
         for _, dungeon in ipairs(self.dungeons) do
-            local text = dungeon.name .. "  |ffc9aa7b" .. dungeon.levels .. "|r"
-            Add(text, "quest", "Interface\\GossipFrame\\AvailableQuestIcon", "dungeon:" .. dungeon.id,
+            Add(dungeon.name, "quest", "Interface\\GossipFrame\\AvailableQuestIcon", "dungeon:" .. dungeon.id,
                 nil, {dungeon = dungeon})
         end
     elseif self.chain then
-        local steps = addon.GetDungeonChainSteps(self.chain)
-        zone:SetText(self.chain.zoneQuests and "Questie dungeon listings" or "Quest chains and dungeon pickups")
-        if #steps == 0 then Add("No quests listed for your character") end
-        for _, step in ipairs(steps) do
-            Add(step.text .. "\n" .. step.detail, "quest", "Interface\\GossipFrame\\AvailableQuestIcon",
+        local steps, _, groups = addon.GetDungeonChainSteps(self.chain)
+        zone:SetText(groups and "Required steps and dungeon quests" or "Unverified Questie zone list")
+        if #steps == 0 or (groups and #groups.quests == 0) then Add("No quests listed for your character") end
+        local function AddStep(step, style)
+            Add(groups and step.text or step.text .. "\n" .. step.detail, style, "Interface\\GossipFrame\\AvailableQuestIcon",
                 "chain:" .. step.id, nil, step)
+        end
+        if groups and #groups.quests > 0 then
+            if #groups.shared > 0 then
+                Add("Shared prerequisites", "heading")
+                Add("Unlocks " .. table.concat(groups.sharedTargets, " and "))
+                for _, step in ipairs(groups.shared) do AddStep(step, "prerequisite") end
+                y = y + 8
+            end
+            Add("Dungeon quests", "heading")
+            for _, group in ipairs(groups.quests) do
+                AddStep(group.quest, "quest")
+                for _, step in ipairs(group.prerequisites) do AddStep(step, "prerequisite") end
+            end
+        elseif not groups then
+            for _, step in ipairs(steps) do AddStep(step, "quest") end
         end
     else
         local quest = data.GetQuest and data.GetQuest(id)
@@ -641,13 +688,16 @@ function card:Refresh(resetScroll, restoredPosition)
         elseif not self.loaded and #fixed == 0 and #choices == 0 then
             Add("Item reward data unavailable")
         end
-        y = y + 10
-        Add("Follow-up quests", "heading")
-        if #self.followUps == 0 then
-            Add(self.noFollowUps)
-        end
-        for _, nextQuest in ipairs(self.followUps) do
-            Add(nextQuest.text, "quest", "Interface\\GossipFrame\\AvailableQuestIcon", "quest:" .. nextQuest.id, nil, nextQuest)
+        local previous = self.history and self.history[#self.history]
+        if not (previous and previous.chain and previous.chain.grouped) then
+            y = y + 10
+            Add("Follow-up quests", "heading")
+            if #self.followUps == 0 then
+                Add(self.noFollowUps)
+            end
+            for _, nextQuest in ipairs(self.followUps) do
+                Add(nextQuest.text, "quest", "Interface\\GossipFrame\\AvailableQuestIcon", "quest:" .. nextQuest.id, nil, nextQuest)
+            end
         end
     end
     for i = index + 1, #rows do rows[i]:Hide() end
@@ -686,7 +736,7 @@ function card:UpdateKeyHint()
         dungeonZone:SetText(dungeon.zone)
         dungeonEncounters:SetText(tostring(dungeon.encounters))
         dungeonFaction:SetText(dungeon.faction)
-        dungeonQuestCount:SetText(tostring(dungeon.questCount))
+        dungeonQuestCount:SetText(tostring(addon.GetDungeonQuestCount(dungeon)))
     end
     content:SetShown(not inspecting)
     scroll:SetShown(not inspecting)
