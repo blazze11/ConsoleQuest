@@ -468,7 +468,13 @@ local function DetailsHint(action, inspecting, destination, canScroll, hasChoice
         local row = details.focused
         local controls = {}
         if row and row.quest then
-            controls[#controls + 1] = ControlPrompt("PAD1", "A", "Open quest")
+            if details:CanExpandQuest(row) then
+                local expanded = details.expandedQuest == row.quest.id
+                controls[#controls + 1] = ControlPrompt("PAD1", "A", expanded and "Collapse chain" or "Expand chain")
+                controls[#controls + 1] = ControlPrompt("PAD4", "Y", "Details")
+            else
+                controls[#controls + 1] = ControlPrompt("PAD1", "A", "Open quest")
+            end
             if QuestMapDestination(row.quest.id) then
                 controls[#controls + 1] = ControlPrompt("PAD3", "X", "Show on Map")
             end
@@ -1254,7 +1260,11 @@ panel:SetScript("OnGamePadButtonDown", function(self, button)
             elseif button == "PADRSHOULDER" and not (details.chain or details.dungeons) then
                 OpenDetailsActions()
             elseif button == "PAD4" then
-                details:ToggleQuestText()
+                if details:CanExpandQuest(details.focused) then
+                    details:Activate(true)
+                else
+                    details:ToggleQuestText()
+                end
             elseif button == "PADDLEFT" or button == "PADDRIGHT" then
                 details:MoveSelection(button == "PADDLEFT" and -1 or 1)
             end

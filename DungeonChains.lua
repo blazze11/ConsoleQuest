@@ -211,36 +211,20 @@ local function CollectPrerequisites(step, byId, seen)
 end
 
 local function GroupDungeonSteps(steps)
-    local groups, shared, sharedTargets = {}, {}, {}
-    local byId, requiredBy = {}, {}
+    local quests, byId = {}, {}
     for _, step in ipairs(steps) do byId[step.id] = step end
-    for _, step in ipairs(steps) do
-        if dungeonQuests[step.id] then
-            local requires = {[step.id] = true}
-            CollectPrerequisites(step, byId, requires)
-            groups[#groups + 1] = {quest = step, requires = requires, prerequisites = {}}
-            for id in pairs(requires) do
-                if not dungeonQuests[id] then requiredBy[id] = (requiredBy[id] or 0) + 1 end
+    for _, quest in ipairs(steps) do
+        if dungeonQuests[quest.id] then
+            local requires, prerequisites = {[quest.id] = true}, {}
+            CollectPrerequisites(quest, byId, requires)
+            for _, step in ipairs(steps) do
+                if step ~= quest and requires[step.id] then prerequisites[#prerequisites + 1] = step end
             end
+            quest.prerequisites = prerequisites
+            quests[#quests + 1] = quest
         end
     end
-    for _, step in ipairs(steps) do
-        if (requiredBy[step.id] or 0) > 1 then shared[#shared + 1] = step end
-    end
-    for _, group in ipairs(groups) do
-        local usesShared = false
-        for _, step in ipairs(steps) do
-            if group.requires[step.id] then
-                if requiredBy[step.id] == 1 then
-                    group.prerequisites[#group.prerequisites + 1] = step
-                elseif (requiredBy[step.id] or 0) > 1 then
-                    usesShared = true
-                end
-            end
-        end
-        if usesShared then sharedTargets[#sharedTargets + 1] = group.quest.text end
-    end
-    return {quests = groups, shared = shared, sharedTargets = sharedTargets}
+    return {quests = quests}
 end
 
 function addon.GetDungeonChainSteps(route)
@@ -261,6 +245,7 @@ function addon.GetDungeonChainSteps(route)
                 activeId = activeId or id
                 local quest = data.GetQuest(id)
                 status = quest and quest.IsComplete and quest:IsComplete() == 1 and "Ready to turn in" or "In quest log"
+                state = "active"
             elseif player.HasRequiredRace and not player.HasRequiredRace(races) then
                 status, state = "Faction or race restricted", "locked"
             elseif player.HasRequiredClass and not player.HasRequiredClass(classes) then

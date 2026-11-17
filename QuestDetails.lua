@@ -515,7 +515,7 @@ local function ShowReward(row)
     end
 end
 
-local statusColors = {completed = {0.35, 0.88, 0.44}, locked = {1, 0.42, 0.40}}
+local statusColors = {completed = {0.35, 0.88, 0.44}, locked = {1, 0.42, 0.40}, active = {1, 0.82, 0}}
 
 local function AddRow(index, y, text, style, icon, key, reward, quest)
     local row = rows[index]
@@ -625,7 +625,12 @@ function card:Refresh(resetScroll, restoredPosition)
     local function AddChainStep(step, style, number)
         local text = step.grouped and step.text or step.text .. "\n" .. step.detail
         if number then text = ("%d. %s"):format(number, text) end
-        Add(text, style, "Interface\\GossipFrame\\AvailableQuestIcon", "chain:" .. step.id, nil, step)
+        local icon = "Interface\\GossipFrame\\AvailableQuestIcon"
+        if step.prerequisites and #step.prerequisites > 0 then
+            local expanded = self.expandedQuest == step.id
+            icon = expanded and "Interface\\Buttons\\UI-MinusButton-Up" or "Interface\\Buttons\\UI-PlusButton-Up"
+        end
+        Add(text, style, icon, "chain:" .. step.id, nil, step)
     end
     local function AddPrerequisiteStages(prerequisites, chainSteps)
         for number, stage in ipairs(addon.GetDungeonPrerequisiteStages(prerequisites, chainSteps)) do
@@ -644,36 +649,14 @@ function card:Refresh(resetScroll, restoredPosition)
         end
     elseif self.chain then
         local steps, _, groups = addon.GetDungeonChainSteps(self.chain)
-        zone:SetText(groups and "Required steps and dungeon quests" or "Unverified Questie zone list")
+        zone:SetText(groups and ("Dungeon quests · %d"):format(#groups.quests) or "Unverified Questie zone list")
         if #steps == 0 or (groups and #groups.quests == 0) then Add("No quests listed for your character") end
         if groups and #groups.quests > 0 then
-            if #groups.shared > 0 then
-                Add("Shared prerequisites", "heading")
-                Add("Unlocks " .. table.concat(groups.sharedTargets, " and "))
-                AddPrerequisiteStages(groups.shared, steps)
-                y = y + 8
-            end
-            Add("Dungeon quests", "heading")
-            local sharedEnd = groups.shared[#groups.shared]
-            local branch, standalone = {}, {}
-            for _, group in ipairs(groups.quests) do
-                local requirements = group.quest.requires
-                if sharedEnd and requirements and #requirements == 1 and requirements[1] == sharedEnd.id then
-                    branch[#branch + 1] = group
-                else
-                    standalone[#standalone + 1] = group
+            for _, quest in ipairs(groups.quests) do
+                AddChainStep(quest, "quest")
+                if self.expandedQuest == quest.id then
+                    AddPrerequisiteStages(quest.prerequisites, steps)
                 end
-            end
-            if #branch > 1 then
-                Add("Either order after " .. sharedEnd.text)
-                for _, group in ipairs(branch) do AddChainStep(group.quest, "quest") end
-                if #standalone > 0 then Add("Other dungeon quests") end
-            else
-                standalone = groups.quests
-            end
-            for _, group in ipairs(standalone) do
-                AddChainStep(group.quest, "quest")
-                for _, step in ipairs(group.prerequisites) do AddChainStep(step, "prerequisite") end
             end
         elseif not groups then
             for _, step in ipairs(steps) do AddChainStep(step, "quest") end
@@ -926,6 +909,7 @@ function card:LoadQuest(id, name, previous)
     self.questId = id
     self.questName = name
     self.chain = previous and previous.chain
+    self.expandedQuest = previous and previous.expandedQuest
     self.dungeons = previous and previous.dungeons
     self.showQuestText = not previous or previous.showQuestText
     self.focusKey = previous and previous.focus
@@ -987,6 +971,7 @@ local function CaptureNavigation(self)
     return {
         id = self.questId, name = self.questName, dungeons = self.dungeons,
         focus = self.focusKey, scroll = scroll:GetVerticalScroll(), showQuestText = self.showQuestText, chain = self.chain,
+        expandedQuest = self.expandedQuest,
     }
 end
 
@@ -1000,13 +985,38 @@ function card:OpenQuestChain()
     if self.chain or self.dungeons or self.inspectedKey or not addon.GetDungeonChain then return end
     local route = addon.GetDungeonChain(self.questId)
     if not route then return end
+    local id = self.questId
+    local _, _, groups = addon.GetDungeonChainSteps(route)
+    local expandedQuest
+    for _, quest in ipairs(groups and groups.quests or {}) do
+        if quest.id == id and #quest.prerequisites > 0 then expandedQuest = quest.id end
+        for _, step in ipairs(quest.prerequisites) do
+            if not expandedQuest and step.id == id then expandedQuest = quest.id end
+        end
+    end
     self.history[#self.history + 1] = CaptureNavigation(self)
-    self:LoadQuest(self.questId, self.questName, {chain = route, focus = "chain:" .. self.questId, scroll = 0})
+    self:LoadQuest(id, self.questName, {chain = route, focus = "chain:" .. id, scroll = 0, expandedQuest = expandedQuest})
 end
 
-function card:Activate()
+function card:CanExpandQuest(row)
+    return self.chain and row and row.style == "quest" and row.quest and row.quest.prerequisites
+        and #row.quest.prerequisites > 0
+end
+
+function card:Activate(openDetails)
     local row = self.focused
     if self.inspectedKey or not row then return end
+    if self:CanExpandQuest(row) and not openDetails then
+        local position = scroll:GetVerticalScroll()
+        local id = row.quest.id
+        self.expandedQuest = self.expandedQuest ~= id and id or nil
+        self:Refresh(true)
+        self.refreshing = true
+        self:SetScroll(position)
+        if self.focused then self:ScrollToRow(self.focused) end
+        self.refreshing = false
+        return
+    end
     if row.reward then
         HideReward()
         rewardInspection = rewardInspection or CreateRewardInspection()
@@ -1025,7 +1035,8 @@ function card:Activate()
         HideReward()
         if row.quest.dungeon then
             local route = addon.GetDungeonRoute(row.quest.dungeon)
-            local _, selected = addon.GetDungeonChainSteps(route)
+            local _, selected, groups = addon.GetDungeonChainSteps(route)
+            if groups then selected = groups.quests[1] and groups.quests[1].id end
             self:LoadQuest(selected, route.name, {chain = route, focus = selected and "chain:" .. selected, scroll = 0})
         else
             self:LoadQuest(row.quest.id, row.quest.text)
@@ -1055,7 +1066,7 @@ local function ResetQuestDetails(self)
     self.questId, self.request, self.pending = nil, nil, false
     self.rewardHoverX, self.rewardHoverY = nil, nil
     self.inspectedKey, self.itemRequested, self.focused, self.history = nil, nil, nil, nil
-    self.chain, self.dungeons = nil, nil
+    self.chain, self.dungeons, self.expandedQuest = nil, nil, nil
     HideReward()
     HideRewardInspection()
 end
