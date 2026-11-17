@@ -148,6 +148,54 @@ function addon.GetDungeonCatalogue()
     return list, areas
 end
 
+local pickupDungeons = {}
+
+local function FindDungeonSpawn(ids, query, areas)
+    if not query then return end
+    for _, id in ipairs(ids or {}) do
+        local found
+        local spawns = query(id, "spawns")
+        if type(spawns) == "table" then
+            for area in pairs(spawns) do
+                if areas[area] and (not found or area < found) then found = area end
+            end
+        end
+        if found then return areas[found] end
+    end
+end
+
+local function FindItemPickup(itemId, areas, seen)
+    if seen[itemId] or not db.QueryItemSingle then return end
+    seen[itemId] = true
+    local query = db.QueryItemSingle
+    local dungeon = FindDungeonSpawn(query(itemId, "npcDrops"), db.QueryNPCSingle, areas)
+        or FindDungeonSpawn(query(itemId, "objectDrops"), db.QueryObjectSingle, areas)
+    if dungeon then return dungeon end
+    for _, container in ipairs(query(itemId, "itemDrops") or {}) do
+        dungeon = FindItemPickup(container, areas, seen)
+        if dungeon then return dungeon end
+    end
+end
+
+local function GetPickupDungeon(id)
+    if pickupDungeons[id] ~= nil then return pickupDungeons[id] or nil end
+    local _, areas = addon.GetDungeonCatalogue()
+    local override = questOverrides[id]
+    local dungeon = override and areas[override.pickupDungeon]
+    local starters = db.QueryQuestSingle(id, "startedBy")
+    if not dungeon and starters then
+        dungeon = FindDungeonSpawn(starters[1], db.QueryNPCSingle, areas)
+            or FindDungeonSpawn(starters[2], db.QueryObjectSingle, areas)
+        local seen = {}
+        for _, item in ipairs(starters[3] or {}) do
+            if dungeon then break end
+            dungeon = FindItemPickup(item, areas, seen)
+        end
+    end
+    if dungeonByArea then pickupDungeons[id] = dungeon or false end
+    return dungeon
+end
+
 local function QuestName(id)
     local override = questOverrides[id]
     return db.QueryQuestSingle(id, "name") or (override and override.name)
@@ -227,7 +275,7 @@ local function GetCatalogueRoute(area, name)
     if knownRoutes[area] then return knownRoutes[area] end
     local factions = catalogueQuests[area]
     if not factions then return end
-    local route, seen = {name = name, grouped = true, entries = {}}, {}
+    local route, seen = {name = name, area = area, grouped = true, entries = {}}, {}
     for _, list in ipairs({factions.neutral or {}, factions[faction] or {}}) do
         for _, id in ipairs(list) do
             AddRouteQuest(route, seen, id)
@@ -374,6 +422,15 @@ local function GroupDungeonSteps(route, steps)
         entry.expandable = #prerequisites > 0
         entry.summary = entry.minLevel and entry.minLevel > 0
             and "Available from level " .. entry.minLevel or entry.shortStatus
+        if not entry.pickupDungeon then
+            for _, step in ipairs(prerequisites) do
+                if step.pickupDungeon and step.pickupDungeon.id == route.area then
+                    entry.chainPickup = step
+                    entry.summary = entry.summary .. "\nDungeon pickup: " .. step.name
+                    break
+                end
+            end
+        end
         quests[#quests + 1] = entry
     end
     if route.entries then
@@ -445,7 +502,8 @@ function addon.GetDungeonChainSteps(route)
                 detail = detail .. "\nComplete all: " .. RequirementNames(all)
             end
             steps[#steps + 1] = {
-                id = id, text = QuestTitle(id, name, route.grouped), detail = detail, state = state, requires = any or all,
+                id = id, name = name, text = QuestTitle(id, name, route.grouped), detail = detail, state = state,
+                requires = any or all, pickupDungeon = route.grouped and GetPickupDungeon(id),
                 grouped = route.grouped, any = any,
                 shortStatus = state == "locked" and "Locked" or not state and "Available" or status,
                 minLevel = level,
@@ -497,6 +555,7 @@ function addon.GetDungeonQuestPreview(route, id)
     return {
         objective = questObjectives[id],
         pickup = location and location[1] or GetQuestLocation(id, "startedBy"),
+        pickupDungeon = quest.pickupDungeon,
         turnIn = location and (location[2] or location[1]) or GetQuestLocation(id, "finishedBy"),
         progress = progress,
     }

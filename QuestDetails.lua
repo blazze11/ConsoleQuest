@@ -522,6 +522,8 @@ local stepStatusIcons = {
     ready = "  |TInterface\\GossipFrame\\ActiveQuestIcon:14:14|t",
 }
 local chainIcon = "Interface\\AddOns\\QuestieControllerDetails\\Media\\QuestChain.tga"
+local dungeonPickupIcon = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("Dungeon")
+    and " |A:Dungeon:14:14|a" or " |TInterface\\Icons\\INV_Misc_Rune_01:14:14|t"
 
 function card:GetQuestChain()
     if not (self.questId and addon.GetDungeonChain) then return end
@@ -644,10 +646,12 @@ function card:Refresh(resetScroll, restoredPosition)
     end
     local function AddChainStep(step, style, number)
         local text = step.grouped and step.text or step.text .. "\n" .. step.detail
+        if step.pickupDungeon then text = text .. dungeonPickupIcon end
         if number then text = ("%d. %s"):format(number, text) .. (stepStatusIcons[step.state] or "") end
         local icon = "Interface\\GossipFrame\\AvailableQuestIcon"
         if step.expandable then icon = chainIcon end
-        Add(text, style, icon, "chain:" .. step.id, nil, step, step.summary)
+        local summary = step.chainPickup and (step.summary .. dungeonPickupIcon) or step.summary
+        Add(text, style, icon, "chain:" .. step.id, nil, step, summary)
     end
     if self.dungeons then
         for _, dungeon in ipairs(self.dungeons) do
@@ -691,7 +695,14 @@ function card:Refresh(resetScroll, restoredPosition)
             Add(Objectives(id, quest, preview and preview.objective))
         end
         if preview then
-            if preview.pickup then Add("Pickup", "heading") Add(preview.pickup) end
+            if preview.pickup or preview.pickupDungeon then
+                local heading = "Pickup"
+                if preview.pickupDungeon then
+                    heading = heading .. " · " .. preview.pickupDungeon.name .. dungeonPickupIcon
+                end
+                Add(heading, "heading")
+                if preview.pickup then Add(preview.pickup) end
+            end
             if preview.progress then Add(preview.progress, "heading") end
             if preview.turnIn then Add("Turn in", "heading") Add(preview.turnIn) end
         end

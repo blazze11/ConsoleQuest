@@ -131,6 +131,7 @@ addon.foreverDungeonQuests = {
 
 -- Forever gates confirmed outside the installed QuestieDB rows.
 addon.foreverDungeonQuestOverrides = {
+    [92415] = {pickupDungeon = 16611}, -- The Blood-Stained Letter is found inside Ruins of Lordaeron.
     [95483] = {all = {96369}}, -- Thrall Needs to Know
     [94982] = {all = {94891}}, -- Eye of Mugg (Alliance)
     [78699] = {all = {78676}}, -- The Eye of Bhossca reward hand-in
