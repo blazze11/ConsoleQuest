@@ -58,7 +58,7 @@ local function ZoneName(id, quest)
     end
 end
 
-local function Objectives(id, quest)
+local function Objectives(id, quest, fallback)
     local list = {}
     for _, objective in ipairs(quest and quest.Objectives or {}) do
         if type(objective.Description) == "string" and objective.Description ~= "" then
@@ -86,7 +86,7 @@ local function Objectives(id, quest)
             end
         end
     end
-    return #list > 0 and table.concat(list, "\n\n") or "No objective text available"
+    return #list > 0 and table.concat(list, "\n\n") or fallback or "No objective text available"
 end
 
 local function ItemRewards(kind, countAPI, infoAPI, id)
@@ -515,7 +515,13 @@ local function ShowReward(row)
     end
 end
 
-local statusColors = {completed = {0.35, 0.88, 0.44}, locked = {1, 0.42, 0.40}, active = {1, 0.82, 0}}
+local statusColors = {completed = {0.35, 0.88, 0.44}, locked = {1, 0.42, 0.40},
+    active = {1, 0.82, 0}, ready = {1, 0.82, 0}}
+local stepStatusIcons = {
+    completed = "  |TInterface\\Buttons\\UI-CheckBox-Check:14:14|t",
+    ready = "  |TInterface\\GossipFrame\\ActiveQuestIcon:14:14|t",
+}
+local chainIcon = "Interface\\AddOns\\QuestieControllerDetails\\Media\\QuestChain.tga"
 
 local function AddRow(index, y, text, style, icon, key, reward, quest, description)
     local row = rows[index]
@@ -555,30 +561,31 @@ local function AddRow(index, y, text, style, icon, key, reward, quest, descripti
     row.key, row.y, row.style, row.reward, row.quest = key, y, style, reward, quest
     row:EnableMouse(reward ~= nil or quest ~= nil)
     local prerequisite = style == "prerequisite"
-    local stage = style == "stage"
     local tile = style == "item" or style == "quest" or prerequisite
     row:ClearAllPoints()
     row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
     row.bg:ClearAllPoints()
-    row.bg:SetPoint("TOPLEFT", row, "TOPLEFT", (prerequisite or stage) and 18 or 0, 0)
+    row.bg:SetPoint("TOPLEFT", row, "TOPLEFT", prerequisite and 18 or 0, 0)
     row.bg:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0)
     local showIcon = tile and not prerequisite
     row.icon:SetShown(showIcon)
     if showIcon then
         row.icon:SetTexture(icon or 134400)
     end
-    local inset = prerequisite and 48 or stage and 26 or tile and 35 or 4
+    local inset = prerequisite and 27 or tile and 35 or 4
     local dungeon = quest and quest.dungeon
     local grouped = quest and quest.grouped
     local width = detailContentWidth - inset - 4
     row.text:ClearAllPoints()
-    row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset, tile and -7 or stage and -4 or 0)
+    row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset, prerequisite and -4 or tile and -7 or 0)
     row.text:SetWidth(width - (dungeon and 56 or 0))
     row.text:SetFontObject(style == "heading" and GameFontNormalLarge or GameFontHighlight)
     local color = grouped and statusColors[quest.state]
-    if color then
+    if prerequisite and (quest.state == "locked" or not quest.state) then
+        row.text:SetTextColor(0.77, 0.72, 0.65)
+    elseif color then
         row.text:SetTextColor(unpack(color))
-    elseif style == "heading" or stage then
+    elseif style == "heading" then
         row.text:SetTextColor(1, 0.82, 0)
     else
         row.text:SetTextColor(1, 1, 1)
@@ -586,7 +593,7 @@ local function AddRow(index, y, text, style, icon, key, reward, quest, descripti
     row.text:SetText(text)
     row:Show()
     local height = math.ceil(row.text:GetStringHeight())
-    row.description:SetShown(not not (dungeon or grouped))
+    row.description:SetShown(not not (dungeon or (grouped and not prerequisite)))
     if dungeon then
         row.description:ClearAllPoints()
         row.description:SetPoint("TOPRIGHT", row, "TOPRIGHT", -6, -8)
@@ -594,7 +601,7 @@ local function AddRow(index, y, text, style, icon, key, reward, quest, descripti
         row.description:SetJustifyH("RIGHT")
         row.description:SetTextColor(0.79, 0.67, 0.48)
         row.description:SetText(dungeon.levels)
-    elseif grouped then
+    elseif grouped and not prerequisite then
         row.description:ClearAllPoints()
         row.description:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -3)
         row.description:SetWidth(width)
@@ -603,9 +610,9 @@ local function AddRow(index, y, text, style, icon, key, reward, quest, descripti
         row.description:SetText(description or quest.detail)
         height = height + 3 + math.ceil(row.description:GetStringHeight())
     end
-    row:SetHeight(tile and math.max(32, height + 14) or stage and height + 8 or math.max(14, height))
+    row:SetHeight(prerequisite and height + 8 or tile and math.max(32, height + 14) or math.max(14, height))
     if reward or quest then focusRows[#focusRows + 1] = row end
-    return y + row:GetHeight() + (style == "heading" and 7 or stage and 1 or 5)
+    return y + row:GetHeight() + (style == "heading" and 7 or prerequisite and 1 or 5)
 end
 
 function card:Refresh(resetScroll, restoredPosition)
@@ -626,30 +633,12 @@ function card:Refresh(resetScroll, restoredPosition)
         index = index + 1
         y = AddRow(index, y, text, style, icon, key, reward, nextQuest, description)
     end
-    local function AddChainStep(step, style)
+    local function AddChainStep(step, style, number)
         local text = step.grouped and step.text or step.text .. "\n" .. step.detail
+        if number then text = ("%d. %s"):format(number, text) .. (stepStatusIcons[step.state] or "") end
         local icon = "Interface\\GossipFrame\\AvailableQuestIcon"
-        local expanded = self.expandedQuest == step.id
-        local description = self.chain and style == "quest" and not expanded and step.summary
-        if style == "quest" and step.expandable then
-            icon = expanded and "Interface\\Buttons\\UI-MinusButton-Up" or "Interface\\Buttons\\UI-PlusButton-Up"
-        end
-        Add(text, style, icon, "chain:" .. step.id, nil, step, description)
-    end
-    local function AddPrerequisiteStages(prerequisites, chainSteps)
-        for number, stage in ipairs(addon.GetDungeonPrerequisiteStages(prerequisites, chainSteps)) do
-            local label = ("Step %d"):format(number)
-            if #stage > 1 then label = label .. "  ·  Both required, any order" end
-            Add(label, "stage")
-            for _, step in ipairs(stage) do AddChainStep(step, "prerequisite") end
-            y = y + 3
-        end
-    end
-    local function AddDungeonFollowUp(step)
-        if not step then return end
-        Add("After the dungeon", "stage")
-        AddChainStep(step, "prerequisite")
-        y = y + 3
+        if step.expandable then icon = chainIcon end
+        Add(text, style, icon, "chain:" .. step.id, nil, step, step.summary)
     end
     if self.dungeons then
         for _, dungeon in ipairs(self.dungeons) do
@@ -664,8 +653,8 @@ function card:Refresh(resetScroll, restoredPosition)
             for _, quest in ipairs(groups.quests) do
                 AddChainStep(quest, "quest")
                 if self.expandedQuest == quest.id then
-                    AddPrerequisiteStages(quest.prerequisites, steps)
-                    AddDungeonFollowUp(quest.followUp)
+                    for number, step in ipairs(quest.prerequisites) do AddChainStep(step, "prerequisite", number) end
+                    y = y + 6
                 end
             end
         elseif not groups then
@@ -674,23 +663,8 @@ function card:Refresh(resetScroll, restoredPosition)
     else
         local quest = data.GetQuest and data.GetQuest(id)
         zone:SetText(ZoneName(id, quest) or "Zone unavailable")
-        local dungeonRoute
-        for index = #(self.history or {}), 1, -1 do
-            local route = self.history[index].chain
-            if route and route.grouped then
-                dungeonRoute = route
-                break
-            end
-        end
-        local dungeonFollowUp
-        if dungeonRoute then
-            local prerequisites, chainSteps
-            prerequisites, chainSteps, dungeonFollowUp = addon.GetDungeonPrerequisites(dungeonRoute, id)
-            Add("Required quests", "heading")
-            if #prerequisites == 0 then Add("No prerequisite quests") end
-            AddPrerequisiteStages(prerequisites, chainSteps)
-            y = y + 10
-        end
+        local dungeonRoute = addon.GetDungeonChain and addon.GetDungeonChain(id)
+        local preview = dungeonRoute and addon.GetDungeonQuestPreview(dungeonRoute, id)
         self.loaded = self.loaded or Read(rewardDataAvailable, id) == true
         local summary, fixed, choices = Rewards(id, self.loaded)
         local description, objectives = BlizzardQuestText(id)
@@ -705,7 +679,12 @@ function card:Refresh(resetScroll, restoredPosition)
             end
         else
             Add("Objectives", "heading")
-            Add(Objectives(id, quest))
+            Add(Objectives(id, quest, preview and preview.objective))
+        end
+        if preview then
+            if preview.pickup then Add("Pickup", "heading") Add(preview.pickup) end
+            if preview.progress then Add(preview.progress, "heading") end
+            if preview.turnIn then Add("Turn in", "heading") Add(preview.turnIn) end
         end
         y = y + 10
         Add("Rewards", "heading")
@@ -726,10 +705,7 @@ function card:Refresh(resetScroll, restoredPosition)
         elseif not self.loaded and #fixed == 0 and #choices == 0 then
             Add("Item reward data unavailable")
         end
-        if dungeonFollowUp then
-            y = y + 10
-            AddDungeonFollowUp(dungeonFollowUp)
-        elseif not dungeonRoute then
+        if not preview then
             y = y + 10
             Add("Follow-up quests", "heading")
             if #self.followUps == 0 then
@@ -810,9 +786,6 @@ function card:SelectRow(row)
     for _, tile in ipairs(rows) do
         if tile == row then
             tile.bg:SetColorTexture(0.45, 0.30, 0.12, 0.72)
-            tile.bg:Show()
-        elseif tile.style == "stage" then
-            tile.bg:SetColorTexture(0.40, 0.28, 0.12, 0.65)
             tile.bg:Show()
         elseif tile.style == "prerequisite" then
             tile.bg:SetColorTexture(0.23, 0.16, 0.08, 0.36)
@@ -932,7 +905,8 @@ function card:LoadQuest(id, name, previous)
     self.chain = previous and previous.chain
     self.expandedQuest = previous and previous.expandedQuest
     self.dungeons = previous and previous.dungeons
-    self.showQuestText = not previous or previous.showQuestText
+    self.showQuestText = previous and previous.showQuestText
+    if not previous then self.showQuestText = not (addon.GetDungeonChain and addon.GetDungeonChain(id)) end
     self.focusKey = previous and previous.focus
     self.pending = false
     if not (self.chain or self.dungeons) then
@@ -1010,7 +984,7 @@ function card:OpenQuestChain()
     local _, _, groups = addon.GetDungeonChainSteps(route)
     local expandedQuest
     for _, quest in ipairs(groups and groups.quests or {}) do
-        if (quest.id == id and quest.expandable) or (quest.followUp and quest.followUp.id == id) then
+        if quest.id == id and quest.expandable then
             expandedQuest = quest.id
             break
         end
@@ -1127,11 +1101,17 @@ end
 card:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 card:RegisterEvent("MODIFIER_STATE_CHANGED")
 card:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+card:RegisterEvent("QUEST_LOG_UPDATE")
 card:SetScript("OnEvent", function(self, event, id, success)
     if event == "QUEST_DATA_LOAD_RESULT" and self.questId == id then
         self.pending = false
         self.loaded = self.loaded or (success == true and (not HaveQuestRewardData or Read(HaveQuestRewardData, id) == true))
         self:Refresh()
+    elseif event == "QUEST_LOG_UPDATE" then
+        if self:IsShown() and (self.chain and self.chain.grouped
+            or (not self.chain and self.questId and addon.GetDungeonChain and addon.GetDungeonChain(self.questId))) then
+            self:Refresh()
+        end
     elseif self.inspectedKey then
         local row = self.focused
         if not (row and row.reward) then return end

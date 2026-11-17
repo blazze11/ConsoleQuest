@@ -21,7 +21,47 @@ local dungeonQuests = {
     [95775] = true, [95776] = true, [95787] = true, [95788] = true,
     [95789] = true, [95791] = true, [96774] = true, [97130] = true,
 }
-local dungeonFollowUps = {[95775] = 96078, [95787] = 95799, [95788] = 95798}
+local finalHandIns = {[95775] = 96078, [95787] = 95799, [95788] = 95798}
+
+-- Pickup and hand-in locations for the Forever Drowned City quests.
+local dibbs = "Loremaster Dibbs, Southshore, Hillsbrad Foothills"
+local yohwa = "Sergeant Yohwa, Rebel Camp, Stranglethorn Vale"
+local nimetz = "Brother Nimetz, Rebel Camp, Stranglethorn Vale"
+local kinweelay = "Kin'weelay, Grom'gol Base Camp, Stranglethorn Vale"
+local aggroGosh = "Commander Aggro'gosh, Grom'gol Base Camp, Stranglethorn Vale"
+local krazek = "Krazek, Booty Bay, Stranglethorn Vale"
+local questLocations = {
+    [203] = {yohwa}, [204] = {yohwa}, [207] = {nimetz}, [205] = {nimetz}, [95786] = {nimetz, dibbs},
+    [629] = {kinweelay}, [95748] = {kinweelay}, [95770] = {kinweelay}, [95775] = {kinweelay},
+    [95773] = {aggroGosh}, [95776] = {aggroGosh}, [95787] = {dibbs}, [95788] = {dibbs},
+    [95789] = {krazek}, [95791] = {krazek}, [96774] = {"Mazu'kon, Mulgore"},
+    [97130] = {"Archmage Timear, Dalaran, Alterac Mountains"},
+    [95799] = {dibbs, "Historian Karnik, Hall of Explorers, Ironforge"},
+    [95798] = {dibbs, "Abra Cadabra, Dalaran"},
+    [96078] = {kinweelay, "Master Gadrin, Sen'jin Village, Durotar"},
+}
+local questObjectives = {
+    [203] = "Kill 15 Kurzen Jungle Fighters.",
+    [204] = "Bring 7 Jungle Remedies and 1 Venom Fern Extract to Sergeant Yohwa.",
+    [207] = "Find the four Troll Legends at the tablets along the coast and in the Vile Reef.",
+    [205] = "Bring 4 Skullsplitter Fetishes to Brother Nimetz.",
+    [95786] = "Deliver the Savage Coast Report Bundle to Loremaster Dibbs in Southshore.",
+    [629] = "Bring a Tablet Shard to Kin'weelay.",
+    [95748] = "Make a rubbing of the Third Troll Legend tablet.",
+    [95770] = "Find the cavern entrance near the Vile Reef and report back to Kin'weelay.",
+    [95773] = "Collect 10 Brinescale Tridents from Brinescale Skirmishers.",
+    [95775] = "Make rubbings of the four Tablets of I'lalai inside the Drowned City.",
+    [95776] = "Defeat Var'Taka in the Drowned City.",
+    [95787] = "Make rubbings of the four Tablets of I'lalai inside the Drowned City.",
+    [95788] = "Collect 5 I'lalai Fetishes from trolls in the Drowned City.",
+    [95789] = "Collect 10 Voodoo-Infused Artifacts from Saltseer pirates in the Drowned City.",
+    [95791] = "Defeat Captain Dreadrise and 3 Saltseer Coroners in the Drowned City.",
+    [96774] = "Recover an Ancient Gurubashi Idol from the Drowned City.",
+    [97130] = "Recover an Ancient Gurubashi Idol from the Drowned City.",
+    [95799] = "Deliver Dibbs' I'lalai translations to Historian Karnik in Ironforge.",
+    [95798] = "Bring the I'lalai Fetish to Abra Cadabra in Dalaran.",
+    [96078] = "Bring the tablet rubbings to Master Gadrin in Sen'jin Village.",
+}
 
 -- ZoneDB also contains raids, battlegrounds and expansion dungeons. List only Forever five-player areas.
 local dungeonAreas = {
@@ -213,26 +253,26 @@ local function CollectPrerequisites(step, byId, seen)
     end
 end
 
+local function ListPrerequisites(quest, steps, byId)
+    local requires, prerequisites = {[quest.id] = true}, {}
+    CollectPrerequisites(quest, byId, requires)
+    for _, step in ipairs(steps) do
+        if step ~= quest and requires[step.id] then prerequisites[#prerequisites + 1] = step end
+    end
+    return prerequisites
+end
+
 local function GroupDungeonSteps(steps)
     local quests, byId = {}, {}
     for _, step in ipairs(steps) do byId[step.id] = step end
     for _, quest in ipairs(steps) do
         if dungeonQuests[quest.id] then
-            local requires, prerequisites = {[quest.id] = true}, {}
-            CollectPrerequisites(quest, byId, requires)
-            for _, step in ipairs(steps) do
-                if step ~= quest and requires[step.id] then prerequisites[#prerequisites + 1] = step end
-            end
-            quest.prerequisites = prerequisites
-            quest.followUp = byId[dungeonFollowUps[quest.id]]
-            quest.expandable = #prerequisites > 0 or quest.followUp ~= nil
-            local summary = {quest.shortStatus}
-            if quest.minLevel and quest.minLevel > 0 then summary[#summary + 1] = "Min. level " .. quest.minLevel end
-            if #prerequisites > 0 then summary[#summary + 1] = #prerequisites .. " prerequisites" end
-            if quest.followUp then summary[#summary + 1] = "1 follow-up" end
-            if not quest.expandable and quest.starter then summary[#summary + 1] = quest.starter end
-            quest.summary = table.concat(summary, "  ·  ")
-            quests[#quests + 1] = quest
+            local entry = byId[finalHandIns[quest.id]] or quest
+            entry.prerequisites = ListPrerequisites(entry, steps, byId)
+            entry.expandable = #entry.prerequisites > 0
+            entry.summary = entry.minLevel and entry.minLevel > 0
+                and "Available from level " .. entry.minLevel or entry.shortStatus
+            quests[#quests + 1] = entry
         end
     end
     return {quests = quests}
@@ -264,11 +304,12 @@ function addon.GetDungeonChainSteps(route)
             local status, state
             if IsTurnedIn(id) then
                 status, state = "Turned in", "completed"
-            elseif data.ContainsQuest(id) then
+            elseif data.ContainsQuest(id) or (C_QuestLog and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id)) then
                 activeId = activeId or id
                 local quest = data.GetQuest(id)
-                status = quest and quest.IsComplete and quest:IsComplete() == 1 and "Ready to turn in" or "In quest log"
-                state = "active"
+                local ready = (C_QuestLog and C_QuestLog.ReadyForTurnIn and C_QuestLog.ReadyForTurnIn(id))
+                    or (quest and quest.IsComplete and quest:IsComplete() == 1)
+                status, state = ready and "Ready to turn in" or "In quest log", ready and "ready" or "active"
             elseif player.HasRequiredRace and not player.HasRequiredRace(races) then
                 status, state = "Faction or race restricted", "locked"
             elseif player.HasRequiredClass and not player.HasRequiredClass(classes) then
@@ -293,9 +334,9 @@ function addon.GetDungeonChainSteps(route)
             end
             steps[#steps + 1] = {
                 id = id, text = QuestTitle(id, name, route.grouped), detail = detail, state = state, requires = any or all,
-                requiresAll = all, grouped = route.grouped,
+                grouped = route.grouped,
                 shortStatus = state == "locked" and "Locked" or not state and "Available" or status,
-                minLevel = level, starter = starter,
+                minLevel = level,
             }
         end
     end
@@ -311,46 +352,30 @@ function addon.GetDungeonQuestCount(dungeon)
     return #grouped.quests
 end
 
-function addon.GetDungeonPrerequisites(route, id)
+function addon.GetDungeonQuestPreview(route, id)
     local steps = addon.GetDungeonChainSteps(route)
     local byId = {}
     for _, step in ipairs(steps) do byId[step.id] = step end
     local quest = byId[id]
-    if not quest then return {}, steps end
-    local seen = {[id] = true}
-    CollectPrerequisites(quest, byId, seen)
-    local prerequisites = {}
-    for _, step in ipairs(steps) do
-        if step.id ~= id and seen[step.id] then prerequisites[#prerequisites + 1] = step end
-    end
-    return prerequisites, steps, quest.followUp
-end
+    if not quest then return end
 
-function addon.GetDungeonPrerequisiteStages(prerequisites, chainSteps)
-    local positions, together = {}, {}
-    for position, step in ipairs(prerequisites) do positions[step.id] = position end
-    for _, gate in ipairs(chainSteps) do
-        local requirements = gate.requiresAll
-        if requirements and #requirements > 1 then
-            local first, last = #prerequisites + 1, 0
-            for _, id in ipairs(requirements) do
-                local position = positions[math.abs(id)]
-                if not position then
-                    first = 0
-                    break
-                end
-                first, last = math.min(first, position), math.max(last, position)
+    local prerequisites = quest.prerequisites or ListPrerequisites(quest, steps, byId)
+    local location = questLocations[id]
+    local progress
+    if #prerequisites > 0 then
+        for index, step in ipairs(prerequisites) do
+            if step.state ~= "completed" then
+                progress = ("Step %d of %d"):format(index, #prerequisites)
+                if step.state == "ready" then progress = progress .. " · Ready to turn in" end
+                break
             end
-            if first > 0 and last - first + 1 == #requirements then together[first] = last end
         end
+        progress = progress or ("All %d required steps complete"):format(#prerequisites)
     end
-    local stages, position = {}, 1
-    while position <= #prerequisites do
-        local last = together[position] or position
-        local stage = {}
-        for index = position, last do stage[#stage + 1] = prerequisites[index] end
-        stages[#stages + 1] = stage
-        position = last + 1
-    end
-    return stages
+    return {
+        objective = questObjectives[id],
+        pickup = location and location[1],
+        turnIn = location and (location[2] or location[1]),
+        progress = progress,
+    }
 end
