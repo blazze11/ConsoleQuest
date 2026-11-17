@@ -12,13 +12,16 @@ local drownedCityName = "The Drowned City"
 -- The guide index supplies membership and display order. Questie supplies the actual links and requirements.
 -- https://www.wowhead.com/forever/guide/the-drowned-city-dungeon-overview-location-rewards
 local drownedCity = {
-    Alliance = {203, 204, 207, 205, 95786, 95787, 95788, 97130, 95789, 95791, name = drownedCityName, grouped = true},
-    Horde = {629, 95748, 95770, 95773, 95775, 95776, 96774, 95789, 95791, name = drownedCityName, grouped = true},
+    Alliance = {203, 204, 207, 205, 95786, 95787, 95788, 97130, 95789, 95791, 95799, 95798,
+        name = drownedCityName, grouped = true},
+    Horde = {629, 95748, 95770, 95773, 95775, 95776, 96774, 95789, 95791, 96078,
+        name = drownedCityName, grouped = true},
 }
 local dungeonQuests = {
     [95775] = true, [95776] = true, [95787] = true, [95788] = true,
     [95789] = true, [95791] = true, [96774] = true, [97130] = true,
 }
+local dungeonFollowUps = {[95775] = 96078, [95787] = 95799, [95788] = 95798}
 
 -- ZoneDB also contains raids, battlegrounds and expansion dungeons. List only Forever five-player areas.
 local dungeonAreas = {
@@ -221,6 +224,14 @@ local function GroupDungeonSteps(steps)
                 if step ~= quest and requires[step.id] then prerequisites[#prerequisites + 1] = step end
             end
             quest.prerequisites = prerequisites
+            quest.followUp = byId[dungeonFollowUps[quest.id]]
+            quest.expandable = #prerequisites > 0 or quest.followUp ~= nil
+            local summary = {quest.shortStatus}
+            if quest.minLevel and quest.minLevel > 0 then summary[#summary + 1] = "Min. level " .. quest.minLevel end
+            if #prerequisites > 0 then summary[#summary + 1] = #prerequisites .. " prerequisites" end
+            if quest.followUp then summary[#summary + 1] = "1 follow-up" end
+            if not quest.expandable and quest.starter then summary[#summary + 1] = quest.starter end
+            quest.summary = table.concat(summary, "  ·  ")
             quests[#quests + 1] = quest
         end
     end
@@ -283,6 +294,8 @@ function addon.GetDungeonChainSteps(route)
             steps[#steps + 1] = {
                 id = id, text = QuestTitle(id, name, route.grouped), detail = detail, state = state, requires = any or all,
                 requiresAll = all, grouped = route.grouped,
+                shortStatus = state == "locked" and "Locked" or not state and "Available" or status,
+                minLevel = level, starter = starter,
             }
         end
     end
@@ -310,7 +323,7 @@ function addon.GetDungeonPrerequisites(route, id)
     for _, step in ipairs(steps) do
         if step.id ~= id and seen[step.id] then prerequisites[#prerequisites + 1] = step end
     end
-    return prerequisites, steps
+    return prerequisites, steps, quest.followUp
 end
 
 function addon.GetDungeonPrerequisiteStages(prerequisites, chainSteps)

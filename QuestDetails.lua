@@ -517,7 +517,7 @@ end
 
 local statusColors = {completed = {0.35, 0.88, 0.44}, locked = {1, 0.42, 0.40}, active = {1, 0.82, 0}}
 
-local function AddRow(index, y, text, style, icon, key, reward, quest)
+local function AddRow(index, y, text, style, icon, key, reward, quest, description)
     local row = rows[index]
     if not row then
         row = CreateFrame("Button", nil, content)
@@ -600,7 +600,7 @@ local function AddRow(index, y, text, style, icon, key, reward, quest)
         row.description:SetWidth(width)
         row.description:SetJustifyH("LEFT")
         row.description:SetTextColor(0.87, 0.83, 0.75)
-        row.description:SetText(quest.detail)
+        row.description:SetText(description or quest.detail)
         height = height + 3 + math.ceil(row.description:GetStringHeight())
     end
     row:SetHeight(tile and math.max(32, height + 14) or stage and height + 8 or math.max(14, height))
@@ -622,18 +622,19 @@ function card:Refresh(resetScroll, restoredPosition)
             or (focused.y >= position and focused.y + focused:GetHeight() <= position + scroll:GetHeight()))
     local y, index = 0, 0
     wipe(focusRows)
-    local function Add(text, style, icon, key, reward, nextQuest)
+    local function Add(text, style, icon, key, reward, nextQuest, description)
         index = index + 1
-        y = AddRow(index, y, text, style, icon, key, reward, nextQuest)
+        y = AddRow(index, y, text, style, icon, key, reward, nextQuest, description)
     end
     local function AddChainStep(step, style)
         local text = step.grouped and step.text or step.text .. "\n" .. step.detail
         local icon = "Interface\\GossipFrame\\AvailableQuestIcon"
-        if step.prerequisites and #step.prerequisites > 0 then
-            local expanded = self.expandedQuest == step.id
+        local expanded = self.expandedQuest == step.id
+        local description = self.chain and style == "quest" and not expanded and step.summary
+        if style == "quest" and step.expandable then
             icon = expanded and "Interface\\Buttons\\UI-MinusButton-Up" or "Interface\\Buttons\\UI-PlusButton-Up"
         end
-        Add(text, style, icon, "chain:" .. step.id, nil, step)
+        Add(text, style, icon, "chain:" .. step.id, nil, step, description)
     end
     local function AddPrerequisiteStages(prerequisites, chainSteps)
         for number, stage in ipairs(addon.GetDungeonPrerequisiteStages(prerequisites, chainSteps)) do
@@ -643,6 +644,12 @@ function card:Refresh(resetScroll, restoredPosition)
             for _, step in ipairs(stage) do AddChainStep(step, "prerequisite") end
             y = y + 3
         end
+    end
+    local function AddDungeonFollowUp(step)
+        if not step then return end
+        Add("After the dungeon", "stage")
+        AddChainStep(step, "prerequisite")
+        y = y + 3
     end
     if self.dungeons then
         for _, dungeon in ipairs(self.dungeons) do
@@ -658,6 +665,7 @@ function card:Refresh(resetScroll, restoredPosition)
                 AddChainStep(quest, "quest")
                 if self.expandedQuest == quest.id then
                     AddPrerequisiteStages(quest.prerequisites, steps)
+                    AddDungeonFollowUp(quest.followUp)
                 end
             end
         elseif not groups then
@@ -674,8 +682,10 @@ function card:Refresh(resetScroll, restoredPosition)
                 break
             end
         end
+        local dungeonFollowUp
         if dungeonRoute then
-            local prerequisites, chainSteps = addon.GetDungeonPrerequisites(dungeonRoute, id)
+            local prerequisites, chainSteps
+            prerequisites, chainSteps, dungeonFollowUp = addon.GetDungeonPrerequisites(dungeonRoute, id)
             Add("Required quests", "heading")
             if #prerequisites == 0 then Add("No prerequisite quests") end
             AddPrerequisiteStages(prerequisites, chainSteps)
@@ -716,7 +726,10 @@ function card:Refresh(resetScroll, restoredPosition)
         elseif not self.loaded and #fixed == 0 and #choices == 0 then
             Add("Item reward data unavailable")
         end
-        if not dungeonRoute then
+        if dungeonFollowUp then
+            y = y + 10
+            AddDungeonFollowUp(dungeonFollowUp)
+        elseif not dungeonRoute then
             y = y + 10
             Add("Follow-up quests", "heading")
             if #self.followUps == 0 then
@@ -997,7 +1010,10 @@ function card:OpenQuestChain()
     local _, _, groups = addon.GetDungeonChainSteps(route)
     local expandedQuest
     for _, quest in ipairs(groups and groups.quests or {}) do
-        if quest.id == id and #quest.prerequisites > 0 then expandedQuest = quest.id end
+        if (quest.id == id and quest.expandable) or (quest.followUp and quest.followUp.id == id) then
+            expandedQuest = quest.id
+            break
+        end
         for _, step in ipairs(quest.prerequisites) do
             if not expandedQuest and step.id == id then expandedQuest = quest.id end
         end
@@ -1007,8 +1023,7 @@ function card:OpenQuestChain()
 end
 
 function card:CanExpandQuest(row)
-    return self.chain and row and row.style == "quest" and row.quest and row.quest.prerequisites
-        and #row.quest.prerequisites > 0
+    return self.chain and row and row.style == "quest" and row.quest and row.quest.expandable
 end
 
 function card:Activate(openDetails)
