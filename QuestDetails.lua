@@ -622,9 +622,20 @@ function card:Refresh(resetScroll, restoredPosition)
         index = index + 1
         y = AddRow(index, y, text, style, icon, key, reward, nextQuest)
     end
-    local function AddChainStep(step, style)
+    local function AddChainStep(step, style, number)
         local text = step.grouped and step.text or step.text .. "\n" .. step.detail
+        if number then text = ("%d. %s"):format(number, text) end
         Add(text, style, "Interface\\GossipFrame\\AvailableQuestIcon", "chain:" .. step.id, nil, step)
+    end
+    local function AddPrerequisiteStages(prerequisites, chainSteps)
+        for number, stage in ipairs(addon.GetDungeonPrerequisiteStages(prerequisites, chainSteps)) do
+            if #stage > 1 then
+                Add(("%d. Both required · any order"):format(number))
+                for _, step in ipairs(stage) do AddChainStep(step, "prerequisite") end
+            else
+                AddChainStep(stage[1], "prerequisite", number)
+            end
+        end
     end
     if self.dungeons then
         for _, dungeon in ipairs(self.dungeons) do
@@ -639,11 +650,28 @@ function card:Refresh(resetScroll, restoredPosition)
             if #groups.shared > 0 then
                 Add("Shared prerequisites", "heading")
                 Add("Unlocks " .. table.concat(groups.sharedTargets, " and "))
-                for _, step in ipairs(groups.shared) do AddChainStep(step, "prerequisite") end
+                AddPrerequisiteStages(groups.shared, steps)
                 y = y + 8
             end
             Add("Dungeon quests", "heading")
+            local sharedEnd = groups.shared[#groups.shared]
+            local branch, standalone = {}, {}
             for _, group in ipairs(groups.quests) do
+                local requirements = group.quest.requires
+                if sharedEnd and requirements and #requirements == 1 and requirements[1] == sharedEnd.id then
+                    branch[#branch + 1] = group
+                else
+                    standalone[#standalone + 1] = group
+                end
+            end
+            if #branch > 1 then
+                Add("Either order after " .. sharedEnd.text)
+                for _, group in ipairs(branch) do AddChainStep(group.quest, "quest") end
+                if #standalone > 0 then Add("Other dungeon quests") end
+            else
+                standalone = groups.quests
+            end
+            for _, group in ipairs(standalone) do
                 AddChainStep(group.quest, "quest")
                 for _, step in ipairs(group.prerequisites) do AddChainStep(step, "prerequisite") end
             end
@@ -662,10 +690,10 @@ function card:Refresh(resetScroll, restoredPosition)
             end
         end
         if dungeonRoute then
-            local prerequisites = addon.GetDungeonPrerequisites(dungeonRoute, id)
+            local prerequisites, chainSteps = addon.GetDungeonPrerequisites(dungeonRoute, id)
             Add("Required quests", "heading")
             if #prerequisites == 0 then Add("No prerequisite quests") end
-            for _, step in ipairs(prerequisites) do AddChainStep(step, "prerequisite") end
+            AddPrerequisiteStages(prerequisites, chainSteps)
             y = y + 10
         end
         self.loaded = self.loaded or Read(rewardDataAvailable, id) == true

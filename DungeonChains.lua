@@ -286,7 +286,8 @@ function addon.GetDungeonChainSteps(route)
             local title = not route.grouped and questLib.GetColoredQuestName
                 and questLib:GetColoredQuestName(id, true, false) or name
             steps[#steps + 1] = {
-                id = id, text = title, detail = detail, state = state, requires = any or all, grouped = route.grouped,
+                id = id, text = title, detail = detail, state = state, requires = any or all,
+                requiresAll = all, grouped = route.grouped,
             }
         end
     end
@@ -307,12 +308,41 @@ function addon.GetDungeonPrerequisites(route, id)
     local byId = {}
     for _, step in ipairs(steps) do byId[step.id] = step end
     local quest = byId[id]
-    if not quest then return {} end
+    if not quest then return {}, steps end
     local seen = {[id] = true}
     CollectPrerequisites(quest, byId, seen)
     local prerequisites = {}
     for _, step in ipairs(steps) do
         if step.id ~= id and seen[step.id] then prerequisites[#prerequisites + 1] = step end
     end
-    return prerequisites
+    return prerequisites, steps
+end
+
+function addon.GetDungeonPrerequisiteStages(prerequisites, chainSteps)
+    local positions, together = {}, {}
+    for position, step in ipairs(prerequisites) do positions[step.id] = position end
+    for _, gate in ipairs(chainSteps) do
+        local requirements = gate.requiresAll
+        if requirements and #requirements > 1 then
+            local first, last = #prerequisites + 1, 0
+            for _, id in ipairs(requirements) do
+                local position = positions[math.abs(id)]
+                if not position then
+                    first = 0
+                    break
+                end
+                first, last = math.min(first, position), math.max(last, position)
+            end
+            if first > 0 and last - first + 1 == #requirements then together[first] = last end
+        end
+    end
+    local stages, position = {}, 1
+    while position <= #prerequisites do
+        local last = together[position] or position
+        local stage = {}
+        for index = position, last do stage[#stage + 1] = prerequisites[index] end
+        stages[#stages + 1] = stage
+        position = last + 1
+    end
+    return stages
 end
