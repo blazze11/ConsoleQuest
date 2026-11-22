@@ -1,0 +1,161 @@
+local _, addon = ...
+local data = QuestieLoader:ImportModule("TrackerData")
+local utils = QuestieLoader:ImportModule("TrackerUtils")
+
+local queue
+local events = CreateFrame("Frame")
+
+local function InQuestLog(id)
+    return data.ContainsQuest(id) or (C_QuestLog and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id))
+end
+
+function addon.CanShareQuest(id)
+    return id and InQuestLog(id) and not InCombatLockdown()
+        and utils.CanShareQuest and utils.ShareQuest and utils.CanShareQuest(id)
+end
+
+function addon.GetDungeonShareQuests(route)
+    local ids, seen = {}, {}
+    for _, id in ipairs(route or {}) do
+        if not seen[id] and addon.CanShareQuest(id) then
+            seen[id] = true
+            ids[#ids + 1] = id
+        end
+    end
+    return ids
+end
+
+function addon.CancelQuestSharing(reason)
+    if not queue then return end
+    queue = nil
+    print("Questie Controller Details: Sharing stopped. " .. reason)
+end
+
+local function Recipients()
+    local members = {}
+    local raid = IsInRaid()
+    local count = raid and GetNumGroupMembers() or GetNumSubgroupMembers()
+    for index = 1, count do
+        local unit = (raid and "raid" or "party") .. index
+        if not UnitIsUnit(unit, "player") then
+            local name = GetUnitName(unit, true)
+            if name then members[name] = true end
+        end
+    end
+    return members
+end
+
+local function SendNext(batch)
+    if queue ~= batch then return end
+    if InCombatLockdown() or not IsInGroup() then
+        addon.CancelQuestSharing("Join a group and share again out of combat.")
+        return
+    end
+    local id
+    repeat
+        batch.index = batch.index + 1
+        id = batch.ids[batch.index]
+    until not id or addon.CanShareQuest(id)
+    if not id then
+        queue = nil
+        print(("Questie Controller Details: Sharing finished. %d quests offered."):format(batch.sent))
+        return
+    end
+    local pending = Recipients()
+    if not next(pending) then
+        addon.CancelQuestSharing("No party members are available.")
+        return
+    end
+    local request = {pending = pending}
+    batch.request = request
+    batch.sent = batch.sent + 1
+    utils.ShareQuest(id)
+    -- Stop on a missing response so the next quest cannot overwrite an outstanding offer.
+    C_Timer.After(65, function()
+        if queue == batch and batch.request == request then
+            addon.CancelQuestSharing("Timed out waiting for party responses.")
+        end
+    end)
+end
+
+function addon.ShareQuests(ids)
+    if queue then
+        print("Questie Controller Details: Quest sharing is already in progress.")
+        return
+    end
+    local eligible, seen = {}, {}
+    for _, id in ipairs(ids or {}) do
+        if not seen[id] and addon.CanShareQuest(id) then
+            seen[id] = true
+            eligible[#eligible + 1] = id
+        end
+    end
+    if #eligible == 0 then
+        print("Questie Controller Details: No shareable quests in your log.")
+        return
+    end
+    queue = {ids = eligible, index = 0, sent = 0}
+    SendNext(queue)
+end
+
+local function MatchResponse(message, key)
+    local template = _G[key]
+    if type(template) ~= "string" then return end
+    local marker = template:find("%s", 1, true)
+    if not marker then return message == template and true or nil end
+    local prefix, suffix = template:sub(1, marker - 1), template:sub(marker + 2)
+    if message:sub(1, #prefix) ~= prefix then return end
+    if #suffix > 0 and message:sub(-#suffix) ~= suffix then return end
+    local name = message:sub(#prefix + 1, #message - #suffix)
+    return name
+end
+
+local function ResolveRecipient(pending, name)
+    if pending[name] then return name end
+    local found
+    for member in pairs(pending) do
+        local shortName = Ambiguate and Ambiguate(member, "short") or member:match("^[^-]+")
+        if shortName == name then
+            if found then return end
+            found = member
+        end
+    end
+    return found
+end
+
+events:RegisterEvent("CHAT_MSG_SYSTEM")
+events:RegisterEvent("PLAYER_REGEN_DISABLED")
+events:RegisterEvent("GROUP_ROSTER_UPDATE")
+events:SetScript("OnEvent", function(_, event, message)
+    local batch = queue
+    if not batch then return end
+    if event == "PLAYER_REGEN_DISABLED" then
+        addon.CancelQuestSharing("Combat started.")
+    elseif event == "GROUP_ROSTER_UPDATE" then
+        addon.CancelQuestSharing("The group changed. Share again when everyone is ready.")
+    elseif event == "CHAT_MSG_SYSTEM" and type(message) == "string"
+        and not (issecretvalue and issecretvalue(message)) then
+        if MatchResponse(message, "ERR_QUEST_PUSH_BUSY_S") then
+            addon.CancelQuestSharing("A party member is busy. Share again when everyone is ready.")
+            return
+        end
+        for key in pairs(_G) do
+            if type(key) == "string" and key:match("^ERR_QUEST_PUSH_")
+                and key ~= "ERR_QUEST_PUSH_SUCCESS_S" and key ~= "ERR_QUEST_PUSH_SHARING_S" then
+                local name = MatchResponse(message, key)
+                if name then
+                    local request = batch.request
+                    local member = request and ResolveRecipient(request.pending, name)
+                    if member then
+                        request.pending[member] = nil
+                        if not next(request.pending) then
+                            batch.request = nil
+                            C_Timer.After(1, function() SendNext(batch) end)
+                        end
+                    end
+                    return
+                end
+            end
+        end
+    end
+end)

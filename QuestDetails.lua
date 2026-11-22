@@ -11,6 +11,10 @@ local log = C_QuestLog or {}
 local rewardDataAvailable = HaveQuestRewardData or HaveQuestData or log.HaveQuestData
 local coinText = GetCoinTextureString or (C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString)
 local itemInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+local instantItemInfo = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+local itemIcon = (C_Item and C_Item.GetItemIconByID) or GetItemIcon
+local requestItem = C_Item and C_Item.RequestLoadItemDataByID
+local requestedItems = {}
 
 local function Read(api, ...)
     if api then
@@ -19,6 +23,39 @@ local function Read(api, ...)
             return value, texture, count, quality, itemId
         end
     end
+end
+
+local function RequestItem(id)
+    if id and requestItem and not requestedItems[id] then
+        requestedItems[id] = true
+        pcall(requestItem, id)
+    end
+end
+
+local function DescribeItem(item)
+    if instantItemInfo and item.itemId then
+        local ok, _, itemType, subtype, equipLoc, icon, class, subclass = pcall(instantItemInfo, item.itemId)
+        if ok then
+            local slot = equipLoc and _G[equipLoc]
+            -- Miscellaneous armor includes rings and necklaces, which only need their slot name.
+            local showSubtype = subtype and (class == 2 or (class == 4 and subclass ~= 0))
+            item.slotName, item.subtype = slot, subtype
+            item.typeText = slot or (subtype ~= "" and subtype) or itemType
+            if slot and showSubtype and subtype ~= "" and subtype ~= slot then
+                item.typeText = slot .. ", " .. subtype
+            end
+            item.icon = item.icon or icon
+        end
+    end
+end
+
+local function BossLootItem(id)
+    local name, _, quality = Read(itemInfo, id)
+    local color = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+    if not name then RequestItem(id) end
+    local item = {itemId = id, name = name or ("Item #" .. id), icon = Read(itemIcon, id), cached = name ~= nil}
+    DescribeItem(item)
+    return item, color and color.hex and (color.hex .. item.name .. "|r") or item.name
 end
 
 function addon.GetFollowUps(questId)
@@ -89,9 +126,14 @@ local function Objectives(id, quest, fallback)
     return #list > 0 and table.concat(list, "\n\n") or fallback or "No objective text available"
 end
 
+function addon.GetChainTrackerObjectives(id)
+    local quest = data.GetQuest(id)
+    if quest then return (Objectives(id, quest):gsub("\n%s*\n", "\n")) end
+end
+
 local function ItemRewards(kind, countAPI, infoAPI, id)
     local items = {}
-    local count = tonumber(Read(countAPI, id)) or 0
+    local count = tonumber((Read(countAPI, id))) or 0
     for i = 1, count do
         local name, icon, amount, quality, itemId = Read(infoAPI, i, id)
         itemId = type(itemId) == "number" and itemId > 0 and itemId or nil
@@ -195,10 +237,12 @@ end
 local card = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
 local detailTop, detailBottom, detailContentWidth = 87, 65, 351
 local dungeonListTop, dungeonListHeight = 135, 500
+local dungeonQuestHeight = 560
 addon.QuestDetails = card
 card:SetSize(addon.QuestPanelWidth, 368)
 card:SetFrameStrata("FULLSCREEN_DIALOG")
 card:SetClampedToScreen(true)
+card:SetMovable(true)
 card:EnableMouse(true)
 addon.StyleQuestPanel(card, 82, 60)
 card:Hide()
@@ -208,12 +252,28 @@ nameText:SetPoint("TOPLEFT", 20, -16)
 nameText:SetPoint("TOPRIGHT", -34, -16)
 nameText:SetJustifyH("LEFT")
 nameText:SetMaxLines(2)
+local bossIcon = "Interface\\Icons\\Ability_Creature_Cursed_02"
+local bossHeaderPortrait = card:CreateTexture(nil, "ARTWORK")
+bossHeaderPortrait:SetPoint("TOPRIGHT", -30, -26)
+bossHeaderPortrait:SetSize(62, 62)
+bossHeaderPortrait:SetTexture(bossIcon)
+bossHeaderPortrait:Hide()
 local zone = card:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 zone:SetPoint("TOPLEFT", 20, -58)
 zone:SetWidth(238)
 zone:SetJustifyH("LEFT")
 zone:SetMaxLines(1)
 zone:SetTextColor(0.85, 0.73, 0.52)
+local bossMeta = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+bossMeta:SetPoint("TOPLEFT", 20, -64)
+bossMeta:SetPoint("TOPRIGHT", -98, -64)
+bossMeta:SetJustifyH("LEFT")
+bossMeta:SetSpacing(3)
+local bossRule = card:CreateTexture(nil, "ARTWORK")
+bossRule:SetPoint("TOPLEFT", 20, -98)
+bossRule:SetPoint("TOPRIGHT", -33, -98)
+bossRule:SetHeight(1)
+bossRule:SetColorTexture(0.65, 0.48, 0.26, 0.42)
 
 local dungeonSummary = CreateFrame("Frame", nil, card)
 dungeonSummary:SetPoint("TOPLEFT", 20, -48)
@@ -237,6 +297,66 @@ local dungeonFaction = CreateDungeonFact("Entrance faction", 0, -38, 150)
 local dungeonQuestCount = CreateDungeonFact("Quest progress", 160, -38, 170)
 
 addon.CreateQuestPanelCloseButton(card, function() card:Back() end)
+local dragHeader = CreateFrame("Frame", nil, card)
+dragHeader:SetPoint("TOPLEFT", 4, -4)
+dragHeader:SetPoint("TOPRIGHT", -28, -4)
+dragHeader:SetHeight(37)
+dragHeader:EnableMouse(true)
+dragHeader:RegisterForDrag("LeftButton")
+dragHeader:Hide()
+
+local function AnchorCard(self)
+    local settings = QuestieControllerDetailsSettings
+    local position = not self.movePreview and self.dungeonBrowser
+        and type(settings) == "table" and settings.dungeonPanelPosition
+    self:ClearAllPoints()
+    if type(position) == "table" and type(position.x) == "number" and type(position.y) == "number"
+        and position.x >= 0 and position.x <= 1 and position.y >= 0 and position.y <= 1 then
+        self:SetPoint("TOPLEFT", UIParent, "TOPLEFT",
+            position.x * UIParent:GetWidth(), -position.y * UIParent:GetHeight())
+    else
+        self:SetPoint("TOPLEFT", self.preview, "TOPLEFT", 0, 0)
+    end
+end
+
+local function FinishDungeonDrag(self)
+    if not self.draggingDungeon then return end
+    self.draggingDungeon = nil
+    self:StopMovingOrSizing()
+    self:SetUserPlaced(false)
+    local left, top = self:GetLeft(), self:GetTop()
+    local rootLeft, rootTop = UIParent:GetLeft(), UIParent:GetTop()
+    local width, height = UIParent:GetWidth(), UIParent:GetHeight()
+    if not (left and top and rootLeft and rootTop and width > 0 and height > 0) then return end
+    local scale = self:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    local position = {
+        x = math.max(0, math.min(1, (left * scale - rootLeft) / width)),
+        y = math.max(0, math.min(1, (rootTop - top * scale) / height)),
+    }
+    if self.movePreview then
+        self.movePreview(position)
+    else
+        if type(QuestieControllerDetailsSettings) ~= "table" then QuestieControllerDetailsSettings = {} end
+        QuestieControllerDetailsSettings.dungeonPanelPosition = position
+    end
+    AnchorCard(self)
+end
+
+dragHeader:SetScript("OnDragStart", function()
+    card.draggingDungeon = true
+    card:StartMoving()
+end)
+dragHeader:SetScript("OnDragStop", function()
+    FinishDungeonDrag(card)
+    if card.movePreview then card:Refresh() end
+end)
+
+function card:ResetPosition()
+    FinishDungeonDrag(self)
+    local settings = QuestieControllerDetailsSettings
+    if type(settings) == "table" then settings.dungeonPanelPosition = nil end
+    if self.preview then AnchorCard(self) end
+end
 
 local modernButton, textToggle = pcall(CreateFrame, "Button", nil, card, "SharedButtonSmallTemplate")
 if not modernButton or not textToggle then
@@ -246,10 +366,32 @@ textToggle:SetSize(116, 22)
 textToggle:SetPoint("TOPRIGHT", -20, -52)
 textToggle:SetScript("OnClick", function() card:ToggleQuestText() end)
 
+local bossToggle = CreateFrame("Button", nil, card,
+    modernButton and "SharedButtonSmallTemplate" or "UIPanelButtonTemplate")
+bossToggle:SetSize(72, 22)
+bossToggle:SetPoint("TOPRIGHT", -34, -12)
+bossToggle:SetFrameLevel(dragHeader:GetFrameLevel() + 1)
+bossToggle:SetText("Bosses")
+bossToggle:SetScript("OnClick", function() card:OpenDungeonBosses() end)
+bossToggle:Hide()
+
 local navigationHint = card:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-navigationHint:SetPoint("BOTTOM", 0, 34)
 local keyHint = card:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-keyHint:SetPoint("BOTTOM", 0, 9)
+for index, hint in ipairs({keyHint, navigationHint}) do
+    local y = index == 1 and 9 or 34
+    hint:SetPoint("BOTTOMLEFT", 13, y)
+    hint:SetPoint("BOTTOMRIGHT", -13, y)
+    hint:SetJustifyH("CENTER")
+    hint:SetMaxLines(1)
+end
+
+local function SetDetailHint(hint, text)
+    hint:SetFontObject(GameFontHighlight)
+    hint:SetText(text)
+    if hint:GetUnboundedStringWidth() > addon.QuestPanelWidth - 26 then
+        hint:SetFontObject(GameFontHighlightSmall)
+    end
+end
 
 local function CreateDetailScroll(parent)
     if ScrollUtil and ScrollUtil.InitScrollFrameWithScrollBar then
@@ -287,6 +429,61 @@ local rewardTooltip
 local rewardTextSource
 local rewardInspection
 
+local activePortraits, freePortraits = {}, {}
+
+local function ReleasePortrait(anchor, portrait)
+    local texture = portrait.texture
+    texture:Hide()
+    texture:SetTexture(nil)
+    texture:ClearAllPoints()
+    texture:SetParent(UIParent)
+    anchor:SetAlpha(1)
+    freePortraits[#freePortraits + 1] = texture
+    activePortraits[anchor] = nil
+end
+
+local function LoadBossPortrait(anchor, displayID)
+    local parent = anchor:GetParent()
+    local texture = table.remove(freePortraits) or parent:CreateTexture(nil, "ARTWORK", nil, 1)
+    texture:SetParent(parent)
+    texture:SetAllPoints(anchor)
+    activePortraits[anchor] = {texture = texture, displayID = displayID}
+    local ok = pcall(SetPortraitTextureFromCreatureDisplayID, texture, displayID)
+    local rendered = ok and texture:GetTexture()
+    if not rendered or rendered == 0 or rendered == "" then
+        texture:Hide()
+        return
+    end
+    texture:Show()
+    anchor:SetAlpha(0)
+end
+
+function card:UpdateBossPortraits()
+    if not SetPortraitTextureFromCreatureDisplayID or not (self.lootDungeon or next(activePortraits)) then return end
+    local visible = {}
+    if self:IsShown() and self.lootDungeon and not self.inspectedKey then
+        if self.boss then
+            visible[bossHeaderPortrait] = self.boss.displayID
+        else
+            local top = scroll:GetVerticalScroll()
+            local bottom = top + scroll:GetHeight()
+            for _, row in ipairs(focusRows) do
+                if row.y < bottom and row.y + row:GetHeight() > top then
+                    visible[row.icon] = row.quest.boss.displayID
+                end
+            end
+        end
+    end
+    for anchor, portrait in pairs(activePortraits) do
+        if visible[anchor] ~= portrait.displayID then ReleasePortrait(anchor, portrait) end
+    end
+    for anchor, displayID in pairs(visible) do
+        if not activePortraits[anchor] then
+            LoadBossPortrait(anchor, displayID)
+        end
+    end
+end
+
 local function BlizzardQuestText(id)
     local index = Read(compat.GetQuestLogIndexByID or log.GetLogIndexForQuestID, id)
     local description, objectives
@@ -322,6 +519,72 @@ end
 
 local rewardTop = 66
 local rewardTextSourceName = "QuestieControllerDetailsRewardTextSource"
+
+local function RewardTextSource()
+    if not rewardTextSource then
+        rewardTextSource = CreateFrame("GameTooltip", rewardTextSourceName, UIParent, "GameTooltipTemplate")
+        rewardTextSource:SetAlpha(0)
+        rewardTextSource:EnableMouse(false)
+    end
+    return rewardTextSource
+end
+
+local function ColorTooltipText(text, source)
+    if text == "" then return text end
+    local r, g, b = Read(source.GetTextColor, source)
+    if not r or (issecretvalue and (issecretvalue(g) or issecretvalue(b))) or (r == 1 and g == 1 and b == 1) then
+        return text
+    end
+    return ("|cff%02x%02x%02x%s|r"):format(
+        math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5), text)
+end
+
+local function SetRewardTooltipItem(tip, item, questId)
+    tip:ClearLines()
+    if tip.SetQuestLogItem and item.slot then
+        pcall(tip.SetQuestLogItem, tip, item.kind, item.slot, questId)
+    end
+    local _, link = tip:GetItem()
+    if issecretvalue and issecretvalue(link) then link = nil end
+    local linkedId = link and tonumber(link:match("item:(%d+)"))
+    if item.itemId and linkedId ~= item.itemId and tip.SetItemByID then
+        tip:ClearLines()
+        pcall(tip.SetItemByID, tip, item.itemId)
+        _, link = tip:GetItem()
+        if issecretvalue and issecretvalue(link) then link = nil end
+    end
+    return link
+end
+
+local function InlineItemStats(item, questId)
+    if item.cached == false then return "Loading item stats…" end
+    local tip = RewardTextSource()
+    tip:SetOwner(UIParent, "ANCHOR_NONE")
+    local link = SetRewardTooltipItem(tip, item, questId)
+    item.itemId = item.itemId or link and tonumber(link:match("item:(%d+)"))
+    local loading = item.slot and item.itemId and not Read(itemInfo, item.itemId)
+    if loading then RequestItem(item.itemId) end
+    local lines, count, gap = {}, 0, false
+    for i = 2, tip:NumLines() do
+        local leftSource = _G[rewardTextSourceName .. "TextLeft" .. i]
+        local rightSource = _G[rewardTextSourceName .. "TextRight" .. i]
+        local left = leftSource and leftSource:IsShown() and Read(leftSource.GetText, leftSource) or ""
+        local right = rightSource and rightSource:IsShown() and Read(rightSource.GetText, rightSource) or ""
+        left, right = left:find("%S") and left or "", right:find("%S") and right or ""
+        if left == "" and right == "" then
+            gap = count > 0
+        elseif left ~= item.slotName and (right == "" or right ~= item.subtype) then
+            if gap then lines[#lines + 1] = "" end
+            left, right = ColorTooltipText(left, leftSource), ColorTooltipText(right, rightSource)
+            lines[#lines + 1] = left == "" and right or right == "" and left or left .. "   ·   " .. right
+            count, gap = count + 1, false
+            if count == 8 then break end
+        end
+    end
+    tip:ClearLines()
+    tip:Hide()
+    return #lines > 0 and table.concat(lines, "\n") or loading and "Loading item stats…" or "View full item details"
+end
 
 local function CreateRewardInspection()
     local view = CreateFrame("Frame", nil, card)
@@ -431,13 +694,7 @@ local function ShowReward(row)
     local tip
     if inspection then
         inspection.view:Show()
-        if not rewardTextSource then
-            -- Read the native tooltip text without adding a live tooltip to the visible panel.
-            rewardTextSource = CreateFrame("GameTooltip", rewardTextSourceName, UIParent, "GameTooltipTemplate")
-            rewardTextSource:SetAlpha(0)
-            rewardTextSource:EnableMouse(false)
-        end
-        tip = rewardTextSource
+        tip = RewardTextSource()
         tip:SetOwner(UIParent, "ANCHOR_NONE")
     else
         if not rewardTooltip then
@@ -447,19 +704,7 @@ local function ShowReward(row)
         tip = rewardTooltip
         tip:SetOwner(card, card.alignLeft and "ANCHOR_RIGHT" or "ANCHOR_LEFT")
     end
-    tip:ClearLines()
-    if tip.SetQuestLogItem and item.slot then
-        pcall(tip.SetQuestLogItem, tip, item.kind, item.slot, card.questId)
-    end
-    local _, link = tip:GetItem()
-    if issecretvalue and issecretvalue(link) then link = nil end
-    local linkedId = link and tonumber(link:match("item:(%d+)"))
-    if item.itemId and linkedId ~= item.itemId and tip.SetItemByID then
-        tip:ClearLines()
-        tip:SetItemByID(item.itemId)
-        _, link = tip:GetItem()
-        if issecretvalue and issecretvalue(link) then link = nil end
-    end
+    local link = SetRewardTooltipItem(tip, item, card.questId)
     if tip:NumLines() == 0 then
         tip:AddLine(item.name)
     end
@@ -479,7 +724,8 @@ local function ShowReward(row)
     end
     if inspection then
         local count = #inspection.rewards
-        inspection.heading:SetText(count > 1 and ("Quest reward   %d / %d"):format(inspection.position, count) or "Quest reward")
+        local title = card.boss and "Boss loot" or "Quest reward"
+        inspection.heading:SetText(count > 1 and ("%s   %d / %d"):format(title, inspection.position, count) or title)
         inspection.price:SetText(priceText)
         inspection.icon:SetTexture(item.icon or 134400)
         if not link and item.itemId then
@@ -516,12 +762,28 @@ local function ShowReward(row)
 end
 
 local statusColors = {completed = {0.35, 0.88, 0.44}, locked = {1, 0.42, 0.40},
-    active = {1, 0.82, 0}, ready = {1, 0.82, 0}}
-local stepStatusIcons = {
-    completed = "  |TInterface\\Buttons\\UI-CheckBox-Check:14:14|t",
-    ready = "  |TInterface\\GossipFrame\\ActiveQuestIcon:14:14|t",
+    active = {0.54, 0.87, 1}, ready = {1, 0.82, 0}}
+local progressAtlas = "Quest-In-Progress-Icon-yellow"
+local questStatusIcons = {
+    completed = {texture = "Interface\\RaidFrame\\ReadyCheck-Ready"},
+    locked = {texture = "Interface\\RaidFrame\\ReadyCheck-NotReady"},
+    active = {texture = "Interface\\GossipFrame\\IncompleteQuestIcon",
+        atlas = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(progressAtlas) and progressAtlas},
+    ready = {texture = "Interface\\GossipFrame\\ActiveQuestIcon"},
+    available = {texture = "Interface\\GossipFrame\\AvailableQuestIcon"},
 }
+
+local function QuestStatusIcon(state)
+    return questStatusIcons[state] or questStatusIcons.available
+end
+
+function addon.QuestStatusIconMarkup(state)
+    local icon = QuestStatusIcon(state)
+    return icon.atlas and ("|A:%s:14:14|a"):format(icon.atlas) or ("|T%s:14:14|t"):format(icon.texture)
+end
+
 local chainIcon = "Interface\\AddOns\\QuestieControllerDetails\\Media\\QuestChain.tga"
+local chainBadge = "  |T" .. chainIcon .. ":14:14|t"
 local dungeonAtlas = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("Dungeon")
 local dungeonTexture = "Interface\\Icons\\INV_Misc_Rune_01"
 local dungeonPickupIcon = dungeonAtlas and " |A:Dungeon:21:21|a" or " |T" .. dungeonTexture .. ":21:21|t"
@@ -567,17 +829,31 @@ local function DungeonLevelColor(dungeon)
     return 0.48, 0.90, 0.55
 end
 
-local function DungeonProgressText(entry)
-    return entry.total and ("%d/%d done"):format(entry.completed, entry.total) or "Unverified"
+local function DungeonProgressText(entry, compact)
+    if not entry.total then return "Unverified" end
+    if entry.inLog and entry.inLog > 0 then
+        local pattern = compact and "%d/%d · %d in log" or "%d/%d done · %d in log"
+        return pattern:format(entry.completed, entry.total, entry.inLog)
+    end
+    return ("%d/%d done"):format(entry.completed, entry.total)
 end
 
 function card:GetQuestChain()
     if not (self.questId and addon.GetDungeonChain) then return end
     for index = #(self.history or {}), 1, -1 do
-        local route = self.history[index].chain
-        if route and route.grouped then return addon.GetDungeonChain(self.questId, route) end
+        local previous = self.history[index]
+        local route = previous.chain
+        if route and addon.GetDungeonChain(self.questId, route) == route then
+            return route, previous.chainRoot, index
+        end
     end
+    if self.questRoute then return self.questRoute, self.questChainRoot end
     return addon.GetDungeonChain(self.questId)
+end
+
+local function ChainFocusKey(id, rootId)
+    if rootId and rootId ~= id then return "chain:" .. rootId .. ":" .. id end
+    return "chain:" .. id
 end
 
 local function AddRow(index, y, text, style, icon, key, reward, quest, description)
@@ -593,14 +869,19 @@ local function AddRow(index, y, text, style, icon, key, reward, quest, descripti
         row.levels = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
         row.levels:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -7)
         row.progress = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-        row.progress:SetPoint("TOPRIGHT", row.levels, "BOTTOMRIGHT", 0, -3)
+        row.progress:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -22)
+        row.progress:SetWidth(90)
+        row.progress:SetJustifyH("RIGHT")
+        row.progress:SetWordWrap(false)
         row.icon = row:CreateTexture(nil, "ARTWORK")
-        row.icon:SetPoint("TOPLEFT", 4, -4)
-        row.icon:SetSize(24, 24)
         row.bg = row:CreateTexture(nil, "BACKGROUND")
         row:SetScript("OnClick", function(self)
             if not card.inspectedKey and (self.reward or self.quest) then
-                card:SelectRow(self)
+                if card.boss and self.reward and self ~= card.focused then
+                    card:SelectRow(self, true)
+                    return
+                end
+                card:SelectRow(self, self.reward ~= nil)
                 card:Activate()
             end
         end)
@@ -628,25 +909,52 @@ local function AddRow(index, y, text, style, icon, key, reward, quest, descripti
     row.bg:ClearAllPoints()
     row.bg:SetPoint("TOPLEFT", row, "TOPLEFT", prerequisite and 18 or 0, 0)
     row.bg:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0)
-    local showIcon = tile and not prerequisite
+    local showIcon = tile and (not prerequisite or icon ~= nil)
     local dungeon = quest and quest.dungeon
+    local boss = quest and quest.boss
+    if reward and reward.slot then
+        DescribeItem(reward)
+        description = reward.typeText
+        icon = reward.icon
+    end
+    local dungeonComplete = dungeon and quest.total and quest.completed == quest.total
     row.icon:SetShown(showIcon)
     if showIcon then
+        row.icon:ClearAllPoints()
+        row.icon:SetPoint("TOPLEFT", prerequisite and 22 or 4, -4)
+        local size = prerequisite and 14 or 24
+        row.icon:SetSize(size, size)
         if dungeon and dungeonAtlas and row.icon.SetAtlas then
             row.icon:SetAtlas("Dungeon")
+        elseif type(icon) == "table" then
+            if icon.atlas and row.icon.SetAtlas then
+                row.icon:SetAtlas(icon.atlas)
+            else
+                row.icon:SetTexture(icon.texture)
+            end
         else
             row.icon:SetTexture(icon or 134400)
         end
     end
-    local inset = prerequisite and 27 or tile and 35 or 4
+    local inset = prerequisite and (showIcon and 42 or 27) or tile and 35 or 4
     local grouped = quest and quest.grouped
     local width = detailContentWidth - inset - 4
+    local minLevel = grouped and not prerequisite and (quest.dungeonObjective or quest).minLevel
+    local stepPosition = grouped and not prerequisite and quest.stepPosition
+    local showMinLevel = minLevel and minLevel > 0
+    local reserve = dungeon and 90 or boss and 68 or stepPosition and 82 or showMinLevel and 67 or 0
     row.text:ClearAllPoints()
     row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset, prerequisite and -4 or tile and -7 or 0)
-    row.text:SetWidth(width - (dungeon and 90 or 0))
+    row.text:SetWidth(width - reserve)
     row.text:SetFontObject(style == "heading" and GameFontNormalLarge or GameFontHighlight)
-    local color = grouped and statusColors[quest.state]
-    if prerequisite and (quest.state == "locked" or not quest.state) then
+    local color
+    if grouped then
+        color = statusColors[quest.listState]
+        if prerequisite then color = statusColors[quest.state] end
+    end
+    if dungeonComplete then
+        row.text:SetTextColor(0.48, 0.90, 0.55)
+    elseif prerequisite and (quest.state == "locked" or not quest.state) then
         row.text:SetTextColor(0.77, 0.72, 0.65)
     elseif color then
         row.text:SetTextColor(unpack(color))
@@ -658,9 +966,11 @@ local function AddRow(index, y, text, style, icon, key, reward, quest, descripti
     row.text:SetText(text)
     row:Show()
     local height = math.ceil(row.text:GetStringHeight())
-    row.levels:SetShown(dungeon ~= nil)
-    row.progress:SetShown(dungeon ~= nil)
-    row.description:SetShown(not not (dungeon or (grouped and not prerequisite)))
+    row.levels:SetShown(dungeon ~= nil or not not showMinLevel)
+    row.progress:SetShown(not not (dungeon or boss or stepPosition))
+    row.description:SetShown(not not (dungeon or boss or (grouped and not prerequisite) or description and reward))
+    if row.stats then row.stats:Hide() end
+    row.expandedHeight = nil
     if dungeon then
         row.description:ClearAllPoints()
         row.description:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -3)
@@ -670,31 +980,91 @@ local function AddRow(index, y, text, style, icon, key, reward, quest, descripti
         row.description:SetText(dungeon.zone .. "  ·  " .. dungeon.encounters .. " encounters")
         row.levels:SetTextColor(DungeonLevelColor(dungeon))
         row.levels:SetText(dungeon.levels)
-        row.progress:SetText(DungeonProgressText(quest))
-        if quest.total and quest.total > 0 and quest.completed == quest.total then
+        row.progress:SetText(DungeonProgressText(quest, true))
+        if dungeonComplete then
             row.progress:SetTextColor(0.48, 0.90, 0.55)
+        elseif quest.inLog and quest.inLog > 0 then
+            row.progress:SetTextColor(1, 0.82, 0.45)
         else
             row.progress:SetTextColor(0.88, 0.83, 0.74)
         end
         height = height + 3 + math.ceil(row.description:GetStringHeight())
-    elseif grouped and not prerequisite then
+    elseif boss or (grouped and not prerequisite) then
+        row.description:ClearAllPoints()
+        row.description:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -3)
+        row.description:SetWidth(width - reserve)
+        row.description:SetJustifyH("LEFT")
+        if color then
+            row.description:SetTextColor(unpack(color))
+        else
+            row.description:SetTextColor(0.87, 0.83, 0.75)
+        end
+        row.description:SetText(description or quest.detail)
+        if showMinLevel then
+            local playerLevel = UnitLevel and UnitLevel("player")
+            if playerLevel and playerLevel > 0 and playerLevel < minLevel then
+                row.levels:SetTextColor(1, 0.53, 0.30)
+            else
+                row.levels:SetTextColor(0.85, 0.73, 0.52)
+            end
+            row.levels:SetText("Min. " .. minLevel)
+        end
+        if boss then
+            row.progress:SetText(("%d drops"):format(#(boss.loot or {}) + #(boss.shared or {})))
+            row.progress:SetTextColor(0.85, 0.73, 0.52)
+        elseif stepPosition then
+            row.progress:SetText(stepPosition)
+            if quest.currentStepStatus then
+                row.progress:SetTextColor(1, 0.82, 0.45)
+            else
+                row.progress:SetTextColor(0.88, 0.83, 0.74)
+            end
+        end
+        height = height + 3 + math.ceil(row.description:GetStringHeight())
+    elseif reward then
         row.description:ClearAllPoints()
         row.description:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -3)
         row.description:SetWidth(width)
         row.description:SetJustifyH("LEFT")
-        row.description:SetTextColor(0.87, 0.83, 0.75)
-        row.description:SetText(description or quest.detail)
-        height = height + 3 + math.ceil(row.description:GetStringHeight())
+        row.description:SetTextColor(0.85, 0.73, 0.52)
+        row.description:SetText(description or "")
+        if description then height = height + 3 + math.ceil(row.description:GetStringHeight()) end
+        if key == card.focusKey then
+            if not row.stats then
+                row.stats = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+                row.stats:SetJustifyH("LEFT")
+                row.stats:SetJustifyV("TOP")
+                row.stats:SetSpacing(2)
+            end
+            row.stats:ClearAllPoints()
+            row.stats:SetPoint("TOPLEFT", description and row.description or row.text, "BOTTOMLEFT", 0, -8)
+            row.stats:SetWidth(width)
+            row.stats:SetText(InlineItemStats(reward, card.questId))
+            row.stats:Show()
+            local collapsedHeight = math.max(32, height + 14)
+            height = height + 10 + math.ceil(row.stats:GetStringHeight())
+            row.expandedHeight = height + 14 - collapsedHeight
+        end
     end
     row:SetHeight(prerequisite and height + 8 or tile and math.max(32, height + 14) or math.max(14, height))
     if reward or quest then focusRows[#focusRows + 1] = row end
     return y + row:GetHeight() + (style == "heading" and 7 or prerequisite and 1 or 5)
 end
 
-function card:Refresh(resetScroll, restoredPosition)
+local function BossSummary(boss)
+    local facts = {}
+    if boss.level then facts[#facts + 1] = "Level " .. boss.level end
+    if boss.tag then facts[#facts + 1] = boss.tag end
+    if boss.faction then facts[#facts + 1] = boss.faction .. " only" end
+    if boss.lootUnavailable then facts[#facts + 1] = "Loot temporarily unavailable" end
+    return table.concat(facts, "  ·  ")
+end
+
+function card:Refresh(resetScroll, restoredPosition, revealSelection)
     local id = self.questId
     -- Reflow quest text only while its scroll content is visible.
-    if not (id or self.chain or self.dungeons) or not self:IsShown() or self.inspectedKey then return end
+    if not (id or self.chain or self.dungeons or self.lootDungeon or self.trackShelf)
+        or not self:IsShown() or self.inspectedKey then return end
     self.refreshing = true
     content:Show()
     scroll:Show()
@@ -704,49 +1074,153 @@ function card:Refresh(resetScroll, restoredPosition)
         and (restoredPosition ~= nil
             or (focused.y >= position and focused.y + focused:GetHeight() <= position + scroll:GetHeight()))
     local y, index = 0, 0
+    local settings = QuestieControllerDetailsSettings
+    local hideCompleted = self.dungeon and type(settings) == "table" and settings.hideCompletedDungeonQuests == true
     wipe(focusRows)
     local function Add(text, style, icon, key, reward, nextQuest, description)
         index = index + 1
         y = AddRow(index, y, text, style, icon, key, reward, nextQuest, description)
     end
-    local function AddChainStep(step, style, number)
+    local function AddChainStep(step, style, entry, tracked)
         local text = step.grouped and step.text or step.text .. "\n" .. step.detail
         local classIcons = ClassRequirements(step.requiredClasses)
         if classIcons then text = text .. "  " .. classIcons end
         if step.pickupDungeon then text = text .. dungeonPickupIcon end
-        if step.objectiveDungeon then text = text .. "  ·  Requires " .. step.objectiveDungeon end
-        if number then text = ("%d. %s"):format(number, text) .. (stepStatusIcons[step.state] or "") end
-        local icon = "Interface\\GossipFrame\\AvailableQuestIcon"
-        if step.expandable then icon = chainIcon end
+        if step.objectiveDungeon and (not self.dungeon or step.objectiveDungeon ~= self.dungeon.name) then
+            text = text .. "  ·  Requires " .. step.objectiveDungeon
+        end
+        local number = entry and entry.stepNumbers[step.id]
+        if step.optional then
+            text = "Optional · " .. text
+        elseif style == "prerequisite" and number then
+            text = ("%d. %s"):format(number, text)
+        end
+        if style == "quest" and step.expandable then text = text .. chainBadge end
+        local state = style == "quest" and step.grouped and (step.listState or "available") or step.state
         local summary = step.chainPickup and (step.summary .. dungeonPickupIcon) or step.summary
-        Add(text, style, icon, "chain:" .. step.id, nil, step, summary)
+        if style == "quest" and step.expandable then
+            local target = addon.GetChainTrackTarget(self.chain, step)
+            if target and addon.GetChainTracking(target.key) then
+                summary = "Tracked  ·  " .. summary
+            end
+        end
+        local key = tracked and (tracked.key .. ":" .. step.id) or ChainFocusKey(step.id, entry and entry.id)
+        local rowQuest = tracked and {id = step.id, text = step.text, state = step.state, track = tracked} or step
+        Add(text, style, QuestStatusIcon(state), key, nil, rowQuest, summary)
     end
-    if self.dungeons then
+    if self.boss then
+        local boss = self.boss
+        zone:SetText(self.lootDungeon.name)
+        local summary = BossSummary(boss)
+        local roster = addon.ForeverDungeonLoot[self.lootDungeon.id]
+        local facts = summary
+        if not boss.lootUnavailable then
+            local total = #(boss.loot or {}) + #(boss.shared or {})
+            facts = (summary ~= "" and summary .. "  ·  " or "") .. ("%d listed drops"):format(total)
+            if roster.partial then facts = facts .. "\nLoot table still being verified" end
+        end
+        bossMeta:SetText(facts)
+        for _, group in ipairs({{"Boss drops", boss.loot}, {"Shared drops", boss.shared}}) do
+            if group[2] then
+                Add(group[1], "heading")
+                for _, itemId in ipairs(group[2]) do
+                    local item, text = BossLootItem(itemId)
+                    Add(text, "item", item.icon, "loot:" .. itemId, item, nil, item.typeText)
+                end
+            end
+        end
+        if not (boss.lootUnavailable or boss.loot or boss.shared) then Add("No drops listed for this boss.") end
+    elseif self.lootDungeon then
+        local roster = addon.ForeverDungeonLoot[self.lootDungeon.id]
+        local dungeon = self.lootDungeon
+        zone:SetText(dungeon.zone .. "  ·  Levels " .. dungeon.levels)
+        local rares, optional = 0, 0
+        for _, boss in ipairs(roster) do
+            if boss.tag == "Rare" then rares = rares + 1
+            elseif boss.tag == "Summoned" or boss.tag == "Optional" then optional = optional + 1 end
+        end
+        local facts = {("%d listed"):format(#roster)}
+        if rares > 0 then facts[#facts + 1] = ("%d rare"):format(rares) end
+        if optional > 0 then facts[#facts + 1] = ("%d optional or summoned"):format(optional) end
+        bossMeta:SetText(table.concat(facts, "  ·  "))
+        for index, boss in ipairs(roster) do
+            Add(boss.name, "quest", bossIcon, "boss:" .. index, nil, {boss = boss, bossIndex = index}, BossSummary(boss))
+        end
+    elseif self.trackShelf then
+        local hidden = self.trackShelf == "hidden"
+        local chains = addon.GetTrackedChains(hidden)
+        zone:SetText(("%d %s"):format(#chains, hidden and "hidden" or "tracked"))
+        if #chains == 0 then
+            Add(hidden and "No hidden chains." or "To track a chain, open its Actions menu in Dungeon Quests or Attunements.")
+        end
+        for _, chain in ipairs(chains) do
+            local step = chain.current
+            local summary = chain.status
+            if step then summary = step.name .. "\n" .. summary end
+            if chain.progress then summary = chain.progress .. "  ·  " .. summary end
+            if chain.route and chain.route.area ~= "onyxia" then summary = chain.route.name .. "\n" .. summary end
+            Add(chain.label .. (step and chainBadge or ""), "quest", step and QuestStatusIcon(step.state) or chainIcon,
+                chain.key, nil, {
+                id = step and step.id or chain.root, text = step and step.text or chain.label, track = chain,
+                chainHeader = true, grouped = true, listState = step and step.state,
+            }, summary)
+            if chain.group and not chain.saved.collapsed then
+                for _, required in ipairs(chain.group.prerequisites) do
+                    AddChainStep(required, "prerequisite", chain.group, chain)
+                end
+                AddChainStep(chain.group, "prerequisite", chain.group, chain)
+                y = y + 6
+            end
+        end
+    elseif self.dungeons then
         for _, dungeon in ipairs(self.dungeons) do
-            local completed, total = addon.GetDungeonQuestProgress(dungeon)
+            local completed, total, inLog = addon.GetDungeonQuestProgress(dungeon)
             Add(dungeon.name, "quest", dungeonTexture, "dungeon:" .. dungeon.id,
-                nil, {dungeon = dungeon, completed = completed, total = total})
+                nil, {dungeon = dungeon, completed = completed, total = total, inLog = inLog})
         end
     elseif self.chain then
         local steps, _, groups = addon.GetDungeonChainSteps(self.chain)
-        zone:SetText(groups and ("Dungeon quests · %d"):format(#groups.quests) or "Unverified Questie zone list")
-        if #steps == 0 or (groups and #groups.quests == 0) then Add("No quests listed for your character") end
-        if groups and #groups.quests > 0 then
+        self.dungeonProgress = groups
+        if self.chain.faction then
+            zone:SetText(("%s  ·  Starts at level %d"):format(self.chain.faction, self.chain.minimum))
+        else
+            zone:SetText(groups and ("Dungeon quests · %d"):format(groups.total or #groups.quests)
+                or "Unverified Questie zone list")
+        end
+        if self.chain.access then Add(self.chain.access) end
+        local beforeQuests = index
+        if groups then
+            local expandedQuest
             for _, quest in ipairs(groups.quests) do
-                AddChainStep(quest, "quest")
-                if self.expandedQuest == quest.id then
-                    for number, step in ipairs(quest.prerequisites) do AddChainStep(step, "prerequisite", number) end
-                    y = y + 6
+                if not hideCompleted or quest.state ~= "completed" then
+                    local expanded = quest.expandable and self.expandedQuest == quest.id
+                    AddChainStep(quest, "quest", expanded and quest or nil)
+                    if expanded then
+                        expandedQuest = quest.id
+                        for _, step in ipairs(quest.prerequisites) do
+                            AddChainStep(step, "prerequisite", quest)
+                        end
+                        y = y + 6
+                    end
                 end
             end
-        elseif not groups then
-            for _, step in ipairs(steps) do AddChainStep(step, "quest") end
+            self.expandedQuest = expandedQuest
+        else
+            for _, step in ipairs(steps) do
+                if not hideCompleted or step.state ~= "completed" then AddChainStep(step, "quest") end
+            end
+        end
+        if index == beforeQuests then
+            local hasQuests = groups and #groups.quests > 0 or not groups and #steps > 0
+            Add(hasQuests and "All dungeon quests turned in." or "No quests listed for your character")
         end
     else
         local quest = data.GetQuest and data.GetQuest(id)
         zone:SetText(ZoneName(id, quest) or "Zone unavailable")
-        local dungeonRoute = self:GetQuestChain()
-        local preview = dungeonRoute and addon.GetDungeonQuestPreview(dungeonRoute, id)
+        local dungeonRoute, chainRoot = self:GetQuestChain()
+        local preview = dungeonRoute and addon.GetDungeonQuestPreview(dungeonRoute, id, chainRoot)
+        local override = addon.foreverDungeonQuestOverrides[id]
+        local objectiveNote = preview and preview.objectiveNote or override and override.objectiveNote
         self.loaded = self.loaded or Read(rewardDataAvailable, id) == true
         local summary, fixed, choices = Rewards(id, self.loaded)
         local description, objectives = BlizzardQuestText(id)
@@ -763,12 +1237,16 @@ function card:Refresh(resetScroll, restoredPosition)
             Add("Objectives", "heading")
             Add(Objectives(id, quest, preview and preview.objective))
         end
+        if objectiveNote then Add(objectiveNote) end
         if preview then
-            if preview.objectiveNote then Add(preview.objectiveNote) end
             local requiredClasses, classCount = ClassRequirements(preview.requiredClasses, true)
             if requiredClasses then
                 Add(classCount == 1 and "Required class" or "Required classes", "heading")
                 Add(requiredClasses)
+            end
+            if preview.requirement then
+                Add("Requirements", "heading")
+                Add(preview.requirement)
             end
             if preview.pickup or preview.pickupDungeon then
                 local heading = "Pickup"
@@ -778,7 +1256,11 @@ function card:Refresh(resetScroll, restoredPosition)
                 Add(heading, "heading")
                 if preview.pickup then Add(preview.pickup) end
             end
-            if preview.progress then Add(preview.progress, "heading") end
+            if preview.position then
+                Add(preview.position, "heading")
+                if preview.chainName then Add(preview.chainName) end
+                if preview.progress then Add(preview.progress) end
+            end
             if preview.turnIn then Add("Turn in", "heading") Add(preview.turnIn) end
         end
         y = y + 10
@@ -807,7 +1289,8 @@ function card:Refresh(resetScroll, restoredPosition)
                 Add(self.noFollowUps)
             end
             for _, nextQuest in ipairs(self.followUps) do
-                Add(nextQuest.text, "quest", "Interface\\GossipFrame\\AvailableQuestIcon", "quest:" .. nextQuest.id, nil, nextQuest)
+                Add(nextQuest.text, "quest", QuestStatusIcon(addon.GetQuestListState(nextQuest.id)),
+                    "quest:" .. nextQuest.id, nil, nextQuest)
             end
         end
     end
@@ -824,25 +1307,50 @@ function card:Refresh(resetScroll, restoredPosition)
             break
         end
     end
-    if resetScroll and not selected and scroll:GetVerticalScrollRange() == 0 then
+    if not selected and hideCompleted and self.focusKey then
+        local top = scroll:GetVerticalScroll()
+        for _, row in ipairs(focusRows) do
+            if row.y + row:GetHeight() > top then
+                selected = row
+                break
+            end
+        end
+    end
+    if (resetScroll or self.trackShelf) and not selected
+        and (self.trackShelf or scroll:GetVerticalScrollRange() == 0) then
         selected = focusRows[1]
     end
-    if keepVisible and selected then self:ScrollToRow(selected) end
+    if selected and selected.reward and selected.key ~= self.focusKey then
+        self.focusKey = selected.key
+        return self:Refresh(resetScroll, restoredPosition, true)
+    end
+    if selected and (keepVisible or revealSelection or resetScroll and self.boss) then self:ScrollToRow(selected) end
     self:SelectRow(selected)
+    self.refreshing = false
     if not resetScroll then
         self:ClearFocusOutsideView(scroll:GetVerticalScroll())
     end
-    self.refreshing = false
+    self:UpdateBossPortraits()
 end
 
 function card:UpdateKeyHint()
     local inspecting = self.inspectedKey ~= nil
     if not inspecting then HideRewardInspection() end
     nameText:SetShown(not inspecting)
-    zone:SetShown(not inspecting and not self.dungeons)
+    zone:SetShown(not inspecting and not (self.dungeons or self.dungeon))
+    zone:SetPoint("TOPLEFT", 20, self.lootDungeon and -49 or -58)
+    zone:SetWidth(self.boss and 270 or self.lootDungeon and detailContentWidth or 238)
+    bossMeta:SetShown(not inspecting and self.lootDungeon ~= nil)
+    bossMeta:SetPoint("TOPRIGHT", self.boss and -103 or -34, -64)
+    bossRule:SetShown(not inspecting and self.lootDungeon ~= nil)
+    dragHeader:SetShown(not inspecting and not not (self.dungeons or self.dungeon or self.lootDungeon or self.trackShelf))
     local dungeonEntry = self.dungeons and self.focused and self.focused.quest
         or (self.dungeons and focusRows[1] and focusRows[1].quest)
-    local dungeon = dungeonEntry and dungeonEntry.dungeon
+    local dungeon = self.dungeon or dungeonEntry and dungeonEntry.dungeon
+    local showBosses = not inspecting and self:GetBossDungeon() ~= nil
+    bossToggle:SetShown(showBosses)
+    bossHeaderPortrait:SetShown(not inspecting and self.boss ~= nil)
+    nameText:SetPoint("TOPRIGHT", showBosses and -112 or self.boss and -103 or -34, -16)
     dungeonSummary:SetShown(dungeon ~= nil)
     if dungeon then
         dungeonLevels:SetText(dungeon.levels)
@@ -850,25 +1358,26 @@ function card:UpdateKeyHint()
         dungeonZone:SetText(dungeon.zone)
         dungeonEncounters:SetText(tostring(dungeon.encounters))
         dungeonFaction:SetText(dungeon.faction)
-        dungeonQuestCount:SetText(DungeonProgressText(dungeonEntry))
+        local progress = self.dungeon and self.dungeonProgress or dungeonEntry
+        dungeonQuestCount:SetText(progress and DungeonProgressText(progress) or "Unverified")
     end
     content:SetShown(not inspecting)
     scroll:SetShown(not inspecting)
     if scrollBar then scrollBar:SetShown(not inspecting and scroll:GetVerticalScrollRange() > 0) end
-    local destination = not (self.chain or self.dungeons) and self.hasQuestText
+    local destination = not (self.chain or self.dungeons or self.lootDungeon or self.trackShelf) and self.hasQuestText
         and (self.showQuestText and "Objectives" or "Quest text")
     textToggle:SetText(destination or "")
     textToggle:SetShown(not not destination and not inspecting)
     textToggle:SetEnabled(not not destination and not inspecting)
     if self.hint then
         local row = self.focused
-        local action = row and (row.reward and "Inspect item" or row.quest and "Open quest")
+        local action = row and (row.reward and "Inspect item" or row.quest and (row.quest.boss and "View loot" or "Open quest"))
         local pane = inspecting and rewardInspection.pane or scroll
         local hasChoices = inspecting and #rewardInspection.rewards > 1 or not inspecting and #focusRows > 0
         local navigation, actions = self.hint(action, inspecting, destination,
             pane:GetVerticalScrollRange() > 0, hasChoices)
-        navigationHint:SetText(navigation)
-        keyHint:SetText(actions)
+        SetDetailHint(navigationHint, navigation)
+        SetDetailHint(keyHint, actions)
     end
 end
 
@@ -879,8 +1388,15 @@ function card:ToggleQuestText()
     self:Refresh(true)
 end
 
-function card:SelectRow(row)
+function card:SelectRow(row, revealSelection, restoredPosition)
+    local changed = self.focusKey ~= (row and row.key)
+    local reflow = self.boss or (row and row.reward) or (self.focused and self.focused.reward)
     self.focused, self.focusKey = row, row and row.key
+    if reflow and changed and not self.refreshing then
+        self:Refresh(false, restoredPosition, revealSelection)
+        return
+    end
+    if revealSelection and row then self:ScrollToRow(row) end
     for _, tile in ipairs(rows) do
         if tile == row then
             tile.bg:SetColorTexture(0.45, 0.30, 0.12, 0.72)
@@ -903,9 +1419,9 @@ end
 function card:ClearFocusOutsideView(top)
     local row = self.focused
     local bottom = top + scroll:GetHeight()
-    if self.inspectedKey then return end
+    if self.inspectedKey or self.boss then return end
     if row and row.y < bottom and row.y + row:GetHeight() > top then return end
-    if self.dungeons then
+    if self.dungeons or self.lootDungeon or self.trackShelf then
         local step = row and row.y >= bottom and -1 or 1
         local first, last = 1, #focusRows
         if step < 0 then first, last = last, first end
@@ -917,12 +1433,20 @@ function card:ClearFocusOutsideView(top)
             end
         end
     end
-    if row then self:SelectRow(nil) end
+    if row then
+        local position
+        if row.expandedHeight and row.y + row:GetHeight() <= top then
+            -- Keep the content below a collapsed reward in the same place.
+            position = top - row.expandedHeight
+        end
+        self:SelectRow(nil, nil, position)
+    end
 end
 
 scroll:HookScript("OnVerticalScroll", function(_, offset)
     if card:IsShown() and not card.refreshing then
         card:ClearFocusOutsideView(offset)
+        card:UpdateBossPortraits()
     end
 end)
 
@@ -984,10 +1508,7 @@ function card:MoveSelection(step)
         return
     end
     local target = SelectionTarget(self.focused, step)
-    if target then
-        self:ScrollToRow(target)
-        self:SelectRow(target)
-    end
+    if target then self:SelectRow(target, true) end
 end
 
 function card:MoveDungeonPage(direction)
@@ -1036,25 +1557,35 @@ function card:BrowseVertically(step)
     local top = scroll:GetVerticalScroll()
     -- Focus a visible action. Otherwise, keep reading toward the next action.
     if target and target.y < top + scroll:GetHeight() and target.y + target:GetHeight() > top then
-        self:ScrollToRow(target)
-        self:SelectRow(target)
+        self:SelectRow(target, true)
         return false
     end
     return self:ScrollBy(step * 42)
 end
 
 function card:LoadQuest(id, name, previous)
+    FinishDungeonDrag(self)
     self.request = nil
     self.questId = id
     self.questName = name
     self.chain = previous and previous.chain
     self.expandedQuest = previous and previous.expandedQuest
     self.dungeons = previous and previous.dungeons
+    self.dungeon = previous and previous.dungeon
+    self.lootDungeon = previous and previous.lootDungeon
+    self.boss = previous and previous.boss
+    self.bossIndex = previous and previous.bossIndex
+    self.trackShelf = previous and previous.trackShelf
+    self.questRoute = previous and previous.questRoute
+    self.questChainRoot = previous and previous.questChainRoot
+    self.dungeonBrowser = self.dungeons or self.dungeon or self.lootDungeon or self.trackShelf
+        or self.chain and self.chain.faction or self.history[1] and self.history[1].dungeons
+    AnchorCard(self)
     self.showQuestText = previous and previous.showQuestText
     if not previous then self.showQuestText = not self:GetQuestChain() end
     self.focusKey = previous and previous.focus
     self.pending = false
-    if not (self.chain or self.dungeons) then
+    if not (self.chain or self.dungeons or self.lootDungeon or self.trackShelf) then
         self.followUps, self.noFollowUps = addon.GetFollowUps(id)
         self.loaded = Read(rewardDataAvailable, id) == true
         self.pending = not self.loaded and log.RequestLoadQuestByID ~= nil
@@ -1068,6 +1599,7 @@ function card:LoadQuest(id, name, previous)
         self:SetScroll(previous.scroll)
         if self.focused then self:ScrollToRow(self.focused) end
         self.refreshing = false
+        self:UpdateBossPortraits()
     end
     if self.pending then
         local request = {}
@@ -1088,30 +1620,42 @@ function card:LoadQuest(id, name, previous)
 end
 
 function card:FitToHeight(desired, top)
-    local screenHeight = UIParent:GetHeight() * UIParent:GetEffectiveScale() / self:GetEffectiveScale()
-    -- Keep the preview's anchor. The screen clamp raises the card when it needs more room below.
-    self:SetHeight(math.min(desired, math.max(top + detailBottom + 16, screenHeight - 24)))
+    local scale, rootScale = self:GetEffectiveScale(), UIParent:GetEffectiveScale()
+    local room = UIParent:GetHeight() * rootScale / scale - 24
+    if self.movePreview then
+        local anchorTop, rootBottom = self.preview:GetTop(), UIParent:GetBottom()
+        if anchorTop and rootBottom then
+            room = math.min(room, (anchorTop * self.preview:GetEffectiveScale() - rootBottom * rootScale) / scale - 12)
+        end
+    end
+    self:SetHeight(math.min(desired, math.max(top + detailBottom + 16, room)))
 end
 
 function card:FitToContent()
-    local top = self.dungeons and dungeonListTop or detailTop
+    local top = (self.dungeons or self.dungeon) and dungeonListTop or self.lootDungeon and 108 or detailTop
     scroll:SetPoint("TOPLEFT", 20, -top)
     local desired = math.max(368, content:GetHeight() + top + detailBottom + 4)
-    self:FitToHeight(self.dungeons and math.min(dungeonListHeight, desired) or desired, top)
+    local cap = (self.dungeons or self.lootDungeon and not self.boss) and dungeonListHeight
+        or (self.dungeon or self.boss or self.trackShelf or self.chain and self.chain.faction) and dungeonQuestHeight
+    self:FitToHeight(cap and math.min(cap, desired) or desired, top)
 end
 
-function card:Open(id, name, preview, alignLeft, hint, state)
+function card:Open(id, name, preview, alignLeft, hint, state, movePreview)
     self.history, self.hint, self.alignLeft = state and state.history or {}, hint, alignLeft
-    self:ClearAllPoints()
-    self:SetPoint("TOPLEFT", preview, "TOPLEFT", 0, 0)
+    self.preview, self.movePreview = preview, movePreview
     self:LoadQuest(id, name, state)
 end
 
 local function CaptureNavigation(self)
+    local row = self.focused
+    local chainRoot = self.chain and row and row.quest
+        and (row.style == "prerequisite" and self.expandedQuest or row.quest.id)
     return {
         id = self.questId, name = self.questName, dungeons = self.dungeons,
         focus = self.focusKey, scroll = scroll:GetVerticalScroll(), showQuestText = self.showQuestText, chain = self.chain,
-        expandedQuest = self.expandedQuest,
+        expandedQuest = self.expandedQuest, dungeon = self.dungeon, chainRoot = chainRoot,
+        lootDungeon = self.lootDungeon, boss = self.boss, bossIndex = self.bossIndex,
+        trackShelf = self.trackShelf, questRoute = self.questRoute, questChainRoot = self.questChainRoot,
     }
 end
 
@@ -1121,42 +1665,207 @@ function card:GetNavigationState()
     return state
 end
 
+local function RestoreNavigation(self, index)
+    local previous = self.history[index]
+    if not previous then return end
+    for i = #self.history, index, -1 do self.history[i] = nil end
+    self:LoadQuest(previous.id, previous.name, previous)
+    return true
+end
+
 function card:OpenQuestChain()
     if self.chain or self.dungeons or self.inspectedKey or not addon.GetDungeonChain then return end
-    local route = self:GetQuestChain()
+    local route, preferredId, existingIndex = self:GetQuestChain()
     if not route then return end
     local id = self.questId
     local _, _, groups = addon.GetDungeonChainSteps(route)
-    local expandedQuest
-    for _, quest in ipairs(groups and groups.quests or {}) do
-        if quest.id == id and quest.expandable then
-            expandedQuest = quest.id
-            break
+    local entry = addon.FindDungeonQuestChainEntry(groups, id, preferredId)
+    local rootId = entry and entry.id
+    local expandedQuest = entry and entry.expandable and rootId or nil
+    local focus = ChainFocusKey(id, rootId)
+    if existingIndex then
+        local previous = self.history[existingIndex]
+        if previous.focus ~= focus then
+            previous.focus = focus
+            previous.expandedQuest = expandedQuest
         end
-        for _, step in ipairs(quest.prerequisites) do
-            if not expandedQuest and step.id == id then expandedQuest = quest.id end
-        end
+        RestoreNavigation(self, existingIndex)
+        return
     end
     self.history[#self.history + 1] = CaptureNavigation(self)
-    self:LoadQuest(id, self.questName, {chain = route, focus = "chain:" .. id, scroll = 0, expandedQuest = expandedQuest})
+    self:LoadQuest(id, self.questName, {chain = route, focus = focus, scroll = 0, expandedQuest = expandedQuest})
+end
+
+function card:GetBossDungeon()
+    local row = self.focused
+    local dungeon = self.dungeon or self.dungeons and row and row.quest and row.quest.dungeon
+    if dungeon and addon.ForeverDungeonLoot[dungeon.id] then return dungeon end
+end
+
+function card:OpenDungeonBosses()
+    local dungeon = self:GetBossDungeon()
+    if not dungeon or self.inspectedKey or InCombatLockdown() then return end
+    self.history[#self.history + 1] = CaptureNavigation(self)
+    self:LoadQuest(nil, dungeon.name .. " · Bosses", {lootDungeon = dungeon, focus = "boss:1", scroll = 0})
+end
+
+function addon.GetRaidAttunementView()
+    local route = addon.GetRaidAttunement()
+    if not route then return end
+    local root = route.entries[1]
+    return {id = root, name = route.name, chain = route, expandedQuest = root, focus = ChainFocusKey(root), scroll = 0}
+end
+
+function card:OpenRaidAttunement()
+    if InCombatLockdown() then return end
+    local view = addon.GetRaidAttunementView()
+    if not view then return end
+    self.history[#self.history + 1] = CaptureNavigation(self)
+    self:LoadQuest(view.id, view.name, view)
+end
+
+function card:OpenTrackedChains()
+    if InCombatLockdown() then return end
+    self.history[#self.history + 1] = CaptureNavigation(self)
+    self:LoadQuest(nil, "Tracked chains", {trackShelf = "tracked", scroll = 0})
+end
+
+function card:SwitchTrackedChains(direction)
+    if self.trackShelf == "tracked" and direction < 0 then
+        self:LoadQuest(nil, "Hidden chains", {trackShelf = "hidden", scroll = 0})
+    elseif self.trackShelf == "hidden" and direction > 0 then
+        self:LoadQuest(nil, "Tracked chains", {trackShelf = "tracked", scroll = 0})
+    end
+end
+
+function card:GetChainTrackTarget()
+    local quest = self.focused and self.focused.quest
+    if not quest or self.inspectedKey then return end
+    if self.trackShelf then return quest.track end
+    if self.chain then
+        local entry = addon.FindDungeonQuestChainEntry(self.dungeonProgress, quest.id, self.expandedQuest)
+        return addon.GetChainTrackTarget(self.chain, entry)
+    end
+end
+
+function card:ChangeTrackedChain(change)
+    local target = self:GetChainTrackTarget()
+    if not (self.trackShelf and target) then return end
+    addon.UpdateChainTracking(target, change)
+    if change == "expansion" then self.focusKey = target.key end
+    self:Refresh(true)
+    if self.focused then self:ScrollToRow(self.focused) end
+end
+
+local function LoadBossLoot(self, index)
+    local roster = addon.ForeverDungeonLoot[self.lootDungeon.id]
+    local boss = roster[index]
+    local first = (boss.loot or boss.shared or {})[1]
+    self:LoadQuest(nil, boss.name, {lootDungeon = self.lootDungeon, boss = boss, bossIndex = index,
+        focus = first and "loot:" .. first, scroll = 0})
+end
+
+function card:BrowseBossPages(direction)
+    local dungeon = self.lootDungeon
+    if not dungeon or self.inspectedKey then return end
+    local parent = self.history[#self.history]
+    if self.boss then
+        local index = self.bossIndex + direction
+        if addon.ForeverDungeonLoot[dungeon.id][index] then
+            parent.focus = "boss:" .. index
+            HideReward()
+            LoadBossLoot(self, index)
+        end
+        return
+    end
+    local dungeons = addon.GetDungeonCatalogue()
+    for index, entry in ipairs(dungeons) do
+        if entry.id == dungeon.id then
+            local nextDungeon = dungeons[index + direction]
+            if nextDungeon and addon.ForeverDungeonLoot[nextDungeon.id] then
+                if parent.dungeons then parent.focus = "dungeon:" .. nextDungeon.id end
+                self:LoadQuest(nil, nextDungeon.name .. " · Bosses", {lootDungeon = nextDungeon, focus = "boss:1", scroll = 0})
+            end
+            return
+        end
+    end
 end
 
 function card:CanExpandQuest(row)
     return self.chain and row and row.style == "quest" and row.quest and row.quest.expandable
 end
 
+function card:CollapseDungeonChain()
+    if not (self.dungeon and self.expandedQuest) then return end
+    self.focusKey = ChainFocusKey(self.expandedQuest)
+    self.expandedQuest = nil
+    self:Refresh(false, nil, true)
+    return true
+end
+
+function card:CanJumpToChainStep()
+    local row = self.focused
+    return self:CanExpandQuest(row) and row.quest.currentStepId and row.quest.currentStepId ~= row.quest.id
+end
+
+function card:JumpToChainStep()
+    if not self:CanJumpToChainStep() then return end
+    local quest = self.focused.quest
+    self.expandedQuest = quest.id
+    self.focusKey = ChainFocusKey(quest.currentStepId, quest.id)
+    self:Refresh(true)
+    if self.focused then self:ScrollToRow(self.focused) end
+end
+
+local function LoadDungeon(self, dungeon)
+    local route = addon.GetDungeonRoute(dungeon)
+    local _, selected, groups = addon.GetDungeonChainSteps(route)
+    if groups then selected = groups.quests[1] and groups.quests[1].id end
+    self:LoadQuest(selected, route.name, {
+        chain = route, dungeon = dungeon, focus = selected and "chain:" .. selected, scroll = 0,
+    })
+end
+
+function card:OpenCurrentDungeon()
+    if not (self.dungeons and addon.GetCurrentDungeon) then return end
+    local dungeon, exact = addon.GetCurrentDungeon()
+    if not dungeon then return end
+    for _, row in ipairs(focusRows) do
+        if row.quest and row.quest.dungeon == dungeon then
+            self:SelectRow(row)
+            self:ScrollToRow(row)
+            if exact then
+                self.history[#self.history + 1] = CaptureNavigation(self)
+                LoadDungeon(self, dungeon)
+            end
+            return
+        end
+    end
+end
+
+function card:BrowseDungeons(direction)
+    local parent = self.history and self.history[#self.history]
+    local dungeons = parent and parent.dungeons
+    if not (self.dungeon and dungeons) then return end
+    for index, dungeon in ipairs(dungeons) do
+        if dungeon == self.dungeon then
+            local nextDungeon = dungeons[index + direction]
+            if nextDungeon then
+                parent.focus = "dungeon:" .. nextDungeon.id
+                LoadDungeon(self, nextDungeon)
+            end
+            return
+        end
+    end
+end
+
 function card:Activate(openDetails)
     local row = self.focused
     if self.inspectedKey or not row then return end
     if self:CanExpandQuest(row) and not openDetails then
-        local position = scroll:GetVerticalScroll()
         local id = row.quest.id
         self.expandedQuest = self.expandedQuest ~= id and id or nil
-        self:Refresh(true)
-        self.refreshing = true
-        self:SetScroll(position)
-        if self.focused then self:ScrollToRow(self.focused) end
-        self.refreshing = false
+        self:Refresh(false, nil, true)
         return
     end
     if row.reward then
@@ -1172,14 +1881,24 @@ function card:Activate(openDetails)
         end
         rewardInspection.rewards = rewards
         InspectReward(self, position)
+        self:UpdateBossPortraits()
     elseif row.quest then
+        local tracked = row.quest.track
+        if self.trackShelf and not (tracked and tracked.group) then return end
+        local previous = self.history[#self.history]
+        if self.chain and previous and not (previous.chain or previous.dungeons) and previous.id == row.quest.id then
+            RestoreNavigation(self, #self.history)
+            return
+        end
         self.history[#self.history + 1] = CaptureNavigation(self)
         HideReward()
-        if row.quest.dungeon then
-            local route = addon.GetDungeonRoute(row.quest.dungeon)
-            local _, selected, groups = addon.GetDungeonChainSteps(route)
-            if groups then selected = groups.quests[1] and groups.quests[1].id end
-            self:LoadQuest(selected, route.name, {chain = route, focus = selected and "chain:" .. selected, scroll = 0})
+        if self.trackShelf then
+            self:LoadQuest(row.quest.id, row.quest.text, {questRoute = tracked.route,
+                questChainRoot = tracked.root, scroll = 0})
+        elseif row.quest.boss then
+            LoadBossLoot(self, row.quest.bossIndex)
+        elseif row.quest.dungeon then
+            LoadDungeon(self, row.quest.dungeon)
         else
             self:LoadQuest(row.quest.id, row.quest.text)
         end
@@ -1196,12 +1915,7 @@ function card:Back()
         self:Refresh(false, rewardInspection.questPosition)
         return
     end
-    local previous = table.remove(self.history)
-    if previous then
-        self:LoadQuest(previous.id, previous.name, previous)
-    else
-        self:Hide()
-    end
+    if not RestoreNavigation(self, #self.history) then self:Hide() end
 end
 
 local function ResetQuestDetails(self)
@@ -1209,6 +1923,10 @@ local function ResetQuestDetails(self)
     self.rewardHoverX, self.rewardHoverY = nil, nil
     self.inspectedKey, self.itemRequested, self.focused, self.history = nil, nil, nil, nil
     self.chain, self.dungeons, self.expandedQuest = nil, nil, nil
+    self.dungeon, self.dungeonProgress, self.dungeonBrowser, self.preview = nil, nil, nil, nil
+    self.movePreview = nil
+    self.lootDungeon, self.boss, self.bossIndex = nil, nil, nil
+    self.trackShelf, self.questRoute, self.questChainRoot = nil, nil, nil
     HideReward()
     HideRewardInspection()
 end
@@ -1234,6 +1952,8 @@ function card:Close()
 end
 
 card:SetScript("OnHide", function(self)
+    FinishDungeonDrag(self)
+    self:UpdateBossPortraits()
     if self.suspended then
         HideReward()
     else
@@ -1254,7 +1974,8 @@ card:SetScript("OnEvent", function(self, event, id, success)
         self.loaded = self.loaded or (success == true and (not HaveQuestRewardData or Read(HaveQuestRewardData, id) == true))
         self:Refresh()
     elseif event == "QUEST_LOG_UPDATE" or event == "PLAYER_LEVEL_UP" then
-        if self:IsShown() and (self.dungeons or self.chain and self.chain.grouped or (not self.chain and self:GetQuestChain())) then
+        if self:IsShown() and (self.dungeons or self.trackShelf or self.chain
+            or (not self.chain and (self:GetQuestChain() or self.followUps and #self.followUps > 0))) then
             self:Refresh()
         end
     elseif self.inspectedKey then
@@ -1266,5 +1987,14 @@ card:SetScript("OnEvent", function(self, event, id, success)
             or (event == "PLAYER_EQUIPMENT_CHANGED" and IsShiftKeyDown()) then
             ShowReward(row)
         end
+    elseif event == "GET_ITEM_INFO_RECEIVED" and success and self:IsShown() and not self.itemRefreshPending then
+        local item = self.focused and self.focused.reward
+        if not (self.boss and requestedItems[id] or item and item.itemId == id) then return end
+        local questId, boss = self.questId, self.boss
+        self.itemRefreshPending = true
+        C_Timer.After(0, function()
+            self.itemRefreshPending = nil
+            if self.questId == questId and self.boss == boss then self:Refresh() end
+        end)
     end
 end)
