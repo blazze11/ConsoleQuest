@@ -1,18 +1,5 @@
 local _, addon = ...
 
-function addon.CreateMapControl(map, label)
-    -- Match the red quest text button in Quest Details.
-    local ok, button = pcall(CreateFrame, "Button", nil, map, "SharedButtonSmallTemplate")
-    if not ok or not button then
-        button = CreateFrame("Button", nil, map, "UIPanelButtonTemplate")
-    end
-    button:SetSize(120, 24)
-    button:SetFrameStrata("DIALOG")
-    button:SetFrameLevel(map:GetFrameLevel() + 5)
-    button:SetText(label)
-    return button
-end
-
 local function RebuildQuestieMapTooltip(tooltip)
     tooltip:ClearLines()
     tooltip:_Rebuild()

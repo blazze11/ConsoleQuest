@@ -35,8 +35,8 @@ function addon.UpdateChainTracking(target, change)
     local records = SavedChains()
     local record = records[target.key]
     if change == "track" then
-        if IsFinished(target) then return end
-        records[target.key] = {area = target.area, root = target.root, label = target.label, collapsed = true}
+        if record or IsFinished(target) then return end
+        records[target.key] = {area = target.area, root = target.root, label = target.label}
     elseif change == "untrack" then
         records[target.key] = nil
     elseif record and change == "visibility" then
@@ -47,6 +47,19 @@ function addon.UpdateChainTracking(target, change)
     addon.RefreshChainTracker()
 end
 
+local function IsTrackedChain(record, hidden)
+    return type(record) == "table" and (record.hidden == true) == hidden and not IsFinished(record)
+end
+
+function addon.GetTrackedChainCount()
+    if not addon.IsQuestieReady() then return end
+    local count = 0
+    for _, record in pairs(SavedChains()) do
+        if IsTrackedChain(record, false) then count = count + 1 end
+    end
+    return count
+end
+
 function addon.GetTrackedChains(hidden)
     local list, routes = {}, {}
     if not addon.IsQuestieReady() then return list end
@@ -54,7 +67,7 @@ function addon.GetTrackedChains(hidden)
     if next(records) == nil then return list end
     local _, areas = addon.GetDungeonCatalogue()
     for key, record in pairs(records) do
-        if type(record) == "table" and (record.hidden == true) == hidden and not IsFinished(record) then
+        if IsTrackedChain(record, hidden) then
             local area = record.area
             local cached = routes[area]
             if not cached and area ~= nil then
@@ -108,6 +121,28 @@ local heading = tracker:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 heading:SetPoint("TOPLEFT")
 heading:SetText("Tracked chains")
 local rows = {}
+
+function addon.AnchorChainTracker()
+    if not tracker:IsShown() then return end
+    local questie = Questie_BaseFrame
+    if questie and not questie:IsShown() then questie = nil end
+    local run, runBelowQuestie
+    if addon.GetVisibleDungeonRunTracker then run, runBelowQuestie = addon.GetVisibleDungeonRunTracker() end
+    local scope = addon.GetDungeonScopeAnchor and addon.GetDungeonScopeAnchor()
+    local anchor = run or scope or questie
+    tracker:ClearAllPoints()
+    if anchor then
+        local scale = anchor:GetEffectiveScale() / tracker:GetEffectiveScale()
+        if (anchor:GetBottom() or 0) * scale > tracker:GetHeight() + 20 then
+            tracker:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -8)
+        else
+            local side = (runBelowQuestie or (not run and scope)) and questie or anchor
+            tracker:SetPoint("TOPRIGHT", side, "TOPLEFT", -12, 0)
+        end
+    else
+        tracker:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -36, -260)
+    end
+end
 
 local stepColors = {
     completed = "|cff78e296",
@@ -167,19 +202,8 @@ function addon.RefreshChainTracker()
     end
     for index = #chains + 1, #rows do rows[index]:Hide() end
     tracker:SetHeight(y)
-    tracker:ClearAllPoints()
-    local questie = Questie_BaseFrame
-    if questie and questie:IsShown() then
-        local scale = questie:GetEffectiveScale() / tracker:GetEffectiveScale()
-        if (questie:GetBottom() or 0) * scale > y + 20 then
-            tracker:SetPoint("TOPLEFT", questie, "BOTTOMLEFT", 0, -8)
-        else
-            tracker:SetPoint("TOPRIGHT", questie, "TOPLEFT", -12, 0)
-        end
-    else
-        tracker:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -36, -260)
-    end
     tracker:Show()
+    addon.AnchorChainTracker()
 end
 
 local queued

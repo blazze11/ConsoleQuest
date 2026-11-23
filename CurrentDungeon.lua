@@ -44,6 +44,41 @@ local function NameKey(name)
     return name:lower():gsub("’", "'"):gsub("^the%s+", ""):gsub("[%s%p]", "")
 end
 
+function addon.GetDungeonEntranceChoices(instances)
+    local list, areas = addon.GetDungeonCatalogue()
+    local choices, seen = {}, {}
+    local function Add(dungeon)
+        if dungeon and not seen[dungeon.id] then
+            seen[dungeon.id] = true
+            choices[#choices + 1] = dungeon
+        end
+    end
+    for _, instance in ipairs(instances) do
+        if not instance[3] then
+            local id, name = instance[1], NameKey(instance[2])
+            local family = sharedAreas[id]
+            local wing = areas[wingMaps[id]]
+            if family then
+                -- Some markers name each wing separately, while Stratholme names the whole instance.
+                for _, dungeon in ipairs(list) do
+                    if dungeon.parent and dungeon.parent.id == family and NameKey(dungeon.name) == name then
+                        wing = dungeon
+                        break
+                    end
+                end
+            end
+            if family and not wing then
+                for _, dungeon in ipairs(list) do
+                    if dungeon.parent and dungeon.parent.id == family then Add(dungeon) end
+                end
+            else
+                Add(wing or areas[instanceAreas[id]])
+            end
+        end
+    end
+    if #choices > 0 then return choices end
+end
+
 local function MatchesRoom(text, dungeon, family)
     local key = NameKey(text)
     if not key or key == "" then return end

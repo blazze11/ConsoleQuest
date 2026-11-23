@@ -1,19 +1,24 @@
 ## Interface: 16001
 ## Title: Questie Controller Details
 ## Notes: Adds controller controls for Questie map pins and the quest tracker.
-## Version: 1.12.2
+## Version: 1.13.8
 ## RequiredDeps: ConsolePort, Questie
 ## SavedVariables: QuestieControllerDetailsSettings
-## SavedVariablesPerCharacter: QuestieControllerDetailsTrackedChains
+## SavedVariablesPerCharacter: QuestieControllerDetailsTrackedChains, QuestieControllerDetailsDungeonTracker
 
 QuestieControllerDetails.lua
 ObjectiveFilter.lua
 ForeverDungeonQuests.lua
 ForeverDungeonLoot.lua
+ForeverDungeonBossIDs.lua
 DungeonChains.lua
 CurrentDungeon.lua
+ControllerPrompts.lua
 QuestDetails.lua
 ChainTracking.lua
+DungeonTracking.lua
+DungeonRun.lua
+QuestTooltips.lua
 QuestSharing.lua
 TrackerControls.lua
 WorldMapQuestControls.lua

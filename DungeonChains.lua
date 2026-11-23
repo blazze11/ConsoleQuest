@@ -268,6 +268,8 @@ local function IsOnQuest(id)
     return data.ContainsQuest(id) or (C_QuestLog and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id))
 end
 
+addon.IsQuestInLog = IsOnQuest
+
 local function HasCompletedPrerequisites(any, all)
     if any then
         for _, id in ipairs(any) do
@@ -590,6 +592,20 @@ local function GetCatalogueObjectiveId(id, area)
     return objectiveId
 end
 
+function addon.GetDungeonObjectiveIDs(dungeon)
+    local ids = {}
+    if dungeon.id == "drowned" then
+        for _, id in ipairs(GetDrownedRoute() or {}) do
+            if dungeonQuests[id] then ids[id] = true end
+        end
+    else
+        for _, root in ipairs(GetCatalogueEntries(dungeon.id) or {}) do
+            ids[GetCatalogueObjectiveId(root, dungeon.id) or root] = true
+        end
+    end
+    return ids
+end
+
 local function GroupDungeonSteps(route, steps, dungeon)
     local quests, byId = {}, {}
     local completed, total, inLog = 0, 0, 0
@@ -684,9 +700,10 @@ local function GetRequirementStatus(override)
 end
 
 local function GetQuestStatus(id, level, races, classes, any, all, override)
-    local repeating = override and override.repeatable and IsOnQuest(id)
+    local inLog = IsOnQuest(id)
+    local repeating = inLog and (override and override.repeatable or db.IsRepeatable and db.IsRepeatable(id))
     if not repeating and IsTurnedIn(id) then return "Turned in", "completed" end
-    if repeating or IsOnQuest(id) then
+    if inLog then
         local quest = data.GetQuest(id)
         local ready = (C_QuestLog and C_QuestLog.ReadyForTurnIn and C_QuestLog.ReadyForTurnIn(id))
             or (quest and quest.IsComplete and quest:IsComplete() == 1)
@@ -805,6 +822,100 @@ function addon.FindDungeonQuestChainEntry(groups, id, preferredId)
         end
     end
     return ownEntry or firstMatch
+end
+
+local function GetMissingPrerequisiteText(any, all)
+    if HasCompletedPrerequisites(any, all) then return end
+    if any then
+        return (#any > 1 and "Complete any of " or "Complete ") .. RequirementNames(any)
+    end
+    local unmet = {}
+    for _, id in ipairs(all or {}) do
+        if not HasCompletedPrerequisites(nil, {id}) then unmet[#unmet + 1] = id end
+    end
+    return (#unmet > 1 and "Complete all of " or "Complete ") .. RequirementNames(unmet)
+end
+
+local function GetSinglePrerequisite(id)
+    local any, all = ReadPrerequisites(id)
+    local required = any or all
+    if not required or not next(required) then return end
+    if #required == 1 and required[1] > 0 then return required[1] end
+    return false
+end
+
+local function GetLinearQuestChain(id)
+    local seen = {[id] = true}
+    local root, step = id, 1
+    local previous = GetSinglePrerequisite(root)
+    while previous do
+        if seen[previous] or not QuestName(previous) or db.QueryQuestSingle(previous, "nextQuestInChain") ~= root then return end
+        seen[previous], root, step = true, previous, step + 1
+        previous = GetSinglePrerequisite(root)
+    end
+    if previous == false then return end
+    local last, count = id, step
+    local following = db.QueryQuestSingle(last, "nextQuestInChain")
+    while following and following > 0 do
+        if seen[following] or not QuestName(following) or GetSinglePrerequisite(following) ~= last then return end
+        seen[following], last, count = true, following, count + 1
+        following = db.QueryQuestSingle(last, "nextQuestInChain")
+    end
+    if count > 1 then return QuestName(root), step, count end
+end
+
+function addon.GetQuestTooltipDetails(ids, fromNPC)
+    local details, chainGroups = {}, {}
+    local attunement = addon.GetRaidAttunement()
+    for _, id in ipairs(ids) do
+        local name = QuestName(id)
+        if name then
+            local route = addon.GetDungeonChain(id, attunement)
+            local groups = route and chainGroups[route]
+            if route and groups == nil then
+                local _, _, value = addon.GetDungeonChainSteps(route)
+                groups = value or false
+                chainGroups[route] = groups
+            end
+            local entry = addon.FindDungeonQuestChainEntry(groups, id)
+            local chain = entry and entry.expandable and entry
+            local override = questOverrides[id]
+            local minimum = (route and id == route[1] and route.minimum) or override and override.level
+                or db.QueryQuestSingle(id, "requiredLevel")
+            local races = db.QueryQuestSingle(id, "requiredRaces")
+            local classes = db.QueryQuestSingle(id, "requiredClasses")
+            local any, all = ReadPrerequisites(id, route)
+            local status, state = GetQuestStatus(id, minimum, races, classes, any, all, override)
+            local missing
+            if state == "locked" then missing = GetMissingPrerequisiteText(any, all) end
+            local requirement = override and override.requirement
+            local journal, step, count
+            if chain then
+                journal, step, count = route.name, chain.stepNumbers[id], chain.stepCount
+            elseif fromNPC then
+                journal, step, count = GetLinearQuestChain(id)
+                if not journal and not missing and not requirement then
+                    local required = any or all
+                    if required and #required > 0 then
+                        local label = #required == 1 and "Requires " or (any and "Requires any of " or "Requires all of ")
+                        requirement = label .. RequirementNames(required)
+                    end
+                end
+            end
+            local hasNPCDetails = fromNPC and (state or (minimum or 0) > 0 or (classes or 0) > 0)
+            if journal or missing or requirement or state == "locked" or hasNPCDetails then
+                details[#details + 1] = {
+                    id = id, name = name, status = status, state = state, minimum = minimum, classes = classes,
+                    missing = missing, requirement = requirement,
+                    journal = journal,
+                    chainName = chain and chain.id ~= id and chain.name,
+                    step = step, stepCount = count,
+                    optional = chain and chain.stepNumbers[id] == false,
+                }
+            end
+        end
+    end
+    return details
 end
 
 function addon.GetDungeonQuestPreview(route, id, chainRoot)

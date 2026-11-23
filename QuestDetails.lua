@@ -154,6 +154,20 @@ local function ItemRewards(kind, countAPI, infoAPI, id)
     return items
 end
 
+function addon.GetQuestRewardXPText(id, loaded)
+    if loaded == nil then loaded = Read(rewardDataAvailable, id) == true end
+    local xp = Read(GetQuestLogRewardXP, id)
+    local estimated
+    if (not loaded or xp == nil) and (xp == nil or xp == 0) and xpData.GetQuestLogRewardXP then
+        xp = Read(xpData.GetQuestLogRewardXP, xpData, id, false)
+        estimated = true
+    end
+    if type(xp) == "number" and xp > 0 then
+        return (BreakUpLargeNumbers and BreakUpLargeNumbers(xp) or tostring(xp))
+            .. (estimated and " XP (estimate)" or " XP")
+    end
+end
+
 local function Rewards(id, loaded)
     local fixed = ItemRewards("reward", GetNumQuestLogRewards, GetQuestLogRewardInfo, id)
     local choices = ItemRewards("choice", GetNumQuestLogChoices, GetQuestLogChoiceInfo, id)
@@ -164,18 +178,10 @@ local function Rewards(id, loaded)
             fixed[#fixed + 1] = {name = currency.name .. "   ×" .. currency.totalRewardAmount, icon = currency.texture}
         end
     end
-    local xp = Read(GetQuestLogRewardXP, id)
-    local estimated
-    if (not loaded or xp == nil) and (xp == nil or xp == 0) and xpData.GetQuestLogRewardXP then
-        xp = xpData:GetQuestLogRewardXP(id, false)
-        estimated = true
-    end
+    local xpText = addon.GetQuestRewardXPText(id, loaded)
     local money = Read(GetQuestLogRewardMoney, id)
     local summary = {}
-    if type(xp) == "number" and xp > 0 then
-        summary[#summary + 1] = (BreakUpLargeNumbers and BreakUpLargeNumbers(xp) or tostring(xp))
-            .. (estimated and " XP (estimate)" or " XP")
-    end
+    if xpText then summary[#summary + 1] = xpText end
     if type(money) == "number" and money > 0 and coinText then
         summary[#summary + 1] = coinText(money)
     end
@@ -201,6 +207,63 @@ addon.RequestQuestPreview = log.RequestLoadQuestByID
 
 addon.QuestPanelWidth = 404
 
+local journalIcons = {
+    journal = "INV_Misc_Book_09",
+    dungeon = "INV_Misc_Map09",
+    chain = "Spell_Frost_ChainsOfIce",
+    key = "INV_Misc_Key_03",
+    tools = "INV_Misc_Gear_02",
+    restore = "INV_Misc_ScrollUnrolled02",
+    focus = "INV_Misc_Spyglass_01",
+    watch = "INV_Misc_PocketWatch_01",
+    conceal = "Ability_Rogue_Feint",
+    skip = "Ability_Rogue_Shadowstep",
+    waypoint = "Ability_Tracking",
+    turnIn = "INV_Letter_01",
+    note = "INV_Misc_Note_01",
+    send = "INV_Misc_ScrollRolled04b",
+    share = "INV_Misc_Gift_01",
+    abandon = "INV_Misc_Bomb_01",
+    spent = "INV_Misc_Book_14",
+    torch = "INV_Torch_Lit",
+    empty = "INV_Misc_NoteBlank1c",
+}
+
+function addon.GetJournalIcon(key)
+    return "Interface\\Icons\\" .. (journalIcons[key] or journalIcons.note)
+end
+
+function addon.StyleJournalChoice(row)
+    local rule = row:CreateTexture(nil, "BACKGROUND")
+    rule:SetPoint("BOTTOMLEFT", 5, 0)
+    rule:SetPoint("BOTTOMRIGHT", -5, 0)
+    rule:SetHeight(1)
+    rule:SetColorTexture(0.82, 0.62, 0.36, 0.22)
+
+    row.selected = row:CreateTexture(nil, "BACKGROUND", nil, 1)
+    row.selected:SetAllPoints()
+    row.selected:SetColorTexture(1, 1, 1)
+    row.selected:SetGradient("HORIZONTAL",
+        CreateColor(0.36, 0.20, 0.10, 0.97), CreateColor(0.20, 0.10, 0.055, 0.9))
+    row.selectionEdge = row:CreateTexture(nil, "BORDER")
+    row.selectionEdge:SetPoint("TOPLEFT")
+    row.selectionEdge:SetPoint("BOTTOMLEFT")
+    row.selectionEdge:SetWidth(3)
+    row.selectionEdge:SetColorTexture(0.96, 0.72, 0.35, 1)
+end
+
+function addon.CreateJournalChoiceIcon(row, size)
+    local rim = row:CreateTexture(nil, "ARTWORK")
+    rim:SetPoint("LEFT", 10, 0)
+    rim:SetSize(size, size)
+    rim:SetColorTexture(0.60, 0.39, 0.21, 1)
+    local icon = row:CreateTexture(nil, "ARTWORK", nil, 1)
+    icon:SetPoint("TOPLEFT", rim, "TOPLEFT", 1, -1)
+    icon:SetPoint("BOTTOMRIGHT", rim, "BOTTOMRIGHT", -1, 1)
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    return icon
+end
+
 function addon.StyleQuestPanel(frame, headerHeight, footerHeight)
     frame:SetBackdrop({
         bgFile = "Interface\\Buttons\\WHITE8X8",
@@ -208,22 +271,51 @@ function addon.StyleQuestPanel(frame, headerHeight, footerHeight)
         edgeSize = 14,
         insets = {left = 3, right = 3, top = 3, bottom = 3},
     })
-    frame:SetBackdropColor(0.065, 0.047, 0.03, 0.96)
-    frame:SetBackdropBorderColor(0.62, 0.43, 0.24, 0.95)
+    if footerHeight then
+        frame:SetBackdropColor(0.085, 0.047, 0.026, 0.99)
+        frame:SetBackdropBorderColor(0.79, 0.57, 0.30, 0.97)
+
+        local paper = frame:CreateTexture(nil, "BACKGROUND", nil, 1)
+        paper:SetPoint("TOPLEFT", 5, -5)
+        paper:SetPoint("BOTTOMRIGHT", -5, 5)
+        paper:SetTexture("Interface\\AchievementFrame\\UI-GuildAchievement-Parchment-Horizontal")
+        paper:SetVertexColor(0.40, 0.33, 0.27)
+
+        local spine = frame:CreateTexture(nil, "BORDER")
+        spine:SetPoint("TOPLEFT", 4, -4)
+        spine:SetPoint("BOTTOMLEFT", 4, 4)
+        spine:SetWidth(13)
+        spine:SetColorTexture(1, 1, 1)
+        spine:SetGradient("HORIZONTAL",
+            CreateColor(0.095, 0.037, 0.021, 1), CreateColor(0.12, 0.048, 0.024, 0))
+
+        local seam = frame:CreateTexture(nil, "BORDER", nil, 1)
+        seam:SetPoint("TOPLEFT", 10, -5)
+        seam:SetPoint("BOTTOMLEFT", 10, 5)
+        seam:SetWidth(1)
+        seam:SetColorTexture(0.73, 0.47, 0.23, 0.55)
+    else
+        frame:SetBackdropColor(0.065, 0.047, 0.03, 0.96)
+        frame:SetBackdropBorderColor(0.62, 0.43, 0.24, 0.95)
+    end
 
     local header = frame:CreateTexture(nil, "BORDER")
-    header:SetPoint("TOPLEFT", 4, -4)
+    header:SetPoint("TOPLEFT", footerHeight and 12 or 4, -4)
     header:SetPoint("TOPRIGHT", -4, -4)
     header:SetHeight(headerHeight)
     header:SetColorTexture(1, 1, 1)
-    header:SetGradient("VERTICAL", CreateColor(0.14, 0.09, 0.05, 0), CreateColor(0.24, 0.16, 0.09, 0.78))
+    if footerHeight then
+        header:SetGradient("VERTICAL", CreateColor(0.17, 0.07, 0.035, 0), CreateColor(0.25, 0.105, 0.052, 0.95))
+    else
+        header:SetGradient("VERTICAL", CreateColor(0.14, 0.09, 0.05, 0), CreateColor(0.24, 0.16, 0.09, 0.78))
+    end
 
     if not footerHeight then return end
     local footerRule = frame:CreateTexture(nil, "BORDER")
     footerRule:SetPoint("BOTTOMLEFT", 17, footerHeight)
     footerRule:SetPoint("BOTTOMRIGHT", -17, footerHeight)
     footerRule:SetHeight(1)
-    footerRule:SetColorTexture(0.65, 0.48, 0.26, 0.42)
+    footerRule:SetColorTexture(0.84, 0.63, 0.36, 0.53)
     return footerRule
 end
 
@@ -236,7 +328,8 @@ end
 
 local card = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
 local detailTop, detailBottom, detailContentWidth = 87, 65, 351
-local dungeonListTop, dungeonListHeight = 135, 500
+local dungeonListTop, dungeonListHeight = 49, 500
+local dungeonSummaryTop = 135
 local dungeonQuestHeight = 560
 addon.QuestDetails = card
 card:SetSize(addon.QuestPanelWidth, 368)
@@ -244,14 +337,16 @@ card:SetFrameStrata("FULLSCREEN_DIALOG")
 card:SetClampedToScreen(true)
 card:SetMovable(true)
 card:EnableMouse(true)
-addon.StyleQuestPanel(card, 82, 60)
+local detailRule = addon.StyleQuestPanel(card, 82, 60)
+local detailFooter = addon.CreateJournalFooter(card, 17, detailRule)
 card:Hide()
 
-local nameText = card:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+local nameText = card:CreateFontString(nil, "OVERLAY", QuestFont_Huge and "QuestFont_Huge" or "GameFontNormalLarge")
 nameText:SetPoint("TOPLEFT", 20, -16)
 nameText:SetPoint("TOPRIGHT", -34, -16)
 nameText:SetJustifyH("LEFT")
 nameText:SetMaxLines(2)
+nameText:SetTextColor(1, 0.85, 0.61)
 local bossIcon = "Interface\\Icons\\Ability_Creature_Cursed_02"
 local bossHeaderPortrait = card:CreateTexture(nil, "ARTWORK")
 bossHeaderPortrait:SetPoint("TOPRIGHT", -30, -26)
@@ -295,19 +390,25 @@ local dungeonZone = CreateDungeonFact("Zone", 104, 0, 145)
 local dungeonEncounters = CreateDungeonFact("Encounters", 264, 0, 87)
 local dungeonFaction = CreateDungeonFact("Entrance faction", 0, -38, 150)
 local dungeonQuestCount = CreateDungeonFact("Quest progress", 160, -38, 170)
+local dungeonTrackingText = dungeonSummary:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+dungeonTrackingText:SetPoint("TOPLEFT", 0, -68)
+dungeonTrackingText:SetWidth(detailContentWidth)
+dungeonTrackingText:SetJustifyH("LEFT")
+dungeonTrackingText:SetMaxLines(1)
+dungeonTrackingText:Hide()
 
-addon.CreateQuestPanelCloseButton(card, function() card:Back() end)
+addon.CreateQuestPanelCloseButton(card, function() card:Close() end)
 local dragHeader = CreateFrame("Frame", nil, card)
 dragHeader:SetPoint("TOPLEFT", 4, -4)
 dragHeader:SetPoint("TOPRIGHT", -28, -4)
 dragHeader:SetHeight(37)
-dragHeader:EnableMouse(true)
+addon.EnableJournalBack(dragHeader)
 dragHeader:RegisterForDrag("LeftButton")
 dragHeader:Hide()
 
 local function AnchorCard(self)
     local settings = QuestieControllerDetailsSettings
-    local position = not self.movePreview and self.dungeonBrowser
+    local position = not self.anchorToPreview and not self.movePreview and self.dungeonBrowser
         and type(settings) == "table" and settings.dungeonPanelPosition
     self:ClearAllPoints()
     if type(position) == "table" and type(position.x) == "number" and type(position.y) == "number"
@@ -358,41 +459,6 @@ function card:ResetPosition()
     if self.preview then AnchorCard(self) end
 end
 
-local modernButton, textToggle = pcall(CreateFrame, "Button", nil, card, "SharedButtonSmallTemplate")
-if not modernButton or not textToggle then
-    textToggle = CreateFrame("Button", nil, card, "UIPanelButtonTemplate")
-end
-textToggle:SetSize(116, 22)
-textToggle:SetPoint("TOPRIGHT", -20, -52)
-textToggle:SetScript("OnClick", function() card:ToggleQuestText() end)
-
-local bossToggle = CreateFrame("Button", nil, card,
-    modernButton and "SharedButtonSmallTemplate" or "UIPanelButtonTemplate")
-bossToggle:SetSize(72, 22)
-bossToggle:SetPoint("TOPRIGHT", -34, -12)
-bossToggle:SetFrameLevel(dragHeader:GetFrameLevel() + 1)
-bossToggle:SetText("Bosses")
-bossToggle:SetScript("OnClick", function() card:OpenDungeonBosses() end)
-bossToggle:Hide()
-
-local navigationHint = card:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-local keyHint = card:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-for index, hint in ipairs({keyHint, navigationHint}) do
-    local y = index == 1 and 9 or 34
-    hint:SetPoint("BOTTOMLEFT", 13, y)
-    hint:SetPoint("BOTTOMRIGHT", -13, y)
-    hint:SetJustifyH("CENTER")
-    hint:SetMaxLines(1)
-end
-
-local function SetDetailHint(hint, text)
-    hint:SetFontObject(GameFontHighlight)
-    hint:SetText(text)
-    if hint:GetUnboundedStringWidth() > addon.QuestPanelWidth - 26 then
-        hint:SetFontObject(GameFontHighlightSmall)
-    end
-end
-
 local function CreateDetailScroll(parent)
     if ScrollUtil and ScrollUtil.InitScrollFrameWithScrollBar then
         local ok, bar = pcall(CreateFrame, "EventFrame", nil, parent, "MinimalScrollBar")
@@ -402,6 +468,7 @@ local function CreateDetailScroll(parent)
             bar:SetPoint("TOPLEFT", frame, "TOPRIGHT", 8, -2)
             bar:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", 8, 2)
             if pcall(ScrollUtil.InitScrollFrameWithScrollBar, frame, bar) then
+                addon.EnableJournalBack(frame)
                 frame:EnableMouseWheel(true)
                 if frame.SetPanExtent then frame:SetPanExtent(36) end
                 bar:Hide()
@@ -414,7 +481,9 @@ local function CreateDetailScroll(parent)
             bar:Hide()
         end
     end
-    return CreateFrame("ScrollFrame", nil, parent, "UIPanelScrollFrameTemplate")
+    local frame = CreateFrame("ScrollFrame", nil, parent, "UIPanelScrollFrameTemplate")
+    addon.EnableJournalBack(frame)
+    return frame
 end
 
 local scroll, scrollBar = CreateDetailScroll(card)
@@ -586,6 +655,7 @@ local function InlineItemStats(item, questId)
     return #lines > 0 and table.concat(lines, "\n") or loading and "Loading item stats…" or "View full item details"
 end
 
+local rewardPriceHeight = 20
 local function CreateRewardInspection()
     local view = CreateFrame("Frame", nil, card)
     view:SetAllPoints()
@@ -595,15 +665,14 @@ local function CreateRewardInspection()
     local heading = view:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     heading:SetPoint("LEFT", icon, "RIGHT", 10, 0)
     local price = view:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    price:SetPoint("BOTTOMLEFT", 20, 36)
+    price:SetPoint("BOTTOMLEFT", 20, detailBottom)
     price:SetTextColor(1, 0.82, 0.45)
     local compareHint = view:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     compareHint:SetPoint("TOPRIGHT", -33, -29)
-    compareHint:SetText("Hold Shift to compare")
 
     local pane, bar = CreateDetailScroll(view)
     pane:SetPoint("TOPLEFT", 20, -rewardTop)
-    pane:SetPoint("BOTTOMRIGHT", -33, detailBottom)
+    pane:SetPoint("BOTTOMRIGHT", -33, detailBottom + rewardPriceHeight)
     local body = CreateFrame("Frame", nil, pane)
     body:SetSize(detailContentWidth, 1)
     pane:SetScrollChild(body)
@@ -611,6 +680,14 @@ local function CreateRewardInspection()
         view = view, icon = icon, heading = heading, price = price, compareHint = compareHint,
         pane = pane, bar = bar, body = body, lines = {},
     }
+end
+
+local function FitRewardInspection(inspection)
+    inspection.price:SetPoint("BOTTOMLEFT", 20, detailBottom)
+    inspection.pane:SetPoint("BOTTOMRIGHT", -33, detailBottom + rewardPriceHeight)
+    card:FitToHeight(rewardTop + inspection.body:GetHeight() + detailBottom + rewardPriceHeight + 4, rewardTop)
+    inspection.pane:UpdateScrollChildRect()
+    if inspection.bar then inspection.bar:SetShown(inspection.pane:GetVerticalScrollRange() > 0) end
 end
 
 local function CopyTooltipText(target, source)
@@ -738,13 +815,17 @@ local function ShowReward(row)
         local canCompare = type(comparison) == "table" and comparison.item ~= nil
         inspection.shiftDown = IsShiftKeyDown()
         inspection.compareHint:SetShown(canCompare and not inspection.shiftDown)
+        if canCompare and not inspection.shiftDown then
+            local shiftButton = GetCVar("GamePadEmulateShift")
+            local prompt = shiftButton and IsBindingForGamePad(shiftButton)
+                and addon.ControlPrompt(shiftButton, shiftButton, "to compare")
+            inspection.compareHint:SetText("Hold " .. (prompt or "Shift to compare"))
+        end
         if canCompare and inspection.shiftDown then AddRewardComparison(tip, reward, comparison) end
         RenderRewardText(inspection, tip, item)
         tip:ClearLines()
         tip:Hide()
-        card:FitToHeight(rewardTop + inspection.body:GetHeight() + detailBottom + 4, rewardTop)
-        inspection.pane:UpdateScrollChildRect()
-        if inspection.bar then inspection.bar:SetShown(inspection.pane:GetVerticalScrollRange() > 0) end
+        FitRewardInspection(inspection)
         card:UpdateKeyHint()
     else
         if hasVendorPrice then
@@ -805,7 +886,7 @@ local function ClassIcon(class)
     return ("|TInterface\\Icons\\ClassIcon_%s:17:17|t"):format(class)
 end
 
-local function ClassRequirements(mask, includeNames)
+function addon.GetQuestClassRequirements(mask, includeNames)
     if not mask or mask == 0 then return end
     local classes = {}
     for id, class in ipairs(foreverClasses) do
@@ -875,6 +956,8 @@ local function AddRow(index, y, text, style, icon, key, reward, quest, descripti
         row.progress:SetWordWrap(false)
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.bg = row:CreateTexture(nil, "BACKGROUND")
+        row:RegisterForClicks("LeftButtonUp")
+        addon.EnableJournalBack(row)
         row:SetScript("OnClick", function(self)
             if not card.inspectedKey and (self.reward or self.quest) then
                 if card.boss and self.reward and self ~= card.focused then
@@ -909,6 +992,7 @@ local function AddRow(index, y, text, style, icon, key, reward, quest, descripti
     row.bg:ClearAllPoints()
     row.bg:SetPoint("TOPLEFT", row, "TOPLEFT", prerequisite and 18 or 0, 0)
     row.bg:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0)
+    local filterRow = quest and quest.dungeonFilter
     local showIcon = tile and (not prerequisite or icon ~= nil)
     local dungeon = quest and quest.dungeon
     local boss = quest and quest.boss
@@ -942,7 +1026,8 @@ local function AddRow(index, y, text, style, icon, key, reward, quest, descripti
     local minLevel = grouped and not prerequisite and (quest.dungeonObjective or quest).minLevel
     local stepPosition = grouped and not prerequisite and quest.stepPosition
     local showMinLevel = minLevel and minLevel > 0
-    local reserve = dungeon and 90 or boss and 68 or stepPosition and 82 or showMinLevel and 67 or 0
+    local reserve = dungeon and 90 or boss and 68 or stepPosition and 82 or showMinLevel and 67
+        or filterRow and 45 or 0
     row.text:ClearAllPoints()
     row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset, prerequisite and -4 or tile and -7 or 0)
     row.text:SetWidth(width - reserve)
@@ -966,18 +1051,25 @@ local function AddRow(index, y, text, style, icon, key, reward, quest, descripti
     row.text:SetText(text)
     row:Show()
     local height = math.ceil(row.text:GetStringHeight())
-    row.levels:SetShown(dungeon ~= nil or not not showMinLevel)
+    row.levels:SetShown(not not (dungeon or showMinLevel or quest and quest.filterState))
     row.progress:SetShown(not not (dungeon or boss or stepPosition))
     row.description:SetShown(not not (dungeon or boss or (grouped and not prerequisite) or description and reward))
     if row.stats then row.stats:Hide() end
     row.expandedHeight = nil
-    if dungeon then
+    if quest and quest.filterState then
+        row.levels:SetText(quest.filterState)
+        if quest.filterState == "On" then
+            row.levels:SetTextColor(0.48, 0.90, 0.55)
+        else
+            row.levels:SetTextColor(0.77, 0.72, 0.65)
+        end
+    elseif dungeon then
         row.description:ClearAllPoints()
         row.description:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -3)
         row.description:SetWidth(width - 90)
         row.description:SetJustifyH("LEFT")
         row.description:SetTextColor(0.79, 0.67, 0.48)
-        row.description:SetText(dungeon.zone .. "  ·  " .. dungeon.encounters .. " encounters")
+        row.description:SetText(dungeon.zone)
         row.levels:SetTextColor(DungeonLevelColor(dungeon))
         row.levels:SetText(dungeon.levels)
         row.progress:SetText(DungeonProgressText(quest, true))
@@ -1060,10 +1152,45 @@ local function BossSummary(boss)
     return table.concat(facts, "  ·  ")
 end
 
+local dungeonFilterOptions = {
+    {"low", "Hide low-level dungeons", "torch"},
+    {"high", "Hide high-level dungeons", "key"},
+    {"completed", "Hide completed dungeons", "spent"},
+    {"empty", "Hide dungeons with no quests", "empty"},
+}
+
+local function GetDungeonFilters()
+    local settings = QuestieControllerDetailsSettings
+    return type(settings) == "table" and type(settings.dungeonFilters) == "table" and settings.dungeonFilters or nil
+end
+
+function card:GetDungeonFilterCount()
+    local filters, count = GetDungeonFilters(), 0
+    if filters then
+        for _, option in ipairs(dungeonFilterOptions) do
+            if filters[option[1]] then count = count + 1 end
+        end
+    end
+    return count
+end
+
+local function DungeonListEntry(dungeon, filters, level)
+    if filters and level and level > 0 then
+        if filters.low and dungeon.high and level > dungeon.high then return end
+        if filters.high and dungeon.low and level < dungeon.low then return end
+    end
+    local completed, total, inLog = addon.GetDungeonQuestProgress(dungeon)
+    if filters and total then
+        if filters.empty and total == 0 then return end
+        if filters.completed and total > 0 and completed == total and (inLog or 0) == 0 then return end
+    end
+    return {dungeon = dungeon, completed = completed, total = total, inLog = inLog}
+end
+
 function card:Refresh(resetScroll, restoredPosition, revealSelection)
     local id = self.questId
     -- Reflow quest text only while its scroll content is visible.
-    if not (id or self.chain or self.dungeons or self.lootDungeon or self.trackShelf)
+    if not (id or self.chain or self.dungeons or self.lootDungeon or self.trackShelf or self.dungeonFilterMenu)
         or not self:IsShown() or self.inspectedKey then return end
     self.refreshing = true
     content:Show()
@@ -1074,8 +1201,11 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         and (restoredPosition ~= nil
             or (focused.y >= position and focused.y + focused:GetHeight() <= position + scroll:GetHeight()))
     local y, index = 0, 0
+    local lastExpandedStep
     local settings = QuestieControllerDetailsSettings
     local hideCompleted = self.dungeon and type(settings) == "table" and settings.hideCompletedDungeonQuests == true
+    local tracking = self.dungeon and addon.GetDungeonTrackingInfo and addon.GetDungeonTrackingInfo(self.dungeon)
+    self.dungeonTracking = tracking
     wipe(focusRows)
     local function Add(text, style, icon, key, reward, nextQuest, description)
         index = index + 1
@@ -1083,7 +1213,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
     end
     local function AddChainStep(step, style, entry, tracked)
         local text = step.grouped and step.text or step.text .. "\n" .. step.detail
-        local classIcons = ClassRequirements(step.requiredClasses)
+        local classIcons = addon.GetQuestClassRequirements(step.requiredClasses)
         if classIcons then text = text .. "  " .. classIcons end
         if step.pickupDungeon then text = text .. dungeonPickupIcon end
         if step.objectiveDungeon and (not self.dungeon or step.objectiveDungeon ~= self.dungeon.name) then
@@ -1102,6 +1232,18 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             local target = addon.GetChainTrackTarget(self.chain, step)
             if target and addon.GetChainTracking(target.key) then
                 summary = "Tracked  ·  " .. summary
+            end
+        end
+        if tracking and tracking.active then
+            local objective = step.dungeonObjective
+            if objective and tracking.quests[objective.id] then
+                summary = (summary or "") .. "\n|cff8adfffIn Questie · " .. objective.name .. "|r"
+            elseif tracking.quests[step.id] then
+                if style == "quest" and step.grouped then
+                    summary = (summary or "") .. "\n|cff8adfffIn Questie|r"
+                else
+                    text = text .. "  |cff8adfffIn Questie|r"
+                end
             end
         end
         local key = tracked and (tracked.key .. ":" .. step.id) or ChainFocusKey(step.id, entry and entry.id)
@@ -1172,11 +1314,28 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
                 y = y + 6
             end
         end
+    elseif self.dungeonFilterMenu then
+        zone:SetText("")
+        local filters = GetDungeonFilters()
+        for _, option in ipairs(dungeonFilterOptions) do
+            local key, label = option[1], option[2]
+            Add(label, "quest", addon.GetJournalIcon(option[3]), "dungeonFilter:" .. key, nil, {
+                dungeonFilter = key, filterState = filters and filters[key] and "On" or "Off",
+            })
+        end
+        if self:GetDungeonFilterCount() > 0 then
+            Add("Clear all filters", "quest", addon.GetJournalIcon("restore"), "dungeonFilter:clear", nil,
+                {dungeonFilter = "clear"})
+        end
     elseif self.dungeons then
+        local filters = self.filterDungeonList and GetDungeonFilters()
+        local level = filters and UnitLevel and UnitLevel("player")
         for _, dungeon in ipairs(self.dungeons) do
-            local completed, total, inLog = addon.GetDungeonQuestProgress(dungeon)
-            Add(dungeon.name, "quest", dungeonTexture, "dungeon:" .. dungeon.id,
-                nil, {dungeon = dungeon, completed = completed, total = total, inLog = inLog})
+            local entry = DungeonListEntry(dungeon, filters, level)
+            if entry then Add(dungeon.name, "quest", dungeonTexture, "dungeon:" .. dungeon.id, nil, entry) end
+        end
+        if index == 0 then
+            Add("No dungeons match your filters.")
         end
     elseif self.chain then
         local steps, _, groups = addon.GetDungeonChainSteps(self.chain)
@@ -1199,6 +1358,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
                         expandedQuest = quest.id
                         for _, step in ipairs(quest.prerequisites) do
                             AddChainStep(step, "prerequisite", quest)
+                            lastExpandedStep = rows[index]
                         end
                         y = y + 6
                     end
@@ -1239,7 +1399,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         end
         if objectiveNote then Add(objectiveNote) end
         if preview then
-            local requiredClasses, classCount = ClassRequirements(preview.requiredClasses, true)
+            local requiredClasses, classCount = addon.GetQuestClassRequirements(preview.requiredClasses, true)
             if requiredClasses then
                 Add(classCount == 1 and "Required class" or "Required classes", "heading")
                 Add(requiredClasses)
@@ -1316,16 +1476,24 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             end
         end
     end
-    if (resetScroll or self.trackShelf) and not selected
-        and (self.trackShelf or scroll:GetVerticalScrollRange() == 0) then
-        selected = focusRows[1]
+    if not selected then
+        if self.dungeonFilterMenu or (self.filterDungeonList and (self.focusKey or resetScroll)) then
+            selected = focusRows[1]
+            revealSelection = true
+        elseif self.trackShelf or (resetScroll and scroll:GetVerticalScrollRange() == 0) then
+            selected = focusRows[1]
+        end
     end
     if selected and selected.reward and selected.key ~= self.focusKey then
         self.focusKey = selected.key
         return self:Refresh(resetScroll, restoredPosition, true)
     end
-    if selected and (keepVisible or revealSelection or resetScroll and self.boss) then self:ScrollToRow(selected) end
     self:SelectRow(selected)
+    if selected and (keepVisible or revealSelection or resetScroll and self.boss) then
+        local lastStep = revealSelection and lastExpandedStep
+            and selected.key == ChainFocusKey(self.expandedQuest) and lastExpandedStep
+        self:ScrollToRow(selected, lastStep)
+    end
     self.refreshing = false
     if not resetScroll then
         self:ClearFocusOutsideView(scroll:GetVerticalScroll())
@@ -1337,47 +1505,74 @@ function card:UpdateKeyHint()
     local inspecting = self.inspectedKey ~= nil
     if not inspecting then HideRewardInspection() end
     nameText:SetShown(not inspecting)
-    zone:SetShown(not inspecting and not (self.dungeons or self.dungeon))
+    zone:SetShown(not inspecting and not (self.dungeons or self.dungeon or self.dungeonFilterMenu))
     zone:SetPoint("TOPLEFT", 20, self.lootDungeon and -49 or -58)
     zone:SetWidth(self.boss and 270 or self.lootDungeon and detailContentWidth or 238)
     bossMeta:SetShown(not inspecting and self.lootDungeon ~= nil)
     bossMeta:SetPoint("TOPRIGHT", self.boss and -103 or -34, -64)
     bossRule:SetShown(not inspecting and self.lootDungeon ~= nil)
-    dragHeader:SetShown(not inspecting and not not (self.dungeons or self.dungeon or self.lootDungeon or self.trackShelf))
-    local dungeonEntry = self.dungeons and self.focused and self.focused.quest
-        or (self.dungeons and focusRows[1] and focusRows[1].quest)
-    local dungeon = self.dungeon or dungeonEntry and dungeonEntry.dungeon
-    local showBosses = not inspecting and self:GetBossDungeon() ~= nil
-    bossToggle:SetShown(showBosses)
+    dragHeader:SetShown(not inspecting and not self.anchorToPreview
+        and not not (self.dungeons or self.dungeon or self.lootDungeon or self.trackShelf or self.dungeonFilterMenu))
+    local dungeon = not inspecting and self.dungeon
+    local tracking = not inspecting and self.dungeonTracking
     bossHeaderPortrait:SetShown(not inspecting and self.boss ~= nil)
-    nameText:SetPoint("TOPRIGHT", showBosses and -112 or self.boss and -103 or -34, -16)
+    nameText:SetPoint("TOPRIGHT", self.boss and -103 or -34, -16)
     dungeonSummary:SetShown(dungeon ~= nil)
+    dungeonTrackingText:SetShown(not not tracking)
+    if tracking then
+        if tracking.active then
+            local label = tracking.hidden and "Questie hidden" or "Questie filter active"
+            dungeonTrackingText:SetText(("%s  ·  %d/%d tracked"):format(label, tracking.tracked, tracking.eligible))
+            dungeonTrackingText:SetTextColor(0.54, 0.87, 1)
+        else
+            local message = "No dungeon quests in your log"
+            if tracking.eligible > 0 then
+                local noun = tracking.eligible == 1 and "quest" or "quests"
+                message = tracking.action and ("%d dungeon %s in your log"):format(tracking.eligible, noun)
+                    or "Questie Tracker is disabled"
+            end
+            dungeonTrackingText:SetText(message)
+            dungeonTrackingText:SetTextColor(0.85, 0.73, 0.52)
+        end
+    end
     if dungeon then
         dungeonLevels:SetText(dungeon.levels)
         dungeonLevels:SetTextColor(DungeonLevelColor(dungeon))
         dungeonZone:SetText(dungeon.zone)
         dungeonEncounters:SetText(tostring(dungeon.encounters))
         dungeonFaction:SetText(dungeon.faction)
-        local progress = self.dungeon and self.dungeonProgress or dungeonEntry
+        local progress = self.dungeonProgress
         dungeonQuestCount:SetText(progress and DungeonProgressText(progress) or "Unverified")
     end
     content:SetShown(not inspecting)
     scroll:SetShown(not inspecting)
     if scrollBar then scrollBar:SetShown(not inspecting and scroll:GetVerticalScrollRange() > 0) end
-    local destination = not (self.chain or self.dungeons or self.lootDungeon or self.trackShelf) and self.hasQuestText
-        and (self.showQuestText and "Objectives" or "Quest text")
-    textToggle:SetText(destination or "")
-    textToggle:SetShown(not not destination and not inspecting)
-    textToggle:SetEnabled(not not destination and not inspecting)
+    local destination = not (self.chain or self.dungeons or self.lootDungeon or self.trackShelf or self.dungeonFilterMenu)
+        and self.hasQuestText
+        and (self.showQuestText and "Show quest objectives" or "Read quest text")
     if self.hint then
         local row = self.focused
-        local action = row and (row.reward and "Inspect item" or row.quest and (row.quest.boss and "View loot" or "Open quest"))
+        local action = row and (row.reward and (self.boss and "Inspect loot item" or "Inspect reward")
+            or row.quest and (row.quest.boss and "View boss loot" or "Quest Details"))
         local pane = inspecting and rewardInspection.pane or scroll
         local hasChoices = inspecting and #rewardInspection.rewards > 1 or not inspecting and #focusRows > 0
-        local navigation, actions = self.hint(action, inspecting, destination,
+        local prompts = self.hint(action, inspecting, destination,
             pane:GetVerticalScrollRange() > 0, hasChoices)
-        SetDetailHint(navigationHint, navigation)
-        SetDetailHint(keyHint, actions)
+        local bottom = detailFooter:SetPrompts(prompts, addon.QuestPanelWidth, self.dungeon and 2 or nil) + 10
+        if bottom ~= detailBottom then
+            detailBottom = bottom
+            local refreshing = self.refreshing
+            self.refreshing = true
+            scroll:SetPoint("BOTTOMRIGHT", -33, detailBottom)
+            if inspecting then
+                FitRewardInspection(rewardInspection)
+            else
+                self:FitToContent()
+                scroll:UpdateScrollChildRect()
+                if scrollBar then scrollBar:SetShown(scroll:GetVerticalScrollRange() > 0) end
+            end
+            self.refreshing = refreshing
+        end
     end
 end
 
@@ -1396,7 +1591,6 @@ function card:SelectRow(row, revealSelection, restoredPosition)
         self:Refresh(false, restoredPosition, revealSelection)
         return
     end
-    if revealSelection and row then self:ScrollToRow(row) end
     for _, tile in ipairs(rows) do
         if tile == row then
             tile.bg:SetColorTexture(0.45, 0.30, 0.12, 0.72)
@@ -1410,6 +1604,7 @@ function card:SelectRow(row, revealSelection, restoredPosition)
         end
     end
     self:UpdateKeyHint()
+    if revealSelection and row then self:ScrollToRow(row) end
 end
 
 function card:SetScroll(position)
@@ -1421,7 +1616,7 @@ function card:ClearFocusOutsideView(top)
     local bottom = top + scroll:GetHeight()
     if self.inspectedKey or self.boss then return end
     if row and row.y < bottom and row.y + row:GetHeight() > top then return end
-    if self.dungeons or self.lootDungeon or self.trackShelf then
+    if self.dungeons or self.lootDungeon or self.trackShelf or self.dungeonFilterMenu then
         local step = row and row.y >= bottom and -1 or 1
         local first, last = 1, #focusRows
         if step < 0 then first, last = last, first end
@@ -1457,10 +1652,15 @@ function card:ScrollBy(step)
     return scroll:GetVerticalScroll() ~= position
 end
 
-function card:ScrollToRow(row)
+function card:ScrollToRow(row, lastStep)
     local top, height = scroll:GetVerticalScroll(), scroll:GetHeight()
     local bottom = row.y + row:GetHeight()
-    if row:GetHeight() > height or row.y < top then
+    if lastStep then
+        -- Reveal the chain after the footer has resized. Keep its header visible
+        -- and start at the header when the full chain is taller than the viewport.
+        local chainBottom = lastStep.y + lastStep:GetHeight()
+        self:SetScroll(math.min(row.y, math.max(top, chainBottom - height)))
+    elseif row:GetHeight() > height or row.y < top then
         self:SetScroll(row.y)
     elseif bottom > top + height then
         self:SetScroll(bottom - height)
@@ -1526,26 +1726,6 @@ function card:MoveDungeonPage(direction)
     end
 end
 
-function card:JumpToDungeonForLevel()
-    local level = UnitLevel and UnitLevel("player")
-    if not (self.dungeons and level and level > 0) then return end
-    local best, distance, midpointDistance
-    for _, row in ipairs(focusRows) do
-        if row.quest.total and row.quest.total > 0 then
-            local dungeon = row.quest.dungeon
-            local outside = math.max(dungeon.low - level, level - dungeon.high, 0)
-            local midpoint = math.abs(level - (dungeon.low + dungeon.high) / 2)
-            if not distance or outside < distance or (outside == distance and midpoint < midpointDistance) then
-                best, distance, midpointDistance = row, outside, midpoint
-            end
-        end
-    end
-    if best then
-        self:SelectRow(best)
-        self:ScrollToRow(best)
-    end
-end
-
 function card:BrowseVertically(step)
     if self.inspectedKey then
         local pane = rewardInspection.pane
@@ -1571,6 +1751,8 @@ function card:LoadQuest(id, name, previous)
     self.chain = previous and previous.chain
     self.expandedQuest = previous and previous.expandedQuest
     self.dungeons = previous and previous.dungeons
+    self.filterDungeonList = previous and previous.filterDungeonList
+    self.dungeonFilterMenu = previous and previous.dungeonFilterMenu
     self.dungeon = previous and previous.dungeon
     self.lootDungeon = previous and previous.lootDungeon
     self.boss = previous and previous.boss
@@ -1578,14 +1760,14 @@ function card:LoadQuest(id, name, previous)
     self.trackShelf = previous and previous.trackShelf
     self.questRoute = previous and previous.questRoute
     self.questChainRoot = previous and previous.questChainRoot
-    self.dungeonBrowser = self.dungeons or self.dungeon or self.lootDungeon or self.trackShelf
+    self.dungeonBrowser = self.dungeons or self.dungeon or self.lootDungeon or self.trackShelf or self.dungeonFilterMenu
         or self.chain and self.chain.faction or self.history[1] and self.history[1].dungeons
     AnchorCard(self)
     self.showQuestText = previous and previous.showQuestText
     if not previous then self.showQuestText = not self:GetQuestChain() end
     self.focusKey = previous and previous.focus
     self.pending = false
-    if not (self.chain or self.dungeons or self.lootDungeon or self.trackShelf) then
+    if not (self.chain or self.dungeons or self.lootDungeon or self.trackShelf or self.dungeonFilterMenu) then
         self.followUps, self.noFollowUps = addon.GetFollowUps(id)
         self.loaded = Read(rewardDataAvailable, id) == true
         self.pending = not self.loaded and log.RequestLoadQuestByID ~= nil
@@ -1628,21 +1810,24 @@ function card:FitToHeight(desired, top)
             room = math.min(room, (anchorTop * self.preview:GetEffectiveScale() - rootBottom * rootScale) / scale - 12)
         end
     end
-    self:SetHeight(math.min(desired, math.max(top + detailBottom + 16, room)))
+    local minimum = top + detailBottom + 16 + (self.inspectedKey and rewardPriceHeight or 0)
+    self:SetHeight(math.min(desired, math.max(minimum, room)))
 end
 
 function card:FitToContent()
-    local top = (self.dungeons or self.dungeon) and dungeonListTop or self.lootDungeon and 108 or detailTop
+    local top = self.dungeons and dungeonListTop or self.dungeon and dungeonSummaryTop
+        or self.lootDungeon and 108 or self.dungeonFilterMenu and 48 or detailTop
     scroll:SetPoint("TOPLEFT", 20, -top)
-    local desired = math.max(368, content:GetHeight() + top + detailBottom + 4)
+    local desired = content:GetHeight() + top + detailBottom + 4
+    if not self.dungeons and (not self.dungeon or #focusRows > 0) then desired = math.max(368, desired) end
     local cap = (self.dungeons or self.lootDungeon and not self.boss) and dungeonListHeight
         or (self.dungeon or self.boss or self.trackShelf or self.chain and self.chain.faction) and dungeonQuestHeight
     self:FitToHeight(cap and math.min(cap, desired) or desired, top)
 end
 
-function card:Open(id, name, preview, alignLeft, hint, state, movePreview)
+function card:Open(id, name, preview, alignLeft, hint, state, movePreview, anchorToPreview)
     self.history, self.hint, self.alignLeft = state and state.history or {}, hint, alignLeft
-    self.preview, self.movePreview = preview, movePreview
+    self.preview, self.movePreview, self.anchorToPreview = preview, movePreview, anchorToPreview
     self:LoadQuest(id, name, state)
 end
 
@@ -1652,6 +1837,7 @@ local function CaptureNavigation(self)
         and (row.style == "prerequisite" and self.expandedQuest or row.quest.id)
     return {
         id = self.questId, name = self.questName, dungeons = self.dungeons,
+        filterDungeonList = self.filterDungeonList, dungeonFilterMenu = self.dungeonFilterMenu,
         focus = self.focusKey, scroll = scroll:GetVerticalScroll(), showQuestText = self.showQuestText, chain = self.chain,
         expandedQuest = self.expandedQuest, dungeon = self.dungeon, chainRoot = chainRoot,
         lootDungeon = self.lootDungeon, boss = self.boss, bossIndex = self.bossIndex,
@@ -1671,6 +1857,12 @@ local function RestoreNavigation(self, index)
     for i = #self.history, index, -1 do self.history[i] = nil end
     self:LoadQuest(previous.id, previous.name, previous)
     return true
+end
+
+function card:OpenDungeonFilters()
+    if not self.filterDungeonList then return end
+    self.history[#self.history + 1] = CaptureNavigation(self)
+    self:LoadQuest(nil, "Dungeon filters", {dungeonFilterMenu = true, focus = "dungeonFilter:low", scroll = 0})
 end
 
 function card:OpenQuestChain()
@@ -1697,8 +1889,7 @@ function card:OpenQuestChain()
 end
 
 function card:GetBossDungeon()
-    local row = self.focused
-    local dungeon = self.dungeon or self.dungeons and row and row.quest and row.quest.dungeon
+    local dungeon = self.dungeon
     if dungeon and addon.ForeverDungeonLoot[dungeon.id] then return dungeon end
 end
 
@@ -1714,20 +1905,6 @@ function addon.GetRaidAttunementView()
     if not route then return end
     local root = route.entries[1]
     return {id = root, name = route.name, chain = route, expandedQuest = root, focus = ChainFocusKey(root), scroll = 0}
-end
-
-function card:OpenRaidAttunement()
-    if InCombatLockdown() then return end
-    local view = addon.GetRaidAttunementView()
-    if not view then return end
-    self.history[#self.history + 1] = CaptureNavigation(self)
-    self:LoadQuest(view.id, view.name, view)
-end
-
-function card:OpenTrackedChains()
-    if InCombatLockdown() then return end
-    self.history[#self.history + 1] = CaptureNavigation(self)
-    self:LoadQuest(nil, "Tracked chains", {trackShelf = "tracked", scroll = 0})
 end
 
 function card:SwitchTrackedChains(direction)
@@ -1765,6 +1942,20 @@ local function LoadBossLoot(self, index)
         focus = first and "loot:" .. first, scroll = 0})
 end
 
+local function AdjacentDungeon(dungeons, current, direction, filtered)
+    local filters = filtered and GetDungeonFilters()
+    local level = filters and UnitLevel and UnitLevel("player")
+    for index, dungeon in ipairs(dungeons) do
+        if dungeon.id == current.id then
+            for nextIndex = index + direction, direction > 0 and #dungeons or 1, direction do
+                local candidate = dungeons[nextIndex]
+                if not filters or DungeonListEntry(candidate, filters, level) then return candidate end
+            end
+            return
+        end
+    end
+end
+
 function card:BrowseBossPages(direction)
     local dungeon = self.lootDungeon
     if not dungeon or self.inspectedKey then return end
@@ -1778,16 +1969,10 @@ function card:BrowseBossPages(direction)
         end
         return
     end
-    local dungeons = addon.GetDungeonCatalogue()
-    for index, entry in ipairs(dungeons) do
-        if entry.id == dungeon.id then
-            local nextDungeon = dungeons[index + direction]
-            if nextDungeon and addon.ForeverDungeonLoot[nextDungeon.id] then
-                if parent.dungeons then parent.focus = "dungeon:" .. nextDungeon.id end
-                self:LoadQuest(nil, nextDungeon.name .. " · Bosses", {lootDungeon = nextDungeon, focus = "boss:1", scroll = 0})
-            end
-            return
-        end
+    local nextDungeon = AdjacentDungeon(addon.GetDungeonCatalogue(), dungeon, direction, parent.filterDungeonList)
+    if nextDungeon and addon.ForeverDungeonLoot[nextDungeon.id] then
+        if parent.dungeons then parent.focus = "dungeon:" .. nextDungeon.id end
+        self:LoadQuest(nil, nextDungeon.name .. " · Bosses", {lootDungeon = nextDungeon, focus = "boss:1", scroll = 0})
     end
 end
 
@@ -1817,13 +2002,19 @@ function card:JumpToChainStep()
     if self.focused then self:ScrollToRow(self.focused) end
 end
 
-local function LoadDungeon(self, dungeon)
+function addon.GetDungeonQuestView(dungeon)
     local route = addon.GetDungeonRoute(dungeon)
     local _, selected, groups = addon.GetDungeonChainSteps(route)
     if groups then selected = groups.quests[1] and groups.quests[1].id end
-    self:LoadQuest(selected, route.name, {
-        chain = route, dungeon = dungeon, focus = selected and "chain:" .. selected, scroll = 0,
-    })
+    return {
+        id = selected, name = route.name, chain = route, dungeon = dungeon,
+        focus = selected and "chain:" .. selected, scroll = 0,
+    }
+end
+
+local function LoadDungeon(self, dungeon)
+    local view = addon.GetDungeonQuestView(dungeon)
+    self:LoadQuest(view.id, view.name, view)
 end
 
 function card:OpenCurrentDungeon()
@@ -1844,24 +2035,33 @@ function card:OpenCurrentDungeon()
 end
 
 function card:BrowseDungeons(direction)
+    if not self.dungeon then return end
     local parent = self.history and self.history[#self.history]
-    local dungeons = parent and parent.dungeons
-    if not (self.dungeon and dungeons) then return end
-    for index, dungeon in ipairs(dungeons) do
-        if dungeon == self.dungeon then
-            local nextDungeon = dungeons[index + direction]
-            if nextDungeon then
-                parent.focus = "dungeon:" .. nextDungeon.id
-                LoadDungeon(self, nextDungeon)
-            end
-            return
-        end
+    local dungeons = parent and parent.dungeons or addon.GetDungeonCatalogue()
+    local nextDungeon = AdjacentDungeon(dungeons, self.dungeon, direction, parent and parent.filterDungeonList)
+    if nextDungeon then
+        if parent and parent.dungeons then parent.focus = "dungeon:" .. nextDungeon.id end
+        LoadDungeon(self, nextDungeon)
     end
 end
 
 function card:Activate(openDetails)
     local row = self.focused
     if self.inspectedKey or not row then return end
+    if self.dungeonFilterMenu then
+        local key = row.quest.dungeonFilter
+        if type(QuestieControllerDetailsSettings) ~= "table" then QuestieControllerDetailsSettings = {} end
+        local settings = QuestieControllerDetailsSettings
+        if key == "clear" then
+            settings.dungeonFilters = nil
+        else
+            local filters = GetDungeonFilters() or {}
+            filters[key] = not filters[key] or nil
+            settings.dungeonFilters = filters
+        end
+        self:Refresh()
+        return
+    end
     if self:CanExpandQuest(row) and not openDetails then
         local id = row.quest.id
         self.expandedQuest = self.expandedQuest ~= id and id or nil
@@ -1923,8 +2123,10 @@ local function ResetQuestDetails(self)
     self.rewardHoverX, self.rewardHoverY = nil, nil
     self.inspectedKey, self.itemRequested, self.focused, self.history = nil, nil, nil, nil
     self.chain, self.dungeons, self.expandedQuest = nil, nil, nil
+    self.filterDungeonList, self.dungeonFilterMenu = nil, nil
     self.dungeon, self.dungeonProgress, self.dungeonBrowser, self.preview = nil, nil, nil, nil
-    self.movePreview = nil
+    self.dungeonTracking = nil
+    self.movePreview, self.anchorToPreview = nil, nil
     self.lootDungeon, self.boss, self.bossIndex = nil, nil, nil
     self.trackShelf, self.questRoute, self.questChainRoot = nil, nil, nil
     HideReward()
