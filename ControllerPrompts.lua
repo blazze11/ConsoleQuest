@@ -1,5 +1,92 @@
 local _, addon = ...
 
+local colors = {
+    heading = {1, 0.85, 0.61},
+    secondary = {0.85, 0.73, 0.52},
+    muted = {0.77, 0.72, 0.65},
+    completed = {0.35, 0.88, 0.44},
+    locked = {1, 0.42, 0.40},
+    active = {0.54, 0.87, 1},
+    ready = {1, 0.82, 0.45},
+    warning = {1, 0.53, 0.30},
+}
+local colorCodes = {}
+for name, color in pairs(colors) do
+    colorCodes[name] = ("|cff%02x%02x%02x"):format(
+        math.floor(color[1] * 255 + 0.5), math.floor(color[2] * 255 + 0.5), math.floor(color[3] * 255 + 0.5))
+end
+addon.JournalColors = colors
+addon.JournalColorCodes = colorCodes
+
+local defaultCardAtlas, selectedCardAtlas = "friends-card-default", "friends-card-selected"
+local hasJournalCardAtlases = C_Texture and C_Texture.GetAtlasInfo
+    and C_Texture.GetAtlasInfo(defaultCardAtlas) and C_Texture.GetAtlasInfo(selectedCardAtlas)
+
+function addon.CreateJournalSelection(row, bounds)
+    local fill = row:CreateTexture(nil, "BACKGROUND", nil, 1)
+    fill:SetAllPoints(bounds or row)
+    fill:Hide()
+    row.selectionFill = fill
+    if bounds and hasJournalCardAtlases then
+        bounds:SetAtlas(defaultCardAtlas)
+        fill:SetAtlas(selectedCardAtlas)
+        bounds:SetVertexColor(1, 0.81, 0.62)
+        fill:SetVertexColor(1, 0.90, 0.72)
+        row.usesJournalCard = true
+        return
+    end
+    fill:SetColorTexture(1, 1, 1)
+    fill:SetGradient("HORIZONTAL",
+        CreateColor(0.36, 0.20, 0.10, 0.97), CreateColor(0.20, 0.10, 0.055, 0.9))
+    local edge = row:CreateTexture(nil, "BACKGROUND", nil, 2)
+    edge:SetPoint("TOPLEFT", bounds or row, "TOPLEFT")
+    edge:SetPoint("BOTTOMLEFT", bounds or row, "BOTTOMLEFT")
+    edge:SetWidth(3)
+    edge:SetColorTexture(0.96, 0.72, 0.35, 1)
+    edge:Hide()
+    row.selectionEdge = edge
+end
+
+function addon.SetJournalSelected(row, selected)
+    row.selectionFill:SetShown(selected)
+    if row.selectionEdge then row.selectionEdge:SetShown(selected) end
+end
+
+local mouseX, mouseY, hoverDriver
+function addon.RememberJournalPointer()
+    mouseX, mouseY = GetCursorPosition()
+end
+
+local function UpdateJournalHover(driver)
+    local row = driver.row
+    if not row:IsVisible() or not row:IsMouseOver() then
+        driver:Hide()
+        return
+    end
+    if InCombatLockdown() then return end
+    local x, y = GetCursorPosition()
+    -- Controller scrolling and reward reflow can bring a new row under a stationary mouse.
+    if x == mouseX and y == mouseY then return end
+    mouseX, mouseY = x, y
+    driver.selectRow(row)
+end
+
+function addon.HookJournalRowHover(row, selectRow)
+    if not hoverDriver then
+        hoverDriver = CreateFrame("Frame")
+        hoverDriver:Hide()
+        hoverDriver:SetScript("OnUpdate", UpdateJournalHover)
+    end
+    row:HookScript("OnEnter", function(self)
+        hoverDriver.row, hoverDriver.selectRow = self, selectRow
+        hoverDriver:Show()
+        UpdateJournalHover(hoverDriver)
+    end)
+    row:HookScript("OnLeave", function(self)
+        if hoverDriver.row == self then hoverDriver:Hide() end
+    end)
+end
+
 local glyphSize = 19
 local combinedDpadSize = 27
 local directionPairs = {
@@ -101,15 +188,27 @@ local minGlyphWidth = 2 * glyphSize
 local glyphGap = 5
 local compactLabelWidth = 72
 
-local labelGlowTexture = "Interface\\PaperDollInfoFrame\\UI-Character-Tab-Highlight-yellow"
-
 local function Measure(measure, text)
     measure:SetText(text)
     return math.ceil(measure:GetUnboundedStringWidth())
 end
 
+local function MeasureReserve(measure, reserve, size)
+    if not reserve then return 0 end
+    if type(reserve) == "string" then
+        measure:SetText(reserve)
+        return size(measure)
+    end
+    local largest = 0
+    for _, label in ipairs(reserve) do
+        measure:SetText(label)
+        largest = math.max(largest, size(measure))
+    end
+    return largest
+end
+
 -- Prompts use {button, fallback, label} with optional disabled, reserve and order fields.
--- reserve is a longer alternative label that keeps a prompt's position as its text changes.
+-- reserve is an alternative label or list of labels that the slot must be able to fit.
 -- By default the grid fits up to four columns. Grouped footers start a new row for each control group.
 function addon.CreatePromptFooter(parent, inset, divider, activate)
     local footer = CreateFrame("Frame", nil, parent)
@@ -137,14 +236,14 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
             return a.index < b.index
         end)
 
-        local glyphs, labelWidths = {}, {}
+        local glyphs = {}
         local glyphWidth, widestLabel = minGlyphWidth, 0
         for i, prompt in ipairs(prompts) do
             glyphs[i] = PromptGlyph(prompt[1], prompt[2])
             glyphWidth = math.max(glyphWidth, Measure(measure, glyphs[i]))
-            labelWidths[i] = Measure(measure, prompt[3])
-            widestLabel = math.max(widestLabel, labelWidths[i])
-            if prompt.reserve then widestLabel = math.max(widestLabel, Measure(measure, prompt.reserve)) end
+            widestLabel = math.max(widestLabel, Measure(measure, prompt[3]))
+            local reserveWidth = MeasureReserve(measure, prompt.reserve, measure.GetUnboundedStringWidth)
+            widestLabel = math.max(widestLabel, math.ceil(reserveWidth))
         end
         local naturalWidth = glyphWidth + glyphGap + widestLabel
         local fittingColumns = math.floor((width + gap) / (naturalWidth + gap))
@@ -178,18 +277,11 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
                 slots[i] = slot
                 if button then
                     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-                    local glow = button:CreateTexture(nil, "ARTWORK")
-                    glow:SetTexture(labelGlowTexture)
-                    glow:SetBlendMode("ADD")
-                    glow:SetAlpha(0.75)
-                    glow:SetPoint("LEFT", slot.label, "LEFT", -4, 0)
-                    glow:Hide()
-                    slot.glow = glow
                     button:SetScript("OnEnter", function()
-                        slot.glow:SetShown(slot.key ~= nil)
+                        if slot.key then slot.label:SetTextColor(unpack(colors.heading)) end
                     end)
                     button:SetScript("OnLeave", function()
-                        slot.glow:Hide()
+                        slot.label:SetTextColor(1, 1, 1)
                     end)
                     button:SetScript("OnClick", function(_, mouseButton)
                         if mouseButton == "RightButton" then
@@ -216,7 +308,6 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
             if slot.button then
                 slot.key = not prompt.disabled and prompt[1] or nil
                 slot.button:EnableMouseWheel(directionPairs[slot.key] ~= nil)
-                slot.glow:SetSize(math.min(labelWidth, labelWidths[i]) + 8, labelHeight + 6)
             end
             local group = groupByControl and math.floor(prompt.position / 10)
             if not row or row.group ~= group or #row == columnCount then
@@ -225,10 +316,7 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
             end
             row[#row + 1] = slot
             local height = math.max(labelHeight, slot.glyph:GetStringHeight())
-            if prompt.reserve then
-                measure:SetText(prompt.reserve)
-                height = math.max(height, measure:GetStringHeight())
-            end
+            height = math.max(height, MeasureReserve(measure, prompt.reserve, measure.GetStringHeight))
             row.height = math.max(row.height, math.ceil(height) + 6)
         end
         for i = #prompts + 1, #slots do
@@ -263,7 +351,11 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
         if activate then
             for i = 1, #prompts do
                 local slot = slots[i]
-                slot.glow:SetShown(slot.key ~= nil and slot.button:IsMouseOver())
+                if slot.key and slot.button:IsMouseOver() then
+                    slot.label:SetTextColor(unpack(colors.heading))
+                else
+                    slot.label:SetTextColor(1, 1, 1)
+                end
             end
         end
         return y + bottomPadding

@@ -1,9 +1,10 @@
 local _, addon = ...
 local details = addon.QuestDetails
+local colors, colorCodes = addon.JournalColors, addon.JournalColorCodes
 
 BINDING_HEADER_QUESTIE_CONTROLLER_DETAILS = "Questie Controller Details"
 BINDING_NAME_QUESTIE_CONTROLLER_TRACKER = "Manage Questie Tracker"
-BINDING_NAME_QUESTIE_CONTROLLER_SHOW_QUEST_ON_MAP = "Show Quest on Map"
+BINDING_NAME_QUESTIE_CONTROLLER_JOURNAL = "Open Field Journal"
 
 local tracker = QuestieLoader:ImportModule("QuestieTracker")
 local trackerMenu = QuestieLoader:ImportModule("TrackerMenu")
@@ -17,8 +18,8 @@ local mapEligibility = QuestieLoader:ImportModule("TrackerMapEligibility")
 local distance = QuestieLoader:ImportModule("DistanceUtils")
 local zones = QuestieLoader:ImportModule("ZoneDB")
 local questCache = QuestieLoader:ImportModule("QuestLogCache")
-local questieQuest = QuestieLoader:ImportModule("QuestieQuest")
-local showOnMapBinding = "QUESTIE_CONTROLLER_SHOW_QUEST_ON_MAP"
+local toggleQuestNotes = QuestieLoader:ImportModule("MapIconVisibility").ToggleQuestNotes
+    or QuestieLoader:ImportModule("QuestieQuest").ToggleQuestNotes
 
 local sorts = {
     {"byZone", "Zone"},
@@ -38,35 +39,49 @@ panel:Hide()
 
 local chrome = CreateFrame("Frame", nil, panel, "BackdropTemplate")
 chrome:SetAllPoints()
-local previewRule = addon.StyleQuestPanel(chrome, 47, 65)
+local previewRule = addon.StyleQuestPanel(chrome, 58, 65)
 local previewFooter = addon.CreateJournalFooter(chrome, 17, previewRule)
 
-local title = chrome:CreateFontString(nil, "ARTWORK", QuestFont_Huge and "QuestFont_Huge" or "GameFontNormalLarge")
-title:SetPoint("TOP", 0, -10)
-title:SetTextColor(1, 0.85, 0.61)
+local title = chrome:CreateFontString(nil, "ARTWORK", addon.JournalTitleFont)
+local headerInset, titleTop, titleGap = 18, 12, 8
+title:SetPoint("TOPLEFT", headerInset, -titleTop)
+title:SetWidth(panelWidth - 162)
+title:SetJustifyH("LEFT")
+title:SetMaxLines(1)
+title:SetTextColor(unpack(colors.heading))
+local sortLabel = chrome:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+sortLabel:SetPoint("TOPRIGHT", -34, -16)
+sortLabel:SetWidth(104)
+sortLabel:SetJustifyH("RIGHT")
+sortLabel:SetMaxLines(1)
+sortLabel:SetTextColor(unpack(colors.secondary))
 local selection = chrome:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-selection:SetPoint("TOP", title, "BOTTOM", 0, -6)
-selection:SetWidth(panelWidth - 32)
-selection:SetMaxLines(1)
-local previewTop, previewHeadingHeight, previewHeadingGap, previewSectionGap = 52, 16, 2, 8
+selection:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -titleGap)
+selection:SetWidth(panelWidth - 2 * headerInset)
+selection:SetJustifyH("LEFT")
+selection:SetJustifyV("TOP")
+selection:SetMaxLines(2)
+selection:SetSpacing(3)
+local previewHeadingGap, previewSectionGap = 4, 8
+local previewLineHeight = select(2, GameFontHighlight:GetFont()) + 4
+
 local function CreatePreviewSection(label, maxLines, previous)
-    local heading = chrome:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-    if previous then
-        heading:SetPoint("TOPLEFT", previous.body, "BOTTOMLEFT", 0, -previewSectionGap)
-    else
-        heading:SetPoint("TOPLEFT", 18, -previewTop)
-    end
-    heading:SetHeight(previewHeadingHeight)
+    local width = panelWidth - 2 * headerInset
+    local rule = addon.CreateQuestSectionDivider(chrome, width)
+    rule:SetPoint("TOPLEFT", previous and previous.body or selection, "BOTTOMLEFT", 0, -previewSectionGap)
+    local heading = chrome:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    heading:SetPoint("TOPLEFT", rule, "BOTTOMLEFT", 0, -previewSectionGap)
     heading:SetText(label)
-    heading:SetTextColor(1, 0.80, 0.51)
+    heading:SetTextColor(unpack(colors.heading))
 
     local body = chrome:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
     body:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -previewHeadingGap)
-    body:SetWidth(panelWidth - 36)
+    body:SetWidth(width)
     body:SetMaxLines(maxLines)
+    body:SetSpacing(3)
     body:SetJustifyH("LEFT")
     body:SetJustifyV("TOP")
-    return {heading = heading, body = body, maxHeight = maxLines * 16}
+    return {rule = rule, heading = heading, body = body, maxHeight = maxLines * previewLineHeight}
 end
 
 local previewZone = CreatePreviewSection("Zone", 1)
@@ -91,15 +106,8 @@ details:HookScript("OnHide", function()
 end)
 
 local highlight = CreateFrame("Frame", nil, UIParent)
-local fill = highlight:CreateTexture(nil, "BACKGROUND")
-fill:SetAllPoints()
-fill:SetColorTexture(1, 1, 1)
-fill:SetGradient("HORIZONTAL", CreateColor(0.21, 0.15, 0.07, 0.78), CreateColor(0.05, 0.04, 0.02, 0))
-local edge = highlight:CreateTexture(nil, "BORDER")
-edge:SetPoint("TOPLEFT", 0, 1)
-edge:SetPoint("BOTTOMLEFT", 0, -1)
-edge:SetWidth(2)
-edge:SetColorTexture(1, 0.78, 0.31, 0.9)
+addon.CreateJournalSelection(highlight)
+addon.SetJournalSelected(highlight, true)
 highlight:Hide()
 
 local entries, index, hidden, questCount = {}, 1, false, 0
@@ -113,13 +121,14 @@ local mapCenterRequest
 local actionReturn
 local OpenTracker, ShowControllerPanel
 local closeMapDetails
+local dungeonGroupSearch
 local leavingMapForAction
 local previewId, previewRequest
 local requestedPreviews = {}
 local displayedTrackerSort
 local questActions
 local focusedTrackerTitle
-local focusedTitleColor = "|cff8adfff"
+local focusedTitleColor = colorCodes.active
 
 local mainMenu, settingsMenu, ApplyTrackerSetting
 local settingsChoices = {
@@ -160,17 +169,6 @@ local function RestoreDungeonTracker()
     if restored and mainMenu:IsShown() then panel:Hide() end
 end
 
-local function GetTrackedQuestText()
-    if addon.IsQuestieReady() and tracker.started and tracker.GetNumTrackedQuests then
-        return ("%d tracked"):format(tracker.GetNumTrackedQuests())
-    end
-end
-
-local function GetTrackedChainText()
-    local count = addon.GetTrackedChainCount()
-    return count and ("%d tracked"):format(count)
-end
-
 local function GetCurrentDungeonName()
     local dungeon = addon.GetCurrentDungeon()
     return dungeon and dungeon.name
@@ -184,28 +182,27 @@ do
         local divider = addon.StyleQuestPanel(menu, 54, 41)
         local footer = addon.CreateJournalFooter(menu, 17, divider)
         addon.CreateQuestPanelCloseButton(menu, close)
-        local heading = menu:CreateFontString(nil, "ARTWORK",
-            QuestFont_Super_Huge and "QuestFont_Super_Huge" or "GameFontNormalLarge")
+        local heading = menu:CreateFontString(nil, "ARTWORK", addon.JournalTitleFont)
         heading:SetPoint("TOP", 0, -11)
-        heading:SetTextColor(1, 0.85, 0.61)
+        heading:SetTextColor(unpack(colors.heading))
         heading:SetText(title)
         local rows, visibleRows = {}, {}
         local selected = 1
 
         function menu:UpdateHint()
             local choice = visibleRows[selected].choice
-            local action = choice.action or "Open section"
+            local action = choice.action or "Open"
             if choice[3] then
                 local enabled = self:GetValue(choice[3])
-                action = enabled == nil and "Setting unavailable" or (enabled and "Turn setting off" or "Turn setting on")
+                action = enabled == nil and "Unavailable" or (enabled and "Turn off" or "Turn on")
             end
             local prompts = {
-                {"DIRPADVERTICAL", "↑↓", self == mainMenu and "Select section" or "Select setting"},
-                {"PAD1", "A", action, reserve = self == settingsMenu and "Setting unavailable" or nil},
+                {"DIRPADVERTICAL", "↑↓", "Select"},
+                {"PAD1", "A", action, reserve = self == settingsMenu and "Unavailable" or nil},
                 {"PAD2", "B", backLabel},
             }
             if self == mainMenu and addon.GetDungeonTrackingScope() then
-                prompts[#prompts + 1] = {"PADRTRIGGER", "RT", "Restore quest tracker"}
+                prompts[#prompts + 1] = {"PADRTRIGGER", "RT", "Restore tracker"}
             end
             local height = footer:SetPrompts(prompts, panelWidth)
             if self:IsShown() then panel:SetHeight(56 + #visibleRows * 36 + height) end
@@ -214,8 +211,7 @@ do
         function menu:MoveSelection(step)
             selected = (selected - 1 + step) % #visibleRows + 1
             for i, row in ipairs(visibleRows) do
-                row.selected:SetShown(i == selected)
-                row.selectionEdge:SetShown(i == selected)
+                addon.SetJournalSelected(row, i == selected)
             end
             self:UpdateHint()
         end
@@ -239,7 +235,7 @@ do
                     if row == previous then selected = index end
                     if choice[3] then
                         local enabled = self:GetValue(choice[3])
-                        value = enabled == nil and "Unavailable" or (enabled and "|cff89df9aOn|r" or "Off")
+                        value = enabled == nil and "Unavailable" or (enabled and colorCodes.completed .. "On|r" or "Off")
                     end
                     if row.value then row.value:SetText(value or "") end
                 end
@@ -251,30 +247,39 @@ do
             local row = CreateFrame("Button", nil, menu)
             row.choice = choice
             row:SetSize(panelWidth - 34, 32)
-            row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
             row:RegisterForClicks("LeftButtonUp")
             addon.EnableJournalBack(row)
             addon.StyleJournalChoice(row)
             row.icon = addon.CreateJournalChoiceIcon(row, 24)
-            row.icon:SetTexture(addon.GetJournalIcon(choice.icon))
+            addon.SetJournalIconTexture(row.icon, addon.GetJournalIcon(choice.icon))
             local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
             label:SetPoint("LEFT", 44, 0)
+            label:SetJustifyH("LEFT")
+            label:SetMaxLines(2)
             label:SetText(choice[1])
             if choice[3] or choice.value then
                 row.value = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
                 row.value:SetPoint("RIGHT", -14, 0)
+                row.value:SetJustifyH("RIGHT")
+                row.value:SetMaxLines(1)
+                row.value:SetWordWrap(false)
+                row.value:SetWidth(choice.value and (panelWidth - 62) * 0.50 or 76)
+                label:SetPoint("RIGHT", row.value, "LEFT", -8, 0)
                 if choice.value then
-                    row.value:SetWidth((panelWidth - 62) * 0.53)
-                    row.value:SetJustifyH("RIGHT")
-                    row.value:SetMaxLines(1)
-                    row.value:SetWordWrap(false)
-                    row.value:SetTextColor(0.90, 0.76, 0.56)
+                    row.value:SetTextColor(unpack(colors.secondary))
                 end
+            else
+                label:SetPoint("RIGHT", -14, 0)
             end
             row:SetScript("OnClick", function()
                 if not row:IsShown() then return end
                 menu:MoveSelection(row.index - selected)
                 menu:OpenSelection()
+            end)
+            addon.HookJournalRowHover(row, function()
+                if row.index ~= selected and visibleRows[row.index] == row then
+                    menu:MoveSelection(row.index - selected)
+                end
             end)
             rows[i] = row
         end
@@ -283,12 +288,14 @@ do
 
     mainMenu = CreatePanelMenu("Questie Field Journal", {
         {"Restore quest tracker", "restore", icon = "restore", value = addon.GetDungeonTrackingScope,
-            hideWhenEmpty = true, action = "Restore quest tracker"},
-        {"Questie Tracker", icon = "journal", value = GetTrackedQuestText},
+            hideWhenEmpty = true, action = "Restore tracker"},
+        {"Questie Tracker", icon = "journal"},
         {"Dungeon Quests", "dungeon", icon = "dungeon", value = GetCurrentDungeonName},
-        {"Tracked Chains", "chains", icon = "chain", value = GetTrackedChainText},
+        {"Tracked Chains", "chains", icon = "chain"},
+        {"Current Chains", "currentchains", icon = "chain"},
         {"Raid Attunements", "attunements", icon = "key"},
-        {"Settings", "settings", icon = "tools", action = "Open settings"},
+        {"Special Quests", "special", icon = "note"},
+        {"Settings", "settings", icon = "tools"},
     }, function(choice)
         if choice == "restore" then
             RestoreDungeonTracker()
@@ -297,10 +304,10 @@ do
         else
             OpenTracker(nil, choice, true)
         end
-    end, function() panel:Hide() end, "Close journal")
+    end, function() panel:Hide() end, "Close")
 
     settingsMenu = CreatePanelMenu("Settings", settingsChoices,
-        function(choice) ApplyTrackerSetting(choice) end, ShowMainMenu, "Back to journal")
+        function(choice) ApplyTrackerSetting(choice) end, ShowMainMenu, "Back")
 end
 
 function addon.RefreshDungeonTrackerMenu()
@@ -354,29 +361,34 @@ end
 local function RenderPreview(entry)
     local id = entry and entry.id
     local visible = id ~= nil
-    local footerHeight = previewFooter:GetHeight() + 17 + (followUps and 20 or 0)
     for _, section in ipairs(previewSections) do
+        section.rule:SetShown(visible)
         section.heading:SetShown(visible)
         section.body:SetShown(visible)
     end
     if id ~= previewId then
         previewId, previewRequest = id, nil
     end
+    selection:SetHeight(0)
+    local selectionHeight = math.min(2 * previewLineHeight, math.ceil(selection:GetStringHeight()))
+    selection:SetHeight(selectionHeight)
+    local height = titleTop + math.ceil(title:GetStringHeight()) + titleGap + selectionHeight
+        + previewFooter:GetHeight() + 17 + (followUps and 20 or 0)
     if not visible then
-        panel:SetHeight(previewTop + footerHeight)
+        panel:SetHeight(height)
         return
     end
 
     local zoneName, objectives, rewards, loaded = addon.GetQuestPreview(id)
     local text = {zoneName, objectives, rewards ~= "" and rewards or (loaded and "None reported" or "Unavailable")}
-    local height = previewTop + footerHeight
     for i, section in ipairs(previewSections) do
         local body = section.body
         body:SetHeight(0)
         body:SetText(text[i])
-        local bodyHeight = math.max(14, math.min(section.maxHeight, math.ceil(body:GetStringHeight())))
+        local bodyHeight = math.min(section.maxHeight, math.ceil(body:GetStringHeight()))
         body:SetHeight(bodyHeight)
-        height = height + previewHeadingHeight + previewHeadingGap + bodyHeight + previewSectionGap
+        height = height + 2 * previewSectionGap + section.rule:GetHeight() + math.ceil(section.heading:GetStringHeight())
+            + previewHeadingGap + bodyHeight
     end
     panel:SetHeight(height)
 
@@ -467,48 +479,42 @@ local function RefreshLegend(entry)
     followUpSource:SetShown(followUps ~= nil)
     if followUps then
         followUpSource:SetText("After " .. followUps.source)
-        if #followUps.quests > 1 then Add("DIRPADVERTICAL", "↑↓", "Select follow-up quest") end
+        if #followUps.quests > 1 then Add("DIRPADVERTICAL", "↑↓", "Select") end
         local back = followUps.backButton
-        Add(back, back == "PADDLEFT" and "←" or "→", "Back to tracker")
-        Add("PAD1", "A", "Quest Details")
-        Add("PAD2", "B", "Back to tracker")
+        Add(back, back == "PADDLEFT" and "←" or "→", "Back")
+        Add("PAD1", "A", "Details")
+        Add("PAD2", "B", "Back")
         previewFooter:SetPrompts(prompts, panelWidth)
         return
     end
 
-    if #entries > 1 then Add("DIRPADVERTICAL", "↑↓", hidden and "Select quest" or "Select quest or zone") end
-    if hidden then Add("PADDRIGHT", "→", "Tracked quests") else Add("PADDLEFT", "←", "Hidden quests") end
-    Add("PADLTRIGGER", "LT", "Tracked chains")
-    if GetTrackedFocusId() then Add("PADRTRIGGER", "RT", "Jump to focused quest") end
+    if #entries > 1 then Add("DIRPADVERTICAL", "↑↓", "Select") end
+    if hidden then Add("PADDRIGHT", "→", "Tracked Quests") else Add("PADDLEFT", "←", "Hidden Quests") end
+    Add("PADLTRIGGER", "LT", "Tracked Chains")
+    if GetTrackedFocusId() then Add("PADRTRIGGER", "RT", "Jump to focus") end
 
     local expander = GetExpansionButton(entry)
     if expander then
-        local label
-        if entry.zone then
-            label = expander.mode == 1 and "Collapse zone" or "Expand zone"
-        else
-            label = expander.mode == 1 and "Collapse objectives" or "Expand objectives"
-        end
-        Add("PADLSHOULDER", "LB", label)
+        Add("PADLSHOULDER", "LB", expander.mode == 1 and "Collapse" or "Expand")
     end
 
     if entry and entry.id then
         if #addon.GetFollowUps(entry.id) > 0 then
             if hidden then Add("PADDLEFT", "←", "Follow-up quests") else Add("PADDRIGHT", "→", "Follow-up quests") end
         end
-        if trackerMenu.GetMenuForQuest and data.ContainsQuest(entry.id) then Add("PADRSHOULDER", "RB", "Quest Actions") end
-        Add("PAD1", "A", "Quest Details")
+        if trackerMenu.GetMenuForQuest and data.ContainsQuest(entry.id) then Add("PADRSHOULDER", "RB", "Actions") end
+        Add("PAD1", "A", "Details")
         local focusTarget, focused = GetFocusTarget(entry.id)
-        if focusTarget then Add("PAD3", "X", focused and "Clear quest focus" or "Focus quest") end
+        if focusTarget then Add("PAD3", "X", focused and "Unfocus" or "Focus") end
     elseif entry and entry.zone and addon.GetDungeonCatalogue then
         Add("PAD3", "X", "Dungeon Quests")
     end
     if entry and entry.zone then
-        Add("PAD4", "Y", "Change quest sort")
+        Add("PAD4", "Y", "Sort")
     elseif CanChangePreviewVisibility(entry) then
-        Add("PAD4", "Y", hidden and "Show in tracker" or "Hide from tracker")
+        Add("PAD4", "Y", hidden and "Show" or "Hide")
     end
-    Add("PAD2", "B", panel.returnToMenu and "Back to journal" or "Close tracker")
+    Add("PAD2", "B", panel.returnToMenu and "Back" or "Close")
     previewFooter:SetPrompts(prompts, panelWidth)
 end
 
@@ -619,7 +625,7 @@ end
 
 local function QuestMapLabel(id)
     local map, _, _, turnIn = QuestMapDestination(id)
-    if map then return turnIn and "Show Turn-in on Map" or "Show Quest on Map", turnIn end
+    if map then return turnIn and "Show turn-in" or "Show on map", turnIn end
 end
 
 local function HasWowheadDialog()
@@ -651,45 +657,85 @@ local function DetailsActionQuestID()
     return quest.id
 end
 
+local function SelectedGuideStep()
+    local row = details.focused
+    return details.guideQuest or details.guide and row and row.quest and row.quest.guideStep
+end
+
+local function CanSetQuestWaypoint(point)
+    return point and addon.CanSetQuestWaypoint and addon.CanSetQuestWaypoint(point)
+end
+
 local function DetailsHint(action, inspecting, destination, canScroll, hasChoices)
     local prompts, back = {}, "Back"
-    local function Add(key, fallback, label)
-        prompts[#prompts + 1] = {key, fallback, label}
+    local backReserve
+    local function Add(key, fallback, label, disabled, reserve)
+        prompts[#prompts + 1] = {key, fallback, label, disabled = disabled, reserve = reserve}
+    end
+    local function AddDungeonTracking()
+        local tracking = details.dungeonTracking
+        local trackingAction = tracking and tracking.action
+        Add("PADRTRIGGER", "RT", trackingAction or "Track quests", not trackingAction, {"Track quests", "Restore tracker"})
     end
     if inspecting then
-        if hasChoices then Add("DIRPADHORIZONTAL", "←→", details.boss and "Browse loot items" or "Browse rewards") end
-        if canScroll then Add("DIRPADVERTICAL", "↑↓", "Scroll item details") end
-        back = details.boss and "Back to boss loot" or "Back to quest rewards"
+        if hasChoices then Add("DIRPADHORIZONTAL", "←→", "Browse") end
+        if canScroll then Add("DIRPADVERTICAL", "↑↓", "Scroll") end
     elseif details.lootDungeon then
-        if hasChoices then Add("DIRPADVERTICAL", "↑↓", details.boss and "Select loot item" or "Select boss") end
+        if hasChoices then Add("DIRPADVERTICAL", "↑↓", "Select") end
         Add("DIRPADHORIZONTAL", "←→", details.boss and "Change boss" or "Change dungeon")
+        if not details.boss then AddDungeonTracking() end
         if action then Add("PAD1", "A", action) end
-        back = details.boss and "Back to boss list" or "Back to dungeon quests"
+    elseif details.special then
+        local guide, step = details.guide, SelectedGuideStep()
+        Add("DIRPADVERTICAL", "↑↓", "Select", not hasChoices)
+        if details.special == "list" then
+            Add("PAD1", "A", "Open", not action)
+        else
+            Add("PADLSHOULDER", "LB", "Jump to step", not (guide and guide.current))
+            Add("PADRSHOULDER", "RB", "Actions", not (guide and (not guide.finished or addon.HasGuideTomTom())))
+            Add("PAD1", "A", step and step.manual and (step.state == "completed" and "Undo" or "Mark done")
+                or "Details", not step or step.manual and not step.canToggle, {"Details", "Undo", "Mark done"})
+            Add("PAD3", "X", "Show on map", not (step and step.point))
+        end
+    elseif details.prepareDungeon then
+        local row = details.focused
+        local step = row and row.quest.preparation
+        Add("DIRPADVERTICAL", "↑↓", "Select", not hasChoices)
+        Add("PAD1", "A", "Details", not step)
+        Add("PAD3", "X", "Set waypoint", not (step and CanSetQuestWaypoint(step.point)))
     elseif details.trackShelf then
         local hiddenChains = details.trackShelf == "hidden"
+        local currentChains = details.trackShelf == "current"
         local track = details:GetChainTrackTarget()
-        if hasChoices then Add("DIRPADVERTICAL", "↑↓", "Select chain or step") end
-        if hiddenChains then Add("PADDRIGHT", "→", "Tracked Chains") else Add("PADDLEFT", "←", "Hidden Chains") end
-        if track then
-            Add("PADRSHOULDER", "RB", "Quest Actions")
-            if track.group then
-                Add("PADLSHOULDER", "LB", track.saved.collapsed and "Expand Quest Chain" or "Collapse Quest Chain")
-                Add("PAD1", "A", "Quest Details")
-            end
-            local canFocus, focused = GetFocusTarget(DetailsActionQuestID())
-            if canFocus then Add("PAD3", "X", focused and "Clear quest focus" or "Focus quest") end
-            Add("PAD4", "Y", hiddenChains and "Show in Tracked Chains" or "Hide Quest Chain")
+        local group = track and (track.group or track.guide)
+        local id = DetailsActionQuestID()
+        local canFocus, focused = GetFocusTarget(id)
+        Add("DIRPADVERTICAL", "↑↓", "Select", not hasChoices)
+        if hiddenChains then
+            Add("PADDRIGHT", "→", "Tracked Chains")
+        elseif not currentChains then
+            Add("PADDLEFT", "←", "Hidden Chains")
+        end
+        Add("PADRSHOULDER", "RB", "Actions", not (track or CanOpenDetailsActions(id)))
+        Add("PADLSHOULDER", "LB", group and details:IsShelfChainExpanded(track) and "Collapse" or "Expand",
+            not group, {"Collapse", "Expand"})
+        Add("PAD1", "A", "Details", not group)
+        Add("PAD3", "X", focused and "Unfocus" or "Focus", not canFocus, {"Unfocus", "Focus"})
+        if currentChains then
+            Add("PAD4", "Y", track and addon.GetChainTracking(track.key) and "Untrack" or "Track",
+                not track, {"Track", "Untrack"})
+        else
+            Add("PAD4", "Y", hiddenChains and "Show" or "Hide", not track)
         end
     elseif details.dungeonFilterMenu then
-        Add("DIRPADVERTICAL", "↑↓", "Select filter")
+        Add("DIRPADVERTICAL", "↑↓", "Select")
         local row = details.focused
         if row then
             local filter = row.quest
-            local label = filter.dungeonFilter == "clear" and "Clear all filters"
-                or (filter.filterState == "On" and "Turn filter off" or "Turn filter on")
+            local label = filter.dungeonFilter == "clear" and "Clear all"
+                or (filter.filterState == "On" and "Turn off" or "Turn on")
             Add("PAD1", "A", label)
         end
-        back = "Back to dungeon list"
     elseif details.dungeons then
         if hasChoices then
             Add("DIRPADVERTICAL", "↑↓", "Select")
@@ -697,61 +743,61 @@ local function DetailsHint(action, inspecting, destination, canScroll, hasChoice
         end
         if action then Add("PAD1", "A", "Open") end
         if details.filterDungeonList then
+            if action and addon.OpenDungeonGroupBrowser then Add("PAD3", "X", "Looking for Group") end
             local count = details:GetDungeonFilterCount()
             Add("PAD4", "Y", count > 0 and ("Filters (%d)"):format(count) or "Filters")
         end
-        back = "Close"
     elseif details.chain then
         local row = details.focused
-        local bosses = details:GetBossDungeon()
         local dungeon = details.dungeon
-        if hasChoices then Add("DIRPADVERTICAL", "↑↓", dungeon and "Select quest or step" or "Select chain step") end
+        local quest = row and row.quest
+        local id = DetailsActionQuestID()
+        Add("DIRPADVERTICAL", "↑↓", "Select", not hasChoices)
         if dungeon then
             Add("DIRPADHORIZONTAL", "←→", "Change dungeon")
-            local tracking = details.dungeonTracking
-            if tracking and tracking.action then
-                Add("PADRTRIGGER", "RT", tracking.action)
-            end
+            AddDungeonTracking()
+            Add("PADLTRIGGER", "LT", "Bosses", not details:GetBossDungeon())
+            if addon.HasDungeonPreparation(dungeon) then Add("PADRSTICK", "R3", "Prepare") end
+            backReserve = {"Back", "Collapse"}
         end
-        if details:CanJumpToChainStep() then Add("PADLSHOULDER", "LB", "Jump to current step") end
-        if bosses then Add("PADLTRIGGER", "LT", "Dungeon Bosses") end
-        if row and row.quest then
-            Add("PADRSHOULDER", "RB", "Quest Actions")
-            if details:CanExpandQuest(row) then
-                local expanded = details.expandedQuest == row.quest.id
-                Add("PAD1", "A", expanded and "Collapse Quest Chain" or "Expand Quest Chain")
-                Add("PAD4", "Y", "Quest Details")
-            else
-                Add("PAD1", "A", "Quest Details")
-            end
-            local mapLabel = QuestMapLabel(DetailsActionQuestID())
-            if mapLabel then Add("PAD3", "X", mapLabel) end
+        Add("PADLSHOULDER", "LB", "Jump to step", not details:CanJumpToChainStep())
+        Add("PADRSHOULDER", "RB", "Actions",
+            not (quest and (CanOpenDetailsActions(id) or details:GetChainTrackTarget())))
+        local expandable = details:CanExpandQuest(row)
+        local primary = "Details"
+        if expandable then
+            primary = details.expandedQuest == quest.id and "Collapse" or "Expand"
         end
-        if dungeon and details.expandedQuest then back = "Collapse Quest Chain" end
+        local mapLabel = QuestMapLabel(id)
+        Add("PAD1", "A", primary, not quest, {"Details", "Collapse", "Expand"})
+        Add("PAD3", "X", mapLabel or "Show on map", not mapLabel, {"Show on map", "Show turn-in"})
+        Add("PAD4", "Y", "Details", not expandable)
+        if dungeon and details.expandedQuest then back = "Collapse" end
     else
         if canScroll and hasChoices then
-            Add("DIRPADVERTICAL", "↑↓", "Scroll or select entry")
-            Add("DIRPADHORIZONTAL", "←→", "Jump between entries")
+            Add("DIRPADVERTICAL", "↑↓", "Scroll / select")
+            Add("DIRPADHORIZONTAL", "←→", "Jump")
         elseif canScroll then
-            Add("DIRPADVERTICAL", "↑↓", "Scroll quest details")
+            Add("DIRPADVERTICAL", "↑↓", "Scroll")
         elseif hasChoices then
-            Add("DIRPADVERTICAL", "↑↓", "Select quest or reward")
+            Add("DIRPADVERTICAL", "↑↓", "Select")
         end
-        if CanOpenDetailsActions(details.questId) then Add("PADRSHOULDER", "RB", "Quest Actions") end
+        if CanOpenDetailsActions(details.questId) then Add("PADRSHOULDER", "RB", "Actions") end
         local route, _, existingChain = details:GetQuestChain()
-        if route then Add("PADLTRIGGER", "LT", existingChain and "Back to Quest Chain" or "Show Quest Chain") end
+        if route then Add("PADLTRIGGER", "LT", existingChain and "Back to chain" or "Show chain") end
         if action then Add("PAD1", "A", action) end
-        local mapLabel = QuestMapLabel(details.questId)
+        local mapLabel = details.guideQuest and "Show on map" or QuestMapLabel(details.questId)
         if mapLabel then Add("PAD3", "X", mapLabel) end
         if destination then Add("PAD4", "Y", destination) end
     end
-    Add("PAD2", "B", back)
+    Add("PAD2", "B", back, nil, backReserve)
     return prompts
 end
 
 local function OpenDetails(entry, state)
     if entry and (entry.id or state
-        and (state.dungeons or state.chain or state.lootDungeon or state.trackShelf or state.dungeonFilterMenu)) then
+        and (state.dungeons or state.chain or state.lootDungeon or state.trackShelf or state.dungeonFilterMenu
+            or state.special or state.prepareDungeon)) then
         FinishDrag()
         details:Open(entry.id, entry.text, panel, IsOnLeft(panel), DetailsHint, state,
             panel.returnToMenu and SetTrackerPanelPosition or nil, closeMapDetails ~= nil)
@@ -769,37 +815,48 @@ local function OpenDungeonCatalogue(skipAuto)
     if not skipAuto and Settings().autoSelectDungeon then details:OpenCurrentDungeon() end
 end
 
-local function Render()
-    local sort = sorts[GetSortIndex(not hidden and displayedTrackerSort or nil)]
-    title:SetText(followUps and "Follow-up quests"
-        or (hidden and "Hidden quests" or "Tracked quests") .. "   ·   Sort: " .. (sort and sort[2] or "Custom"))
-
+local function UpdateTrackerHighlight(reveal)
     highlight:Hide()
+    local entry = entries[index]
+    if not (chrome:IsShown() and entry and entry.line and entry.line:IsVisible())
+        or (followUps and entry.id ~= followUps.id) then return end
+    local line = entry.line
+    if reveal then ScrollTo(line) end
+    highlight:SetParent(line)
+    highlight:SetFrameLevel(line:GetFrameLevel())
+    highlight:ClearAllPoints()
+    highlight:SetPoint("TOPLEFT", line, "TOPLEFT", -4, 1)
+    highlight:SetPoint("BOTTOMRIGHT", line, "BOTTOMRIGHT", 0, -1)
+    highlight:Show()
+end
+
+chrome:HookScript("OnHide", function() highlight:Hide() end)
+chrome:HookScript("OnShow", function() UpdateTrackerHighlight() end)
+
+local function Render(reveal)
+    local sort = sorts[GetSortIndex(not hidden and displayedTrackerSort or nil)]
+    title:SetText(followUps and "Follow-up quests" or hidden and "Hidden quests" or "Tracked quests")
+    sortLabel:SetShown(not followUps)
+    if not followUps then sortLabel:SetText("Sort: " .. (sort and sort[2] or "Custom")) end
+
     local entry = entries[index]
     RefreshLegend(entry)
     if followUps then
         local quest = followUps.quests[followUps.position]
         local icon = addon.QuestStatusIconMarkup(addon.GetQuestListState(quest.id))
-        selection:SetText(("%d / %d    %s %s"):format(followUps.position, #followUps.quests, icon, quest.text))
+        local position = #followUps.quests > 1 and ("%d / %d    "):format(followUps.position, #followUps.quests) or ""
+        selection:SetText(position .. icon .. " " .. quest.text)
         RenderPreview(quest)
     elseif not entry then
         selection:SetText(hidden and "No hidden quests" or "No tracked quests")
         RenderPreview()
     else
-        selection:SetText(entry.questPosition and ("%d / %d    %s"):format(entry.questPosition, questCount, entry.text)
+        selection:SetText(entry.questPosition and questCount > 1 and ("%d / %d    %s"):format(entry.questPosition, questCount, entry.text)
             or entry.text)
         RenderPreview(entry)
     end
 
-    if entry and entry.line and (not followUps or entry.id == followUps.id) then
-        ScrollTo(entry.line)
-        highlight:SetParent(entry.line)
-        highlight:SetFrameLevel(entry.line:GetFrameLevel())
-        highlight:ClearAllPoints()
-        highlight:SetPoint("TOPLEFT", entry.line, "TOPLEFT", -4, 1)
-        highlight:SetPoint("BOTTOMRIGHT", entry.line, "BOTTOMRIGHT", 0, -1)
-        highlight:Show()
-    end
+    UpdateTrackerHighlight(reveal ~= false)
 end
 
 if InputDeviceIconSetManager and InputDeviceIconSetManager.RegisterActiveInputDeviceIconSetUpdatedCallback then
@@ -814,6 +871,30 @@ if InputDeviceIconSetManager and InputDeviceIconSetManager.RegisterActiveInputDe
             end
         end
     end)
+end
+
+local hookedTrackerLines = {}
+local function HookTrackerLine(line)
+    if hookedTrackerLines[line] then return end
+    hookedTrackerLines[line] = true
+    local function SelectLine()
+        if not chrome:IsVisible() or hidden or followUps or menuKey or showOnMapKey then return end
+        for i, entry in ipairs(entries) do
+            if entry.line == line then
+                if i ~= index and ((entry.zone and line.mode == "zone"
+                    and entry.key == "zone:" .. tostring(line.expandZone.zoneId))
+                    or (line.mode == "quest" and line.Quest and line.Quest.Id == entry.id)) then
+                    index = i
+                    Render(false)
+                end
+                return
+            end
+        end
+    end
+    addon.HookJournalRowHover(line, SelectLine)
+    for _, button in pairs({line.expandZone, line.expandQuest, line.questFocus}) do
+        addon.HookJournalRowHover(button, SelectLine)
+    end
 end
 
 local function Refresh(preferredKey, selectFirstQuest)
@@ -835,8 +916,10 @@ local function Refresh(preferredKey, selectFirstQuest)
         while line and line:IsVisible() do
             if line.mode == "quest" and line.Quest then
                 local id = line.Quest.Id
+                HookTrackerLine(line)
                 entries[#entries + 1] = {key = id, id = id, line = line, text = GetTrackerTitle(line)}
             elseif line.mode == "zone" and line.expandZone:IsShown() then
+                HookTrackerLine(line)
                 entries[#entries + 1] = {key = "zone:" .. tostring(line.expandZone.zoneId), line = line,
                     zone = true, text = line.label:GetText() or ""}
             end
@@ -978,7 +1061,7 @@ addon.ToggleQuestieFocus = ChangeFocus
 local progressSnapshots = {}
 local pendingAutoFocus, autoFocusScheduled
 local canAutoFocus = questCache and questCache.CheckForChanges and questCache.questLog_DO_NOT_MODIFY
-    and utils.FocusQuest and questieQuest and questieQuest.ToggleQuestNotes
+    and utils.FocusQuest and toggleQuestNotes
 
 function settingsMenu:GetValue(key)
     if key == "autoFocusOnProgress" and not canAutoFocus then return end
@@ -1043,7 +1126,7 @@ local function ScheduleAutoFocus()
         table.sort(candidates)
         for _, id in ipairs(candidates) do
             if IsTrackedQuest(id) and utils:FocusQuest(id) then
-                questieQuest.ToggleQuestNotes(false)
+                toggleQuestNotes(false)
                 tracker:Update()
                 return
             end
@@ -1115,16 +1198,6 @@ local function IsGameMenuInput(key)
         and (not clickAction or clickAction == "")
 end
 
-local function IsShowOnMapInput(key)
-    local chord = InputChord(key)
-    local action, clickAction = InputActions(chord)
-    if action == showOnMapBinding or clickAction == showOnMapBinding then return true end
-    if GetBindingKey then
-        local primary, secondary = GetBindingKey(showOnMapBinding)
-        return chord == primary or chord == secondary
-    end
-end
-
 local function CancelResume()
     resumeState, resumeTimer = nil, nil
 end
@@ -1185,6 +1258,7 @@ local function IsMapPoint(x, y)
 end
 
 local function GetMapPoint(request)
+    if request.point then return request.point.x, request.point.y end
     local spawn = request.spawn
     if spawn and type(spawn[1]) == "number" and type(spawn[2]) == "number" then
         local x, y = spawn[1] / 100, spawn[2] / 100
@@ -1200,6 +1274,20 @@ local function GetMapPoint(request)
     if C_QuestLog.GetNextWaypointForMap then
         local x, y = C_QuestLog.GetNextWaypointForMap(request.id, request.mapId)
         if IsMapPoint(x, y) then return x, y end
+    end
+end
+
+function addon.GetWorldMapQuestPoint(id)
+    local mapID, _, spawn = QuestMapDestination(id)
+    if mapID then
+        local x, y = GetMapPoint({id = id, mapId = mapID, spawn = spawn})
+        if x then return {mapID = mapID, x = x, y = y} end
+    end
+    local shownMapID = WorldMapFrame and WorldMapFrame:GetMapID()
+    if not (issecretvalue and issecretvalue(shownMapID)) and type(shownMapID) == "number"
+        and shownMapID > 0 and shownMapID ~= mapID then
+        local x, y = GetMapPoint({id = id, mapId = shownMapID})
+        if x then return {mapID = shownMapID, x = x, y = y} end
     end
 end
 
@@ -1235,23 +1323,20 @@ local function CenterOpenedMap(request)
         local enteredPan = addon.ShowQuestInMapPan and addon.ShowQuestInMapPan(request.id, api, u, v)
         if mapCenterRequest ~= request then return end
         mapCenterRequest = nil
-        if not enteredPan and u and v and api.ShowWorld(u, v) and addon.FollowCenteredQuestPin then
+        if not enteredPan and u and v and api.ShowWorld(u, v) and request.id and addon.FollowCenteredQuestPin then
             addon.FollowCenteredQuestPin(request.id, api, u, v)
         end
     end
     C_Timer.After(0, CenterWhenReady)
 end
 
-function QuestieControllerDetails_ShowQuestOnMap(questId)
-    if InCombatLockdown() or not panel:IsShown() then return end
-    local id = questId or SelectedQuestID()
-    if not id then return end
-    local mapId, quest, spawn = QuestMapDestination(id)
+local function OpenJournalMap(mapId, id, quest, spawn, step, guide)
     if not (mapId and compat.OpenWorldMap) then return end
+    local point = step and step.point
     if addon.CancelCenteredQuestPin then addon.CancelCenteredQuestPin() end
     local api = OpenMapAPI
     local request = api and api.IsStitched and api.WorldFromMap and api.ShowWorld
-        and {api = api, id = id, mapId = mapId, spawn = spawn}
+        and {api = api, id = id, mapId = mapId, spawn = spawn, point = point}
     mapCenterRequest = request
     if not compat.OpenWorldMap(mapId) then
         mapCenterRequest = nil
@@ -1275,9 +1360,23 @@ function QuestieControllerDetails_ShowQuestOnMap(questId)
             end)
         end
     end
+    if point then addon.DisplayGuideMapPoint(point, step, guide) end
     panel:Hide()
-    SelectQuestInMapLog(id)
+    if id then SelectQuestInMapLog(id) end
     if quest and utils.FlashFinisher then utils:FlashFinisher(quest) end
+end
+
+function QuestieControllerDetails_ShowQuestOnMap(questId)
+    if InCombatLockdown() or not panel:IsShown() then return end
+    local step = not questId and SelectedGuideStep()
+    if step and step.point then
+        local guide = details.guide or addon.GetSpecialGuide(details.specialQuest)
+        return OpenJournalMap(step.point.map, nil, nil, nil, step, guide)
+    end
+    local id = questId or SelectedQuestID()
+    if not id then return end
+    local mapId, quest, spawn = QuestMapDestination(id)
+    OpenJournalMap(mapId, id, quest, spawn)
 end
 
 local function CloseForGameMenu()
@@ -1351,7 +1450,7 @@ local function AddWowheadAction(options, id)
     end
 end
 
-local function GetQuestActions(quest)
+local function GetQuestActions(quest, hasWaypoint)
     local options = {}
     local capabilities = mapEligibility.GetCapabilities(quest)
     local original = capabilities.quest
@@ -1368,34 +1467,29 @@ local function GetQuestActions(quest)
         end
     end
 
-    if mappedQuest and TomTom and TomTom.AddWaypoint then
-        Add("addTomTomOptionForQuest", quest, "waypoint", "Set a TomTom waypoint for this quest.")
+    if not hasWaypoint and mappedQuest and TomTom and TomTom.AddWaypoint then
+        Add("addTomTomOptionForQuest", quest, "waypoint")
     end
     if turnIn then
         options[#options + 1] = {
             text = "Show Turn-in on Map",
-            description = "Open the map at the quest turn-in NPC.",
             icon = "turnIn",
             func = function() QuestieControllerDetails_ShowQuestOnMap(quest.Id) end,
         }
     elseif mappedQuest then
         if capabilities.canShowFinisher then
-            Add("addShowFinisherOnMapOption", original, "turnIn",
-                "Open the map at the quest turn-in NPC.", true, "Show Turn-in on Map")
+            Add("addShowFinisherOnMapOption", original, "turnIn", nil, true, "Show Turn-in on Map")
         elseif next(capabilities.objectives) then
-            Add("addShowQuestObjectivesOnMapOption", original, "dungeon",
-                "Open the map and show Questie's markers for this quest's objectives.",
-                true, "Show Questie Objectives on Map")
+            Add("addShowQuestObjectivesOnMapOption", original, "dungeon", nil, true, "Show Questie Objectives on Map")
         end
     end
     if original and (capabilities.canFocusQuest or original.HideIcons) then
         local showing = original.HideIcons
         Add("addShowHideQuestsOption", original, showing and "focus" or "conceal",
-            showing and "Restore Questie's map markers for this quest." or "Hide Questie's map markers for this quest.",
-            nil, showing and "Show Quest Map Icons" or "Hide Quest Map Icons")
+            nil, nil, showing and "Show Quest Map Icons" or "Hide Quest Map Icons")
     end
     if not IsNativeGamepadUI() then
-        Add("addShowInQuestLogOption", quest, "journal", "Open this quest in your in-game quest log.", true)
+        Add("addShowInQuestLogOption", quest, "journal", nil, true)
     end
     options[#options + 1] = {
         text = "Draft Quest Link in Chat",
@@ -1427,8 +1521,7 @@ local function GetQuestActions(quest)
     local tracked = tracker.IsTrackedByQuestie(quest.Id)
     options[#options + 1] = {
         text = tracked and "Hide Quest from Tracker" or "Show Quest in Tracker",
-        description = tracked and "Remove this quest from Questie's tracker. It stays in your quest log."
-            or "Put this quest back in Questie's tracker.",
+        description = tracked and "The quest stays in your quest log." or nil,
         icon = tracked and "conceal" or "focus",
         func = function() ChangeVisibility(quest.Id) end,
     }
@@ -1498,29 +1591,108 @@ local function SelectQuestAction(index)
     questActions.index = (index - 1) % #questActions.options + 1
     for i = 1, #questActions.options do
         local row = questActions.rows[i]
-        local selected = i == questActions.index
-        row.selected:SetShown(selected)
-        row.selectionEdge:SetShown(selected)
+        addon.SetJournalSelected(row, i == questActions.index)
     end
     ShowQuestActionDescription(questActions.index)
+end
+
+local function ShowQuestActions(entry, options, fromDetails, fromMap)
+    if #options == 0 then return end
+    FinishDrag()
+    if not questActions then
+        questActions = CreateFrame("Frame", nil, panel, "BackdropTemplate")
+        questActions:SetPoint("TOPLEFT", panel, "TOPLEFT")
+        questActions:SetFrameStrata("DIALOG")
+        questActions:SetClampedToScreen(true)
+        local divider = addon.StyleQuestPanel(questActions, 55, 40)
+        questActions.footer = addon.CreateJournalFooter(questActions, 17, divider)
+        addon.CreateQuestPanelCloseButton(questActions, CloseQuestActions)
+        local heading = questActions:CreateFontString(nil, "ARTWORK", addon.JournalTitleFont)
+        heading:SetPoint("TOP", 0, -9)
+        heading:SetTextColor(unpack(colors.heading))
+        heading:SetText("Quest actions")
+        questActions.nameText = questActions:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        questActions.nameText:SetPoint("TOP", heading, "BOTTOM", 0, -6)
+        questActions.nameText:SetWidth(panelWidth - 48)
+        questActions.nameText:SetMaxLines(1)
+        questActions.description = questActions:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        questActions.description:SetPoint("BOTTOMLEFT", divider, "TOPLEFT", 5, 6)
+        questActions.description:SetPoint("BOTTOMRIGHT", divider, "TOPRIGHT", -5, 6)
+        questActions.description:SetJustifyH("LEFT")
+        questActions.description:SetWordWrap(true)
+        questActions.description:SetMaxLines(2)
+        questActions.description:SetTextColor(unpack(colors.secondary))
+        questActions.rows = {}
+    end
+    questActions.questId = entry.id
+    questActions:ClearAllPoints()
+    questActions:SetPoint("TOPLEFT", fromDetails and details or panel, "TOPLEFT")
+    questActions.fromMap = fromMap
+    questActions.options = options
+    questActions.nameText:SetText(entry.text)
+    local footerHeight = questActions.footer:SetPrompts({
+        {"DIRPADVERTICAL", "↑↓", "Select"},
+        {"PAD1", "A", "Confirm"},
+        {"PAD2", "B", "Back"},
+    }, panelWidth)
+    for i, action in ipairs(questActions.options) do
+        local row = questActions.rows[i]
+        if not row then
+            row = CreateFrame("Button", nil, questActions)
+            row:SetPoint("TOPLEFT", 17, -58 - (i - 1) * 31)
+            row:SetSize(panelWidth - 34, 27)
+            row:RegisterForClicks("LeftButtonUp")
+            addon.EnableJournalBack(row)
+            addon.StyleJournalChoice(row)
+            row.icon = addon.CreateJournalChoiceIcon(row, 20)
+            row.label = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+            row.label:SetPoint("LEFT", 39, 0)
+            row:SetScript("OnClick", function() ActivateQuestAction(i) end)
+            addon.HookJournalRowHover(row, function()
+                if not questActions.pressed and i ~= questActions.index then SelectQuestAction(i) end
+            end)
+            questActions.rows[i] = row
+        end
+        addon.SetJournalIconTexture(row.icon, addon.GetJournalIcon(action.icon))
+        row.label:SetText(action.text)
+        row:Show()
+    end
+    for i = #questActions.options + 1, #questActions.rows do
+        questActions.rows[i]:Hide()
+    end
+    questActions:SetSize(panelWidth, 100 + #questActions.options * 31 + footerHeight)
+    SelectQuestAction(1)
+    if fromDetails then details:Suspend() end
+    chrome:Hide()
+    questActions:Show()
+    return true
 end
 
 local function OpenQuestActions(entry, fromDetails, fromMap)
     if not (entry and entry.id) then return end
     local options = {}
+    local waypoint = fromMap and entry.waypoint
+    local canSetWaypoint = CanSetQuestWaypoint(waypoint)
     local quest = trackerMenu.GetMenuForQuest and mapEligibility.GetCapabilities
         and data.ContainsQuest(entry.id) and data.GetQuest(entry.id)
     if quest then
-        options = GetQuestActions(quest)
+        options = GetQuestActions(quest, canSetWaypoint)
     elseif fromDetails or fromMap then
         AddWowheadAction(options, entry.id)
+    end
+    if canSetWaypoint then
+        table.insert(options, 1, {
+            text = "Set Waypoint",
+            icon = "waypoint",
+            allowOutsideLog = true,
+            func = function() addon.SetQuestWaypoint(waypoint, entry.text) end,
+        })
     end
     if fromDetails then
         local mapLabel, turnIn = QuestMapLabel(entry.id)
         if mapLabel and not (quest and turnIn) and (details.chain or turnIn) then
             table.insert(options, 1, {
-                text = mapLabel,
-                description = turnIn and "Open the map at the quest turn-in NPC." or "Open the map for this quest.",
+                text = turnIn and "Show Turn-in on Map" or "Show Quest on Map",
                 icon = "dungeon",
                 allowOutsideLog = true,
                 func = function() QuestieControllerDetails_ShowQuestOnMap(entry.id) end,
@@ -1538,7 +1710,7 @@ local function OpenQuestActions(entry, fromDetails, fromMap)
             }
         end
         local route = details.chain
-        local ids = not route.faction and addon.GetDungeonShareQuests(route)
+        local ids = not route.faction and route.area ~= "quest" and addon.GetDungeonShareQuests(route)
         if ids and #ids > 0 then
             options[#options + 1] = {
                 text = ("Share Dungeon Quests (%d)"):format(#ids),
@@ -1564,80 +1736,46 @@ local function OpenQuestActions(entry, fromDetails, fromMap)
             end,
         })
     end
-    if #options == 0 then return end
-    FinishDrag()
-    if not questActions then
-        questActions = CreateFrame("Frame", nil, panel, "BackdropTemplate")
-        questActions:SetPoint("TOPLEFT", panel, "TOPLEFT")
-        questActions:SetFrameStrata("DIALOG")
-        questActions:SetClampedToScreen(true)
-        local divider = addon.StyleQuestPanel(questActions, 55, 40)
-        questActions.footer = addon.CreateJournalFooter(questActions, 17, divider)
-        addon.CreateQuestPanelCloseButton(questActions, CloseQuestActions)
-        local heading = questActions:CreateFontString(nil, "ARTWORK",
-            QuestFont_Super_Huge and "QuestFont_Super_Huge" or "GameFontNormalLarge")
-        heading:SetPoint("TOP", 0, -9)
-        heading:SetTextColor(1, 0.85, 0.61)
-        heading:SetText("Quest actions")
-        questActions.nameText = questActions:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-        questActions.nameText:SetPoint("TOP", heading, "BOTTOM", 0, -6)
-        questActions.nameText:SetWidth(panelWidth - 48)
-        questActions.nameText:SetMaxLines(1)
-        questActions.description = questActions:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-        questActions.description:SetPoint("BOTTOMLEFT", divider, "TOPLEFT", 5, 6)
-        questActions.description:SetPoint("BOTTOMRIGHT", divider, "TOPRIGHT", -5, 6)
-        questActions.description:SetJustifyH("LEFT")
-        questActions.description:SetWordWrap(true)
-        questActions.description:SetMaxLines(2)
-        questActions.description:SetTextColor(0.94, 0.81, 0.63)
-        questActions.rows = {}
-    end
-    questActions.questId = entry.id
-    questActions:ClearAllPoints()
-    questActions:SetPoint("TOPLEFT", fromDetails and details or panel, "TOPLEFT")
-    questActions.fromMap = fromMap
-    questActions.options = options
-    questActions.nameText:SetText(entry.text)
-    local footerHeight = questActions.footer:SetPrompts({
-        {"DIRPADVERTICAL", "↑↓", "Select action"},
-        {"PAD1", "A", "Run Action"},
-        {"PAD2", "B", fromMap and "Back to map" or "Close actions"},
-    }, panelWidth)
-    for i, action in ipairs(questActions.options) do
-        local row = questActions.rows[i]
-        if not row then
-            row = CreateFrame("Button", nil, questActions)
-            row:SetPoint("TOPLEFT", 17, -58 - (i - 1) * 31)
-            row:SetSize(panelWidth - 34, 27)
-            row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
-            row:RegisterForClicks("LeftButtonUp")
-            addon.EnableJournalBack(row)
-            addon.StyleJournalChoice(row)
-            row.icon = addon.CreateJournalChoiceIcon(row, 20)
-            row.label = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-            row.label:SetPoint("LEFT", 39, 0)
-            row:SetScript("OnClick", function() ActivateQuestAction(i) end)
-            row:SetScript("OnEnter", function() ShowQuestActionDescription(i) end)
-            row:SetScript("OnLeave", function() ShowQuestActionDescription(questActions.index) end)
-            questActions.rows[i] = row
-        end
-        row.icon:SetTexture(addon.GetJournalIcon(action.icon))
-        row.label:SetText(action.text)
-        row:Show()
-    end
-    for i = #questActions.options + 1, #questActions.rows do
-        questActions.rows[i]:Hide()
-    end
-    questActions:SetSize(panelWidth, 100 + #questActions.options * 31 + footerHeight)
-    SelectQuestAction(1)
-    if fromDetails then details:Suspend() end
-    chrome:Hide()
-    questActions:Show()
-    return true
+    return ShowQuestActions(entry, options, fromDetails, fromMap)
 end
 
 local function OpenDetailsActions()
     if details.inspectedKey then return end
+    local track = details.trackShelf and details:GetChainTrackTarget()
+    local guide = details.guide or track and track.guide
+    if guide then
+        local row = details.focused
+        local step = row and row.quest and row.quest.guideStep or guide.current
+        local options = {}
+        local function Add(text, icon, description, func)
+            options[#options + 1] = {
+                text = text, icon = icon, description = description, func = func, allowOutsideLog = true,
+            }
+        end
+        if addon.HasGuideTomTom() then
+            if step and step.point then
+                Add("Set TomTom waypoint", "waypoint", step.point.label, function() addon.SetGuideWaypoint(step.point) end)
+            end
+            if guide.current then
+                local following = addon.FollowsGuideRoute(guide.key)
+                Add(following and "Stop following route" or "Follow Route", "waypoint",
+                    "Keep one TomTom waypoint on the next guide step.", function() addon.ToggleGuideRoute(guide.key) end)
+            end
+            if addon.HasGuideWaypoint() and not addon.FollowsGuideRoute(guide.key) then
+                Add("Remove guide waypoint", "waypoint", "Remove the waypoint set by this guide.",
+                    addon.ClearGuideWaypoint)
+            end
+        end
+        if not guide.finished then
+            local tracked = addon.GetChainTracking(guide.key)
+            Add(tracked and "Stop Tracking Quest Chain" or "Track Quest Chain", "chain",
+                "Manage this guide in Tracked Chains.", function()
+                    addon.UpdateChainTracking(guide.target, tracked and "untrack" or "track")
+                    details:Refresh()
+                end)
+        end
+        return ShowQuestActions({id = step and step.id, text = guide.label}, options, true)
+    end
     local id = DetailsActionQuestID()
     if not id then return end
     local name = id == details.questId and not details.chain and details.questName
@@ -1679,7 +1817,9 @@ panel:SetScript("OnGamePadButtonDown", function(self, button, fromFooter)
         CloseForCombat()
         return true
     end
+    addon.RememberJournalPointer()
     if button ~= "PADRTRIGGER" then pendingFocusJump = nil end
+    if button ~= "PAD3" then dungeonGroupSearch = nil end
     local menu = GetActiveMenu()
     self:SetPropagateKeyboardInput(false)
     if not fromFooter and IsGameMenuInput(button) then
@@ -1703,6 +1843,20 @@ panel:SetScript("OnGamePadButtonDown", function(self, button, fromFooter)
         elseif button == "PAD1" or button == "PAD2" then
             questActions.pressed = button
         end
+    elseif details:IsShown() and details.prepareDungeon then
+        if button == "PADDUP" or button == "PADDDOWN" then
+            details:MoveSelection(button == "PADDUP" and -1 or 1)
+        elseif button == "PAD1" then
+            details:Activate()
+        elseif button == "PAD3" then
+            local row = details.focused
+            local step = row and row.quest.preparation
+            if step and CanSetQuestWaypoint(step.point) then
+                addon.SetQuestWaypoint(step.point, step.text)
+            end
+        elseif button == "PAD2" then
+            closeOnRelease = true
+        end
     elseif details:IsShown() and details.dungeonFilterMenu then
         if button == "PADDUP" or button == "PADDDOWN" then
             details:MoveSelection(button == "PADDUP" and -1 or 1)
@@ -1718,24 +1872,26 @@ panel:SetScript("OnGamePadButtonDown", function(self, button, fromFooter)
             details:MoveDungeonPage(button == "PADDLEFT" and -1 or 1)
         elseif button == "PAD1" then
             details:Activate()
+        elseif button == "PAD3" and details.filterDungeonList and addon.OpenDungeonGroupBrowser then
+            local row = details.focused
+            dungeonGroupSearch = row and row.quest and row.quest.dungeon
         elseif button == "PAD4" and details.filterDungeonList then
             details:OpenDungeonFilters()
         elseif button == "PAD2" then
             closeOnRelease = true
         end
-    elseif button == "PADRTRIGGER" and details:IsShown() and details.dungeon
+    elseif button == "PADRTRIGGER" and details:IsShown() and details:GetSummaryDungeon()
         and not details.inspectedKey and details.dungeonTracking and details.dungeonTracking.action then
-        addon.ToggleDungeonTracking(details.dungeon)
-    elseif (not fromFooter and IsShowOnMapInput(button))
-        or (button == "PAD3" and details:IsShown() and not details.inspectedKey and not details.trackShelf
-        and QuestMapDestination(SelectedQuestID())) then
+        addon.ToggleDungeonTracking(details:GetSummaryDungeon())
+    elseif button == "PAD3" and details:IsShown() and not details.inspectedKey and not details.trackShelf
+        and (SelectedGuideStep() or QuestMapDestination(SelectedQuestID())) then
         StopDetailScroll()
         showOnMapKey = button
     elseif button == "PAD2" then
         StopDetailScroll()
         closeOnRelease = true
     elseif details:IsShown() then
-        if not details.inspectedKey and (details.chain or details.lootDungeon or details.trackShelf)
+        if not details.inspectedKey and (details.chain or details.lootDungeon or details.trackShelf or details.special)
             and (button == "PADDUP" or button == "PADDDOWN") then
             details:MoveSelection(button == "PADDUP" and -1 or 1)
         elseif button == "PADDUP" or button == "PADDDOWN" then
@@ -1744,6 +1900,8 @@ panel:SetScript("OnGamePadButtonDown", function(self, button, fromFooter)
             StopDetailScroll()
             if button == "PAD1" then
                 details:Activate()
+            elseif button == "PADRSTICK" then
+                details:OpenDungeonPreparation()
             elseif button == "PADLTRIGGER" then
                 if details:GetBossDungeon() then
                     details:OpenDungeonBosses()
@@ -1752,6 +1910,8 @@ panel:SetScript("OnGamePadButtonDown", function(self, button, fromFooter)
                 end
             elseif button == "PADLSHOULDER" and details.trackShelf then
                 details:ChangeTrackedChain("expansion")
+            elseif button == "PADLSHOULDER" and details.guide then
+                details:JumpToGuideStep()
             elseif button == "PADLSHOULDER" and details.chain then
                 details:JumpToChainStep()
             elseif button == "PADRSHOULDER" then
@@ -1855,6 +2015,8 @@ panel:SetScript("OnGamePadButtonUp", function(self, button)
     end
     local restore = button == "PADRTRIGGER" and restoreOnRelease
     if button == "PADRTRIGGER" then restoreOnRelease = nil end
+    local dungeon = button == "PAD3" and dungeonGroupSearch
+    if button == "PAD3" then dungeonGroupSearch = nil end
     self:SetPropagateKeyboardInput(false)
     if button == menuKey then
         CloseForGameMenu()
@@ -1868,6 +2030,13 @@ panel:SetScript("OnGamePadButtonUp", function(self, button)
     elseif button == showOnMapKey and not menuKey then
         showOnMapKey = nil
         QuestieControllerDetails_ShowQuestOnMap()
+    elseif dungeon and not menuKey and details:IsShown() and details.dungeons and details.filterDungeonList then
+        local row = details.focused
+        if row and row.quest and row.quest.dungeon == dungeon then
+            local opened, message = addon.OpenDungeonGroupBrowser(dungeon)
+            if opened then panel:Hide() end
+            if message then print("Questie Controller Details: " .. message) end
+        end
     elseif restore and not menuKey and not showOnMapKey and GetActiveMenu() == mainMenu then
         RestoreDungeonTracker()
     elseif not menuKey and not showOnMapKey and button == "PAD2" and closeOnRelease then
@@ -1895,11 +2064,6 @@ panel:SetScript("OnKeyDown", function(self, key)
         menuKey = key
         self:SetPropagateKeyboardInput(false)
         return false
-    elseif not menuKey and not GetActiveMenu() and not (questActions and questActions:IsShown()) and IsShowOnMapInput(key) then
-        StopDetailScroll()
-        showOnMapKey = key
-        self:SetPropagateKeyboardInput(false)
-        return false
     end
     self:SetPropagateKeyboardInput(true)
     return true
@@ -1910,15 +2074,9 @@ panel:SetScript("OnKeyUp", function(self, key)
         return true
     end
     local isMenu = key == menuKey
-    local isMap = key == showOnMapKey and not menuKey
-    self:SetPropagateKeyboardInput(not (isMenu or isMap))
-    if isMenu then
-        CloseForGameMenu()
-    elseif isMap then
-        showOnMapKey = nil
-        QuestieControllerDetails_ShowQuestOnMap()
-    end
-    return not (isMenu or isMap)
+    self:SetPropagateKeyboardInput(not isMenu)
+    if isMenu then CloseForGameMenu() end
+    return not isMenu
 end)
 
 panel:SetScript("OnHide", function(self)
@@ -1934,6 +2092,7 @@ panel:SetScript("OnHide", function(self)
     closeOnRelease, menuKey, showOnMapKey, followUps = false, nil, nil, nil
     restoreOnRelease = nil
     pendingFocusJump = nil
+    dungeonGroupSearch = nil
     previewId, previewRequest = nil, nil
     self.directJournal, self.returnToMenu = nil, nil
     if closeMapDetails then
@@ -1974,7 +2133,10 @@ ShowControllerPanel = function(map)
     panel:Show()
 end
 
-addon.CanOpenWorldMapQuestActions = CanOpenDetailsActions
+function addon.CanOpenWorldMapQuestActions(id, waypoint)
+    return CanOpenDetailsActions(id)
+        or (id and waypoint and addon.IsQuestieReady() and CanSetQuestWaypoint(waypoint))
+end
 
 local function CanOpenWorldMapPanel()
     return not InCombatLockdown() and addon.IsQuestieReady() and not panel:IsShown()
@@ -2002,18 +2164,21 @@ function addon.OpenWorldMapDungeonQuests(dungeons, onClose)
     return true
 end
 
-function addon.OpenWorldMapQuestDetails(id, name, onClose, fromPin, actions)
+function addon.OpenWorldMapQuestDetails(id, name, onClose, fromPin, actions, waypoint)
     if not (id and CanOpenWorldMapPanel()) then return end
     if not fromPin and not (data.ContainsQuest and data.ContainsQuest(id)) then return end
-    if actions and not CanOpenDetailsActions(id) then return end
+    if actions and not addon.CanOpenWorldMapQuestActions(id, waypoint) then return end
     if (issecretvalue and issecretvalue(name)) or type(name) ~= "string" or name == "" then
         local quest = data.GetQuest and data.GetQuest(id)
         name = (quest and quest.name)
             or (C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id))
-        if (issecretvalue and issecretvalue(name)) or type(name) ~= "string" or name == "" then return end
+        if (issecretvalue and issecretvalue(name)) or type(name) ~= "string" or name == "" then
+            if not (actions and waypoint) then return end
+            name = "Quest #" .. id
+        end
     end
     OpenWorldMapPanel(onClose)
-    local entry = {id = id, text = name}
+    local entry = {id = id, text = name, waypoint = waypoint}
     if actions then
         if not OpenQuestActions(entry, false, true) then
             panel:Hide()
@@ -2066,6 +2231,10 @@ OpenTracker = function(state, journal, returnToMenu)
             OpenDungeonCatalogue(true)
         elseif journal == "chains" then
             OpenDetails({text = "Tracked chains"}, {trackShelf = "tracked", scroll = 0})
+        elseif journal == "currentchains" then
+            OpenDetails({text = "Current Chains"}, {trackShelf = "current", scroll = 0})
+        elseif journal == "special" then
+            OpenDetails({text = "Special Quests"}, {special = "list", scroll = 0})
         elseif attunement then
             OpenDetails({id = attunement.id, text = attunement.name}, attunement)
         end
@@ -2129,6 +2298,12 @@ function QuestieControllerDetails_ToggleTracker()
     CancelResume()
     mapReturn = nil
     if panel:IsShown() then panel:Hide() else OpenTracker() end
+end
+
+function QuestieControllerDetails_ToggleJournal()
+    actionReturn, mapReturn = nil, nil
+    CancelResume()
+    if panel:IsShown() then panel:Hide() else ShowMainMenu() end
 end
 
 ApplyTrackerSetting = function(command, report)
@@ -2219,9 +2394,7 @@ SlashCmdList.QUESTIECONTROLLERTRACKER = function(message)
     end
     if ApplyTrackerSetting(command, true) then return end
     if command ~= "position" then
-        actionReturn, mapReturn = nil, nil
-        CancelResume()
-        if panel:IsShown() then panel:Hide() else ShowMainMenu() end
+        QuestieControllerDetails_ToggleJournal()
         return
     end
     local settings = Settings()

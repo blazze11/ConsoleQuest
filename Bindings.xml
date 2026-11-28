@@ -2,7 +2,7 @@
     <Binding name="QUESTIE_CONTROLLER_TRACKER" header="QUESTIE_CONTROLLER_DETAILS" category="BINDING_HEADER_QUESTIE_CONTROLLER_DETAILS">
         QuestieControllerDetails_ToggleTracker()
     </Binding>
-    <Binding name="QUESTIE_CONTROLLER_SHOW_QUEST_ON_MAP" category="BINDING_HEADER_QUESTIE_CONTROLLER_DETAILS">
-        QuestieControllerDetails_ShowQuestOnMap()
+    <Binding name="QUESTIE_CONTROLLER_JOURNAL" category="BINDING_HEADER_QUESTIE_CONTROLLER_DETAILS">
+        QuestieControllerDetails_ToggleJournal()
     </Binding>
 </Bindings>

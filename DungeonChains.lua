@@ -77,6 +77,11 @@ local extraDungeons = {
     [1216] = "Blackmaw Hold", alcaz = "Alcaz Prison", [16985] = "Shaper's Terrace",
     [17780] = "Krol'dok Stronghold",
 }
+-- QuestieDB's quest area IDs can differ from the IDs used by the journal and saved chains.
+local dungeonAreaAliases = {
+    [16550] = "drowned", [16554] = 1216, [16560] = 16544,
+    [16620] = "alcaz", [16842] = 17780,
+}
 local dungeonWings = {
     [796] = {
         {"scarletGraveyard", "Scarlet Monastery: Graveyard"},
@@ -182,10 +187,10 @@ function addon.GetDungeonCatalogue()
         end
     end
     for area, name in pairs(extraDungeons) do AddDungeon(list, areas, area, name) end
-    if areas[16544] then areas[16560] = areas[16544] end
+    AddDungeon(list, areas, "drowned", drownedCityName)
+    for alias, id in pairs(dungeonAreaAliases) do areas[alias] = areas[id] end
     -- Dire Maul's wings have separate Questie area IDs.
     for area = 10022, 10027 do areas[area] = areas[2557] end
-    AddDungeon(list, areas, "drowned", drownedCityName)
     table.sort(list, function(a, b)
         if a.low ~= b.low then return a.low < b.low end
         if a.high ~= b.high then return a.high < b.high end
@@ -346,9 +351,14 @@ function addon.GetRaidAttunement()
     return route
 end
 
+local function RequiredClasses(id)
+    local override = questOverrides[id]
+    return override and override.requiredClasses or db.QueryQuestSingle(id, "requiredClasses")
+end
+
 local function CharacterMatches(id)
     local races = db.QueryQuestSingle(id, "requiredRaces")
-    local classes = db.QueryQuestSingle(id, "requiredClasses")
+    local classes = RequiredClasses(id)
     return (not player.HasRequiredRace or player.HasRequiredRace(races))
         and (not player.HasRequiredClass or player.HasRequiredClass(classes))
 end
@@ -431,7 +441,7 @@ function addon.GetDungeonRoute(dungeon)
             local owner = areas[area]
             if owner and not hiddenQuests[id] then
                 local races = db.QueryQuestSingle(id, "requiredRaces")
-                local classes = db.QueryQuestSingle(id, "requiredClasses")
+                local classes = RequiredClasses(id)
                 if (not player.HasRequiredRace or player.HasRequiredRace(races))
                     and (not player.HasRequiredClass or player.HasRequiredClass(classes)) then
                     local route = dungeonRoutes[owner.id] or {name = owner.name, zoneQuests = true}
@@ -684,18 +694,67 @@ local function QuestTitle(id, name, grouped)
     return prefix .. name
 end
 
-local function GetRequirementStatus(override)
+local reputationThresholds = {-42000, -6000, -3000, 0, 3000, 9000, 21000, 42000}
+local formatReputation = BreakUpLargeNumbers or tostring
+
+local function ReputationStandingLabel(reaction)
+    local key = "FACTION_STANDING_LABEL" .. reaction
+    return GetText and GetText(key, UnitSex("player")) or _G[key]
+end
+
+function addon.GetQuestReputationProgress(questId)
+    local override = questOverrides[questId]
+    if not (override and override.reputation) then return end
+    local factionId, required = unpack(override.reputation)
+    local faction = C_Reputation and C_Reputation.GetFactionDataByID and C_Reputation.GetFactionDataByID(factionId)
+    local name, reaction, lower, upper, current
+    if faction then
+        name, reaction = faction.name, faction.reaction
+        lower, upper, current = faction.currentReactionThreshold, faction.nextReactionThreshold, faction.currentStanding
+    end
+    if type(reaction) == "nil" and GetFactionInfoByID then
+        local _
+        name, _, reaction, lower, upper, current = GetFactionInfoByID(factionId)
+    end
+    if type(reaction) ~= "number" or issecretvalue and issecretvalue(reaction) then return end
+    if type(name) ~= "string" or issecretvalue and issecretvalue(name) then name = nil end
+
+    local target = ReputationStandingLabel(required)
+    local met = reaction >= required
+    local progress = {name = name, reaction = reaction, standing = ReputationStandingLabel(reaction),
+        target = target, met = met}
+    if met then
+        progress.fraction = 1
+        progress.label = target
+        progress.summary = target and (target .. " reached")
+    elseif type(lower) == "number" and type(upper) == "number" and type(current) == "number"
+        and not (issecretvalue and (issecretvalue(lower) or issecretvalue(upper) or issecretvalue(current))) then
+        -- For the next standing, use the faction's own threshold.
+        local threshold = reaction + 1 == required and upper or reputationThresholds[required]
+        if threshold and threshold > lower then
+            local total = threshold - lower
+            local earned = math.max(0, math.min(total, current - lower))
+            local remaining = total - earned
+            progress.fraction = earned / total
+            progress.label = ("%s / %s"):format(formatReputation(earned), formatReputation(total))
+            if target then
+                progress.summary = ("%s to %s"):format(formatReputation(remaining), target)
+            end
+        end
+    end
+    return progress
+end
+
+local function GetRequirementStatus(id, override)
     if not override then return end
     if override.skill and professions and professions.HasProfessionAndSkillLevel then
         local hasProfession, hasLevel = professions:HasProfessionAndSkillLevel(override.skill)
         if not (hasProfession and hasLevel) then return "Profession requirement unmet" end
     end
-    if override.reputation then
-        local id, minimum = unpack(override.reputation)
-        local info = C_Reputation and C_Reputation.GetFactionDataByID and C_Reputation.GetFactionDataByID(id)
-        local standing = info and info.reaction
-        if not standing and GetFactionInfoByID then standing = select(3, GetFactionInfoByID(id)) end
-        if standing and standing < minimum then return "Reputation too low" end
+    local reputation = addon.GetQuestReputationProgress(id)
+    if reputation and not reputation.met then
+        if reputation.name and reputation.summary then return reputation.name .. " · " .. reputation.summary end
+        return "Reputation too low"
     end
 end
 
@@ -713,7 +772,7 @@ local function GetQuestStatus(id, level, races, classes, any, all, override)
     if player.HasRequiredRace and not player.HasRequiredRace(races) then return "Faction or race restricted", "locked" end
     if player.HasRequiredClass and not player.HasRequiredClass(classes) then return "Class restricted", "locked" end
     if level and UnitLevel and UnitLevel("player") < level then return "Level too low", "locked" end
-    local requirement = GetRequirementStatus(override)
+    local requirement = GetRequirementStatus(id, override)
     if requirement then return requirement, "locked" end
     if not HasCompletedPrerequisites(any, all) then return "Prerequisites incomplete", "locked" end
     return "Requirements met"
@@ -724,7 +783,7 @@ function addon.GetQuestListState(id)
     local level = override and override.level or db.QueryQuestSingle(id, "requiredLevel")
     local any, all = ReadPrerequisites(id)
     local _, state = GetQuestStatus(id, level, db.QueryQuestSingle(id, "requiredRaces"),
-        db.QueryQuestSingle(id, "requiredClasses"), any, all, override)
+        RequiredClasses(id), any, all, override)
     return state
 end
 
@@ -738,7 +797,7 @@ function addon.GetDungeonChainSteps(route)
             local level = (id == route[1] and route.minimum) or override and override.level
                 or db.QueryQuestSingle(id, "requiredLevel")
             local races = db.QueryQuestSingle(id, "requiredRaces")
-            local classes = db.QueryQuestSingle(id, "requiredClasses")
+            local classes = RequiredClasses(id)
             local any, all = ReadPrerequisites(id, route)
             local status, state = GetQuestStatus(id, level, races, classes, any, all, override)
             if state == "ready" or state == "active" then
@@ -807,9 +866,111 @@ end
 local function GetQuestLocation(id, field)
     local name, endpoints = GetEndpoint(id, field)
     if not name or not endpoints or not distance.GetNearestFinisherOrStarter then return name end
-    local _, area, nearestName = distance.GetNearestFinisherOrStarter(endpoints)
+    local spawn, area, nearestName = distance.GetNearestFinisherOrStarter(endpoints)
     local zone = area and trackerUtils.GetZoneNameByID and trackerUtils:GetZoneNameByID(area)
-    return zone and (nearestName or name) .. ", " .. zone or name
+    return zone and (nearestName or name) .. ", " .. zone or name, spawn, area
+end
+
+-- Keep known outdoor stops usable even when Questie has no friendly NPC spawn.
+local ekkal = {mapID = 1447, x = 0.420, y = 0.389, label = "Ekkal, Ruins of Eldarath, Azshara"}
+local rageroar = {mapID = 1447, x = 0.424, y = 0.202, label = "Gatekeeper Rageroar, Ursolan, Azshara"}
+local korsa = {mapID = 1447, x = 0.630, y = 0.233, label = "Korsa, Legashi Stronghold, Azshara"}
+local gorn = {mapID = 1448, x = 0.652, y = 0.026, label = "Gorn One Eye, Timbermaw Hold"}
+local nok = {mapID = 1447, x = 0.414, y = 0.200, label = "Lorekeeper Nok, Ursolan, Azshara"}
+local ogtinc = {mapID = 1447, x = 0.424, y = 0.427, label = "Ogtinc, Azshara"}
+local nara = {mapID = 1456, x = 0.756, y = 0.310, label = "Nara Wildmane, Elder Rise, Thunder Bluff"}
+local mathrengyl = {mapID = 1457, x = 0.354, y = 0.084, label = "Mathrengyl Bearwalker, Cenarion Enclave, Darnassus"}
+local timear = {mapID = 1416, x = 0.154, y = 0.740, label = "Archmage Timear, Dalaran"}
+local muln = {mapID = 1412, x = 0.334, y = 0.225, label = "Muln Earthfury, Skywatcher Plateau, Mulgore"}
+local mourner = {mapID = 1420, x = 0.176, y = 0.674, label = "Knight of Mourning, Tirisfal Glades"}
+local blackmawStops = {
+    [86746] = {ekkal, ekkal}, [86752] = {ekkal, rageroar}, [86791] = {rageroar, korsa},
+    [86777] = {korsa, korsa}, [86792] = {korsa, korsa}, [86797] = {korsa, rageroar},
+    [86798] = {rageroar, gorn}, [87346] = {gorn, gorn}, [86814] = {gorn, rageroar},
+    [92065] = {rageroar, rageroar}, [92066] = {nok, nok}, [92069] = {ogtinc, ogtinc},
+    [92070] = {nil, {mapID = 1447, x = 0.434, y = 0.174, label = "Unele, Ursolan, Azshara"}},
+    [92343] = {nara, nara}, [92344] = {mathrengyl, mathrengyl},
+    [92345] = {{mapID = 1447, x = 0.118, y = 0.783, label = "Commander Truesong, Azshara"}, mathrengyl},
+    [92346] = {{mapID = 1447, x = 0.225, y = 0.514, label = "Jediga, Valormok, Azshara"}, nara},
+    [97173] = {timear, timear}, [97198] = {muln, muln}, [97327] = {ekkal, ekkal},
+    [93030] = {mourner, mourner}, [99187] = {mourner, mourner},
+}
+
+local function GetPreparationStop(id, turnIn)
+    local stops = blackmawStops[id]
+    local point = stops and stops[turnIn and 2 or 1]
+    local override = questOverrides[id]
+    local label = override and (turnIn and override.turnIn or not turnIn and override.pickup)
+    if point then return label or point.label, point end
+    local name, spawn, area = GetQuestLocation(id, turnIn and "finishedBy" or "startedBy")
+    local mapID = spawn and area and zones.GetUiMapIdByAreaId and zones:GetUiMapIdByAreaId(area)
+    if mapID and mapID > 0 and type(spawn[1]) == "number" and type(spawn[2]) == "number" then
+        point = {mapID = mapID, x = spawn[1] / 100, y = spawn[2] / 100}
+    end
+    return label or name, point
+end
+
+function addon.HasDungeonPreparation(dungeon)
+    return dungeon and dungeon.id == 1216
+end
+
+function addon.GetDungeonPreparation(dungeon)
+    local route = addon.GetDungeonRoute(dungeon)
+    local steps, _, groups = addon.GetDungeonChainSteps(route)
+    local byId = {}
+    for _, step in ipairs(steps) do byId[step.id] = step end
+
+    local pickup = {heading = "Pick up now"}
+    local first = {heading = "Do first"}
+    local inside = {heading = "Pick up inside"}
+    local inLog = {heading = "In quest log"}
+    local unknown = {heading = "Pickup unverified"}
+    for _, entry in ipairs(groups and groups.quests or {}) do
+        local objective = entry.dungeonObjective or entry
+        -- Blackmaw Pouches has a separate repeatable quest after the first turn-in.
+        if objective.state ~= "completed" and not entry.repeatable and objective.id ~= 96246 then
+            local step = byId[entry.currentStepId] or objective
+            local category, label, point, status
+            if IsStepInLog(objective) then
+                step, category = objective, inLog
+            elseif objective.pickupDungeon and objective.pickupDungeon.id == dungeon.id
+                and objective == step and not objective.state then
+                category = inside
+            elseif step ~= objective or objective.state == "locked" then
+                category = first
+            else
+                step, category = objective, pickup
+            end
+            local state = step.state
+            if state == "active" then
+                status = step.status
+                point = addon.GetWorldMapQuestPoint(step.id)
+            elseif state == "ready" then
+                label, point = GetPreparationStop(step.id, true)
+                status = label and "Turn in: " .. label or step.status
+                point = point or addon.GetWorldMapQuestPoint(step.id)
+            elseif state == "locked" then
+                status = step.status == "Level too low" and ("Requires level %d"):format(step.minLevel) or step.status
+            else
+                label, point = GetPreparationStop(step.id, false)
+                status = label and (category == first and "Pick up: " .. label or label)
+                if category == pickup and (not label or step.id == 92067) then
+                    local override = questOverrides[step.id]
+                    category, point, status = unknown, nil, override and override.objective
+                end
+            end
+            if step ~= objective then
+                local position = entry.stepNumbers[step.id]
+                local chain = objective.name .. (position and " · " .. FormatChainStep(position, entry.stepCount) or "")
+                status = (status and status .. "\n" or "") .. chain
+            end
+            category[#category + 1] = {
+                id = step.id, text = step.text, state = state, root = entry.id, route = route,
+                description = status, point = point,
+            }
+        end
+    end
+    return {pickup, first, inside, inLog, unknown}
 end
 
 function addon.FindDungeonQuestChainEntry(groups, id, preferredId)
@@ -844,27 +1005,70 @@ local function GetSinglePrerequisite(id)
     return false
 end
 
-local function GetLinearQuestChain(id)
+local function GetLinearQuestChain(id, buildRoute)
     local seen = {[id] = true}
+    local backwards = buildRoute and {id}
     local root, step = id, 1
     local previous = GetSinglePrerequisite(root)
     while previous do
         if seen[previous] or not QuestName(previous) or db.QueryQuestSingle(previous, "nextQuestInChain") ~= root then return end
         seen[previous], root, step = true, previous, step + 1
+        if backwards then backwards[#backwards + 1] = previous end
         previous = GetSinglePrerequisite(root)
     end
     if previous == false then return end
+    local route
+    if backwards then
+        route = {name = QuestName(root), area = "quest", grouped = true}
+        for i = #backwards, 1, -1 do route[#route + 1] = backwards[i] end
+    end
     local last, count = id, step
     local following = db.QueryQuestSingle(last, "nextQuestInChain")
     while following and following > 0 do
         if seen[following] or not QuestName(following) or GetSinglePrerequisite(following) ~= last then return end
         seen[following], last, count = true, following, count + 1
+        if route then route[#route + 1] = following end
         following = db.QueryQuestSingle(last, "nextQuestInChain")
     end
-    if count > 1 then return QuestName(root), step, count end
+    if count > 1 then
+        if route then route.entries = {last} end
+        return QuestName(root), step, count, route
+    end
 end
 
-function addon.GetQuestTooltipDetails(ids, fromNPC)
+function addon.GetLinearQuestRoute(id)
+    if not (QuestName(id) and CharacterMatches(id)) then return end
+    local _, _, _, route = GetLinearQuestChain(id, true)
+    for _, step in ipairs(route or {}) do
+        if not CharacterMatches(step) then return end
+    end
+    return route
+end
+
+local dungeonShortNames = {
+    [2437] = "RFC", [16919] = "Thanes", [16611] = "RoL", [718] = "WC", [1581] = "Deadmines",
+    [209] = "SFK", [16732] = "Wetlands Dig", [719] = "BFD", [717] = "Stocks", [16544] = "Dalaran",
+    [721] = "Gnomer", [491] = "RFK", scarletGraveyard = "SM:GY", scarletLibrary = "SM:Lib",
+    scarletArmory = "SM:Arm", scarletCathedral = "SM:Cath", drowned = "Drowned City", [722] = "RFD",
+    [17780] = "Krol'dok", [1337] = "Ulda", [1176] = "ZF", [2100] = "Mara", alcaz = "Alcaz",
+    [1477] = "ST", [1584] = "BRD", direMaulEast = "DM:E", direMaulWest = "DM:W", direMaulNorth = "DM:N",
+    lbrs = "LBRS", ubrs = "UBRS", [1216] = "Blackmaw", [2057] = "Scholo",
+    stratholmeLiving = "Strat:Live", stratholmeUndead = "Strat:UD", [16985] = "Shaper's",
+    [796] = "SM", [1583] = "BRS", [2017] = "Strat", [2557] = "DM",
+}
+
+local function GetStandaloneDungeonName(id, route, entry)
+    if route and ((entry and entry.id == id) or dungeonQuests[id]) then
+        return dungeonShortNames[route.area] or route.name
+    end
+    local _, areas = addon.GetDungeonCatalogue()
+    local dungeon = areas[db.QueryQuestSingle(id, "zoneOrSort")]
+    if dungeon and db.IsDungeonQuest and db.IsDungeonQuest(id) then
+        return dungeonShortNames[dungeon.id] or dungeon.name
+    end
+end
+
+function addon.GetQuestTooltipDetails(ids, includeRequirements)
     local details, chainGroups = {}, {}
     local attunement = addon.GetRaidAttunement()
     for _, id in ipairs(ids) do
@@ -879,40 +1083,38 @@ function addon.GetQuestTooltipDetails(ids, fromNPC)
             end
             local entry = addon.FindDungeonQuestChainEntry(groups, id)
             local chain = entry and entry.expandable and entry
-            local override = questOverrides[id]
-            local minimum = (route and id == route[1] and route.minimum) or override and override.level
-                or db.QueryQuestSingle(id, "requiredLevel")
-            local races = db.QueryQuestSingle(id, "requiredRaces")
-            local classes = db.QueryQuestSingle(id, "requiredClasses")
-            local any, all = ReadPrerequisites(id, route)
-            local status, state = GetQuestStatus(id, minimum, races, classes, any, all, override)
-            local missing
-            if state == "locked" then missing = GetMissingPrerequisiteText(any, all) end
-            local requirement = override and override.requirement
-            local journal, step, count
+            local journal, step, count, kind
             if chain then
                 journal, step, count = route.name, chain.stepNumbers[id], chain.stepCount
-            elseif fromNPC then
+                kind = route.area == "onyxia" and "RA" or "DC"
+            else
                 journal, step, count = GetLinearQuestChain(id)
-                if not journal and not missing and not requirement then
-                    local required = any or all
-                    if required and #required > 0 then
-                        local label = #required == 1 and "Requires " or (any and "Requires any of " or "Requires all of ")
-                        requirement = label .. RequirementNames(required)
-                    end
-                end
+                kind = "QC"
             end
-            local hasNPCDetails = fromNPC and (state or (minimum or 0) > 0 or (classes or 0) > 0)
-            if journal or missing or requirement or state == "locked" or hasNPCDetails then
-                details[#details + 1] = {
-                    id = id, name = name, status = status, state = state, minimum = minimum, classes = classes,
-                    missing = missing, requirement = requirement,
-                    journal = journal,
-                    chainName = chain and chain.id ~= id and chain.name,
-                    step = step, stepCount = count,
-                    optional = chain and chain.stepNumbers[id] == false,
-                }
+            local dungeon = kind == "DC" and (" · " .. (dungeonShortNames[route.area] or route.name)) or ""
+            local tag = step and count > 1 and ("[%s %d/%d%s]"):format(kind, step, count, dungeon) or nil
+            if not tag and not chain then
+                local shortName = GetStandaloneDungeonName(id, route, entry)
+                if shortName then tag = "[" .. shortName .. "]" end
             end
+            local detail = {
+                name = name, journal = journal,
+                chainName = chain and chain.id ~= id and chain.name,
+                tag = tag,
+                optional = chain and step == false,
+            }
+            if includeRequirements then
+                local override = questOverrides[id]
+                local minimum = (route and id == route[1] and route.minimum) or override and override.level
+                    or db.QueryQuestSingle(id, "requiredLevel")
+                local races = db.QueryQuestSingle(id, "requiredRaces")
+                detail.classes = RequiredClasses(id)
+                local any, all = ReadPrerequisites(id, route)
+                detail.status, detail.state = GetQuestStatus(id, minimum, races, detail.classes, any, all, override)
+                if detail.state == "locked" then detail.missing = GetMissingPrerequisiteText(any, all) end
+                detail.requirement = override and override.requirement
+            end
+            details[id] = detail
         end
     end
     return details
@@ -928,6 +1130,7 @@ function addon.GetDungeonQuestPreview(route, id, chainRoot)
 
     local location = questLocations[id]
     local override = questOverrides[id]
+    local stops = route.area == 1216 and blackmawStops[id]
     local entry = addon.FindDungeonQuestChainEntry(groups, id, chainRoot)
     local position, progress
     if entry and entry.expandable then
@@ -948,10 +1151,11 @@ function addon.GetDungeonQuestPreview(route, id, chainRoot)
         objectiveNote = override and override.objectiveNote,
         requirement = override and override.requirement,
         requiredClasses = quest.requiredClasses,
-        pickup = (location and location[1]) or (override and override.pickup) or GetQuestLocation(id, "startedBy"),
+        pickup = (location and location[1]) or (override and override.pickup)
+            or (stops and stops[1] and stops[1].label) or GetQuestLocation(id, "startedBy"),
         pickupDungeon = quest.pickupDungeon,
         turnIn = location and (location[2] or location[1]) or (override and override.turnIn)
-            or GetQuestLocation(id, "finishedBy"),
+            or (stops and stops[2] and stops[2].label) or GetQuestLocation(id, "finishedBy"),
         position = position,
         chainName = position and entry.id ~= id and entry.name or nil,
         progress = progress,

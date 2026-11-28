@@ -1,6 +1,7 @@
 local _, addon = ...
 -- Encounter and NPC identifiers cross-checked against the Forever client data
--- indexed by Forever Dungeon Journal 2.1.3. Keys use this addon's boss names.
+-- indexed by Forever Dungeon Journal and Wowhead's Forever NPC database.
+-- Keys use this addon's boss names.
 addon.ForeverDungeonBossIDs = {
     [1176] = {
         ["Theka the Martyr"] = {encounters = {596}, npcs = {7272}},
@@ -13,6 +14,9 @@ addon.ForeverDungeonBossIDs = {
         ["Gahz'rilla"] = {encounters = {594}, npcs = {7273}},
         ["Ruuzlu"] = {npcs = {7797}},
         ["Chief Ukorz Sandscalp"] = {encounters = {600}, npcs = {7267}},
+        ["Zerillis"] = {npcs = {10082}},
+        ["Sandarr Dunereaver"] = {npcs = {10080}},
+        ["Dustwraith"] = {npcs = {10081}},
     },
     [1216] = {
         ["Impaan the Imprisoner"] = {encounters = {3316}, npcs = {247206}, aliases = {"Impaan"}},
@@ -22,6 +26,11 @@ addon.ForeverDungeonBossIDs = {
         ["Blackmaw Behemoth"] = {encounters = {3323}, npcs = {247207}},
         ["Unbound Spirit"] = {encounters = {3336}, npcs = {247231}},
         ["Varrox Bleakhoof"] = {encounters = {3334}, npcs = {247234}, aliases = {"Varrox"}},
+        ["Moontouched Wanderer"] = {npcs = {269104}},
+        ["Gortek the Apprentice"] = {npcs = {269111}},
+        ["Tunnelweb Matriarch"] = {npcs = {250034}},
+        ["Sabella No-Eyes"] = {npcs = {269151}},
+        ["Mopes"] = {npcs = {247412}},
     },
     [1337] = {
         ["Revelosh"] = {encounters = {547}, npcs = {6910}},
@@ -40,13 +49,21 @@ addon.ForeverDungeonBossIDs = {
         ["Mijan"] = {npcs = {5717}},
         ["Zolo"] = {npcs = {5712}},
         ["Zul'Lor"] = {npcs = {5716}},
-        ["Atal'alarion"] = {npcs = {8580}},
-        ["Morphaz & Hazzas"] = {encounters = {490, 491}, npcs = {5719}, aliases = {"Morphaz", "Морфаз", "摩弗拉斯", "몰파즈"}},
-        ["Jammal'an the Prophet"] = {encounters = {488}, npcs = {5710}},
+        ["Atal'alarion"] = {encounters = {3582}, npcs = {8580}},
+        ["Morphaz & Hazzas"] = {members = {
+            {name = "Morphaz", encounters = {490, 3586}, npcs = {5719}, aliases = {"Морфаз", "摩弗拉斯", "몰파즈"}},
+            {name = "Hazzas", encounters = {491, 3585}, npcs = {5722}, aliases = {"Хаззас", "哈扎斯", "하자스"}},
+        }},
+        ["Jammal'an the Prophet"] = {encounters = {488, 3589}, npcs = {5710}},
         ["Ogom the Wretched"] = {npcs = {5711}},
-        ["Dreamscythe & Weaver"] = {encounters = {486, 487}, npcs = {5721}, aliases = {"Darquimeros", "Dreamscythe", "Fauche-rêve", "Guadañasueños", "Traumsense", "Жнец Снов", "德姆塞卡尔", "德姆塞卡爾", "드림사이드"}},
-        ["Shade of Eranikus"] = {encounters = {493}, npcs = {5709}},
-        ["Avatar of Hakkar"] = {encounters = {492}, npcs = {8443}},
+        ["Dreamscythe & Weaver"] = {members = {
+            {name = "Dreamscythe", encounters = {486, 3588}, npcs = {5721},
+                aliases = {"Darquimeros", "Fauche-rêve", "Guadañasueños", "Traumsense", "Жнец Снов", "德姆塞卡尔", "德姆塞卡爾", "드림사이드"}},
+            {name = "Weaver", encounters = {487, 3587}, npcs = {5720},
+                aliases = {"Wirker", "Tisserand", "Sastrón", "Tecelão", "Ткачик", "위버", "德拉维沃尔", "德拉維沃爾"}},
+        }},
+        ["Shade of Eranikus"] = {encounters = {493, 3584}, npcs = {5709}},
+        ["Avatar of Hakkar"] = {encounters = {492, 3583}, npcs = {8443}},
     },
     [1581] = {
         ["Rhahk'Zor"] = {encounters = {161, 2741}, npcs = {644}},
@@ -57,6 +74,7 @@ addon.ForeverDungeonBossIDs = {
         ["Captain Greenskin"] = {encounters = {166, 2744}, npcs = {647}},
         ["Edwin VanCleef"] = {encounters = {167, 2747}, npcs = {639}},
         ["Cookie"] = {encounters = {165, 2746}, npcs = {645}},
+        ["Miner Johnson"] = {npcs = {3586}},
     },
     [1584] = {
         ["High Interrogator Gerstahn"] = {encounters = {227}, npcs = {9018}},
@@ -84,6 +102,8 @@ addon.ForeverDungeonBossIDs = {
         ["Magmus"] = {encounters = {244}, npcs = {9938}},
         ["Princess Moira Bronzebeard"] = {npcs = {8929}},
         ["Emperor Dagran Thaurissan"] = {encounters = {245}, npcs = {9019}},
+        ["Theldren"] = {npcs = {16059}},
+        ["Panzor the Invincible"] = {npcs = {8923}},
     },
     [16544] = {
         ["Atrexis the Grave Knight"] = {encounters = {3311}, npcs = {247126}},
@@ -91,10 +111,12 @@ addon.ForeverDungeonBossIDs = {
         ["Fel Ancient"] = {encounters = {3299}, npcs = {246003}},
         ["Unstable Sentinel"] = {encounters = {3302}, npcs = {246017}},
         ["Mana Devourer"] = {encounters = {3300}, npcs = {246008}},
-        ["Arcanic Enigma"] = {npcs = {246016}, aliases = {"Mana Elemental"}},
+        ["Arcanic Enigma"] = {encounters = {3301}, npcs = {246016}, aliases = {"Mana Elemental"}},
         ["Shade of the Archmage"] = {encounters = {3303}, npcs = {246020}},
+        ["Lyn the Ignored"] = {encounters = {3310}, npcs = {247032}},
     },
     [16611] = {
+        ["Lordaeron Captain"] = {npcs = {255699}},
         ["The Baron"] = {npcs = {250660}, aliases = {"The Butcher"}},
         ["Witherfang"] = {encounters = {3353}, npcs = {250483}},
         ["Viktor the Vile"] = {encounters = {3411}, npcs = {256035}},
@@ -121,6 +143,7 @@ addon.ForeverDungeonBossIDs = {
         ["Cinder"] = {encounters = {3503}, npcs = {261974}},
         ["Bolt"] = {encounters = {3505}, npcs = {262081}},
         ["Snowtalon"] = {encounters = {3597}, npcs = {262297}},
+        ["King Op"] = {npcs = {261993}},
         ["Vitrix"] = {encounters = {3600}, npcs = {272561}},
         ["Izha'Rel and Tor'Rel"] = {npcs = {253218}, aliases = {"Izha'Rel", "Tor'Rel"}},
         ["Nanaya"] = {encounters = {3502}, npcs = {261809}},
@@ -132,6 +155,7 @@ addon.ForeverDungeonBossIDs = {
         ["Nar'gurk"] = {encounters = {3449}, npcs = {258964}},
         ["Bossman Toof"] = {npcs = {264773}, aliases = {"Boss Kof"}},
         ["Overlord Mugg"] = {encounters = {3451}, npcs = {258968}, aliases = {"Overseer Mugg"}},
+        ["Kroog"] = {npcs = {262716}},
     },
     [2057] = {
         ["Kirtonos the Herald"] = {encounters = {2805}, npcs = {10506}, aliases = {"Kirtonos"}},
@@ -147,6 +171,8 @@ addon.ForeverDungeonBossIDs = {
         ["Lord Alexei Barov"] = {encounters = {2807}, npcs = {10504}},
         ["Lady Illucia Barov"] = {encounters = {2806}, npcs = {10502}},
         ["Darkmaster Gandling"] = {encounters = {2801}, npcs = {1853}},
+        ["Death Knight Darkreaver"] = {npcs = {14516}},
+        ["Kormok"] = {npcs = {16118}},
     },
     [209] = {
         ["Rethilgore"] = {encounters = {464, 2748}, npcs = {3914}},
@@ -159,6 +185,7 @@ addon.ForeverDungeonBossIDs = {
         ["Fenrus the Devourer"] = {encounters = {469, 2753}, npcs = {4274}},
         ["Wolf Master Nandos"] = {encounters = {470, 2754}, npcs = {3927}},
         ["Archmage Arugal"] = {encounters = {471, 2755}, npcs = {4275}},
+        ["Deathsworn Captain"] = {npcs = {3872}},
     },
     [2100] = {
         ["Noxxion"] = {encounters = {422}, npcs = {13282}},
@@ -169,6 +196,7 @@ addon.ForeverDungeonBossIDs = {
         ["Tinkerer Gizlock"] = {encounters = {427}, npcs = {13601}},
         ["Rotgrip"] = {encounters = {428}, npcs = {13596}},
         ["Princess Theradras"] = {encounters = {429}, npcs = {12201}},
+        ["Meshlok the Harvester"] = {npcs = {12237}},
     },
     [2437] = {
         ["Oggleflint"] = {encounters = {430, 2732}, npcs = {11517}},
@@ -183,6 +211,8 @@ addon.ForeverDungeonBossIDs = {
         ["Overlord Ramtusk"] = {encounters = {441, 2776}, npcs = {4420}},
         ["Agathelos the Raging"] = {encounters = {883, 2777}, npcs = {4422}},
         ["Charlga Razorflank"] = {encounters = {443, 2778}, npcs = {4421}},
+        ["Blind Hunter"] = {npcs = {4425}},
+        ["Earthcaller Halmgar"] = {npcs = {4842}},
     },
     [717] = {
         ["Targorr the Dread"] = {encounters = {2756}, npcs = {1696}},
@@ -190,6 +220,7 @@ addon.ForeverDungeonBossIDs = {
         ["Hamhock"] = {encounters = {2758}, npcs = {1717}},
         ["Dextren Ward"] = {encounters = {2759}, npcs = {1663}},
         ["Bazil Thredd"] = {encounters = {2760}, npcs = {1716}},
+        ["Bruegal Ironknuckle"] = {npcs = {1720}},
     },
     [718] = {
         ["Lord Cobrahn"] = {encounters = {586}, npcs = {3669}},
@@ -200,6 +231,7 @@ addon.ForeverDungeonBossIDs = {
         ["Lord Serpentis"] = {encounters = {590}, npcs = {3673}},
         ["Verdan the Everliving"] = {encounters = {591}, npcs = {5775}},
         ["Mutanus the Devourer"] = {encounters = {592}, npcs = {3654}},
+        ["Deviate Faerie Dragon"] = {npcs = {5912}},
     },
     [719] = {
         ["Ghamoo-ra"] = {encounters = {219, 2761, 2916}, npcs = {4887}},
@@ -211,11 +243,12 @@ addon.ForeverDungeonBossIDs = {
         ["Aku'mai"] = {encounters = {226, 2767, 2910}, npcs = {4829}},
     },
     [721] = {
-        ["Grubbis"] = {encounters = {379}, npcs = {7361}},
-        ["Viscous Fallout"] = {encounters = {378}, npcs = {7079}},
-        ["Electrocutioner 6000"] = {encounters = {380}, npcs = {6235}},
-        ["Crowd Pummeler 9-60"] = {encounters = {381}, npcs = {6229}},
-        ["Mekgineer Thermaplugg"] = {encounters = {382}, npcs = {7800}},
+        ["Grubbis"] = {encounters = {379, 2768}, npcs = {7361}},
+        ["Viscous Fallout"] = {encounters = {378, 2769}, npcs = {7079}},
+        ["Electrocutioner 6000"] = {encounters = {380, 2770}, npcs = {6235}},
+        ["Crowd Pummeler 9-60"] = {encounters = {381, 2771}, npcs = {6229}},
+        ["Mekgineer Thermaplugg"] = {encounters = {382, 2772}, npcs = {7800}},
+        ["Dark Iron Ambassador"] = {npcs = {6228}},
     },
     [722] = {
         ["Tuten'kash"] = {encounters = {434, 2780}, npcs = {7355}},
@@ -223,6 +256,7 @@ addon.ForeverDungeonBossIDs = {
         ["Mordresh Fire Eye"] = {encounters = {435, 2782}, npcs = {7357}},
         ["Glutton"] = {encounters = {436, 2784}, npcs = {8567}},
         ["Amnennar the Coldbringer"] = {encounters = {437, 2785}, npcs = {7358}, aliases = {"Amnennar"}},
+        ["Ragglesnout"] = {npcs = {7354}},
     },
     alcaz = {
         ["Overseer Wrex"] = {encounters = {3403}, npcs = {255391}, aliases = {"Wrex"}},
@@ -237,6 +271,7 @@ addon.ForeverDungeonBossIDs = {
         ["Hydrospawn"] = {encounters = {344}, npcs = {13280}},
         ["Lethtendris"] = {encounters = {345}, npcs = {14327}},
         ["Alzzin the Wildshaper"] = {encounters = {346}, npcs = {11492}},
+        ["Isalien"] = {npcs = {16097}},
     },
     direMaulNorth = {
         ["Guard Mol'dar"] = {encounters = {362}, npcs = {14326}},
@@ -254,14 +289,18 @@ addon.ForeverDungeonBossIDs = {
         ["Immol'thar"] = {encounters = {349}, npcs = {11496}},
         ["Lord Hel'nurath"] = {npcs = {14506}},
         ["Prince Tortheldrin"] = {encounters = {361}, npcs = {11486}},
+        ["Tsu'zee"] = {npcs = {11467}},
     },
     drowned = {
         ["Zul'Alai"] = {encounters = {3474}, npcs = {258905}},
         ["Var'Taka"] = {encounters = {3475}, npcs = {258924}, aliases = {"Zin'aka"}},
         ["Captain Dreadrise"] = {encounters = {3476}, npcs = {260042}},
-        ["Deathless Marrow"] = {encounters = {3478}},
+        ["Deathless Marrow"] = {encounters = {3478}, aliases = {"Deathless Guardians"}},
         ["Primeval Elemental"] = {encounters = {3511}},
         ["Min'loth the Serpent"] = {encounters = {3479}, npcs = {260274}, aliases = {"Min'loth"}},
+        ["Gill"] = {npcs = {264177}},
+        ["Umbra"] = {npcs = {264172}},
+        ["\"Pyromancer\" Braxton"] = {npcs = {260468}},
     },
     lbrs = {
         ["Highlord Omokk"] = {encounters = {267}, npcs = {9196}},
@@ -273,6 +312,14 @@ addon.ForeverDungeonBossIDs = {
         ["Halycon"] = {encounters = {274}, npcs = {10220}},
         ["Gizrul the Slavener"] = {encounters = {273}, npcs = {10268}},
         ["Overlord Wyrmthalak"] = {encounters = {275}, npcs = {9568}},
+        ["Spirestone Butcher"] = {npcs = {9219}},
+        ["Spirestone Battle Lord"] = {npcs = {9218}},
+        ["Spirestone Lord Magus"] = {npcs = {9217}},
+        ["Mor Grayhoof"] = {npcs = {16080}},
+        ["Crystal Fang"] = {npcs = {10376}},
+        ["Bannok Grimaxe"] = {npcs = {9596}},
+        ["Burning Felguard"] = {npcs = {10263}},
+        ["Ghok Bashguud"] = {npcs = {9718}},
     },
     scarletArmory = {
         ["Herod"] = {encounters = {448}, npcs = {3975}, aliases = {"Herod, the Scarlet Champion"}},
@@ -285,6 +332,9 @@ addon.ForeverDungeonBossIDs = {
     scarletGraveyard = {
         ["Interrogator Vishas"] = {encounters = {444}, npcs = {3983}},
         ["Bloodmage Thalnos"] = {encounters = {445}, npcs = {4543}},
+        ["Azshir the Sleepless"] = {npcs = {6490}},
+        ["Fallen Champion"] = {npcs = {6488}},
+        ["Ironspine"] = {npcs = {6489}},
     },
     scarletLibrary = {
         ["Houndmaster Loksey"] = {encounters = {446}, npcs = {3974}},
@@ -299,6 +349,12 @@ addon.ForeverDungeonBossIDs = {
         ["Cannon Master Willey"] = {encounters = {475}, npcs = {10997}},
         ["Archivist Galford"] = {encounters = {477}, npcs = {10811}},
         ["Balnazzar"] = {encounters = {478}, npcs = {10813}},
+        ["Skul"] = {npcs = {10393}},
+        ["Hearthsinger Forresten"] = {npcs = {10558}},
+        ["Jarien and Sothos"] = {members = {
+            {name = "Jarien", npcs = {16101}},
+            {name = "Sothos", npcs = {16102}},
+        }},
     },
     stratholmeUndead = {
         ["Nerub'enkan"] = {encounters = {480}, npcs = {10437}},
@@ -307,6 +363,7 @@ addon.ForeverDungeonBossIDs = {
         ["Magistrate Barthilas"] = {encounters = {482}, npcs = {10435}},
         ["Ramstein the Gorger"] = {encounters = {483}, npcs = {10439}},
         ["Baron Rivendare"] = {encounters = {484}, npcs = {10440}},
+        ["Stonespine"] = {npcs = {10809}},
     },
     ubrs = {
         ["Pyroguard Emberseer"] = {encounters = {276, 3062}, npcs = {9816}},
@@ -316,5 +373,7 @@ addon.ForeverDungeonBossIDs = {
         ["Warchief Rend Blackhand"] = {encounters = {278, 3063}, npcs = {10429}},
         ["The Beast"] = {encounters = {279, 3068}, npcs = {10430}},
         ["General Drakkisath"] = {encounters = {280, 3069}, npcs = {10363}},
+        ["Jed Runewatcher"] = {npcs = {10509}},
+        ["Lord Valthalak"] = {encounters = {3070}, npcs = {16042}},
     },
 }

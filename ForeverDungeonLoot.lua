@@ -60,7 +60,7 @@ addon.ForeverDungeonLoot = {
         {
             name = "The Baron", level = "17", displayID = 144188,
             loot = {
-                271204, 271205, 271206,
+                271204, 271205, 271206, 280438,
             },
         },
         {
@@ -702,7 +702,7 @@ addon.ForeverDungeonLoot = {
         {
             name = "Deathless Marrow", level = "39", displayID = 142245,
             loot = {
-                274606, 274614, 274607,
+                274606, 274614, 274607, 276894,
             },
             shared = {
                 271718,
@@ -893,7 +893,8 @@ addon.ForeverDungeonLoot = {
         },
         {
             name = "Obsidian Sentinel", level = "42", displayID = 5285,
-            lootUnavailable = true, -- Dungeon Journal 2.1.3 and Forever player reports.
+            -- Forever player reports confirmed the loot returned on November 24.
+            loot = {274430, 274428, 274425, 274485, 251400},
         },
         {
             name = "Ancient Stone Keeper", level = "44", displayID = 10798,
@@ -1177,7 +1178,7 @@ addon.ForeverDungeonLoot = {
         {
             name = "Avatar of Hakkar", level = "55", displayID = 8053,
             loot = {
-                12462, 10838, 10842, 10843, 10844, 10845, 10846, 10663,
+                12462, 10838, 10842, 10843, 10844, 10845, 10846, 252871, 10663,
             },
         },
     },
@@ -1678,6 +1679,10 @@ addon.ForeverDungeonLoot = {
             loot = {280083, 280084},
         },
         {
+            name = "Mopes", tag = "Rare", displayID = 130499,
+            loot = {280081, 280082},
+        },
+        {
             name = "Withermaw", level = "58", displayID = 140708,
             loot = {
                 280063, 280062, 280064,
@@ -1974,6 +1979,10 @@ addon.ForeverDungeonLoot = {
             loot = {
                 280026, 280027,
             },
+        },
+        {
+            name = "King Op", tag = "Rare", displayID = 143129,
+            loot = {280026, 280027},
         },
         {
             name = "Vitrix", level = "62", displayID = 147098,

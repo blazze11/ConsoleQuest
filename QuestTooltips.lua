@@ -1,6 +1,6 @@
 local _, addon = ...
 
-local questLogCache = QuestieLoader:ImportModule("QuestLogCache")
+local colors, colorCodes = addon.JournalColors, addon.JournalColorCodes
 local questLib = QuestieLoader:ImportModule("QuestieLib")
 
 local function IsSecret(value)
@@ -11,55 +11,25 @@ local function IsPublicTable(value)
     return not IsSecret(value) and type(value) == "table" and not (issecrettable and issecrettable(value))
 end
 
-local function GetNPCQuestProgress(id)
-    local cached = questLogCache.TryGetQuest and questLogCache.TryGetQuest(id)
-    local objectives = IsPublicTable(cached) and cached.objectives
-    if IsPublicTable(objectives) then
-        local done, count = 0, 0
-        for _, objective in pairs(objectives) do
-            if not IsPublicTable(objective) or IsSecret(objective.finished)
-                or type(objective.finished) ~= "boolean" then return "In progress" end
-            count = count + 1
-            if objective.finished then done = done + 1 end
-        end
-        if count > 0 then
-            return ("In progress  ·  %d/%d %s complete"):format(done, count, count == 1 and "objective" or "objectives")
-        end
-    end
-    return "In progress"
+local colorCode = "|c%x%x%x%x%x%x%x%x"
+local levelPrefix = "%[%-?%d[%d%a+%-]*%]"
+
+local function FormatTaggedTitle(title, tag)
+    local color, name = title:match("^(" .. colorCode .. ")(.*)$")
+    name = name or title
+    local level, rest = name:match("^(" .. levelPrefix .. ")%s+(.*)$")
+    return (color or "") .. (level or "") .. tag .. " " .. (rest or name)
 end
 
-function addon.AddQuestTooltipDetails(tooltip, ids, fromNPC)
-    local colors = {
-        completed = {0.36, 1, 0.56}, ready = {1, 0.82, 0}, active = {1, 0.93, 0.79}, locked = {1, 0.43, 0.41},
-    }
-    local details = addon.GetQuestTooltipDetails(ids, fromNPC)
-    for _, quest in ipairs(details) do
-        tooltip:AddLine(" ")
-        if #ids > 1 then tooltip:AddLine(quest.name, 1, 0.82, 0, true) end
-        if quest.journal then
-            local label = quest.journal
-            if quest.step then
-                label = ("%s  ·  Step %d/%d"):format(label, quest.step, quest.stepCount)
-            elseif quest.optional then
-                label = label .. "  ·  Optional step"
-            end
-            tooltip:AddLine(label, 0.57, 0.84, 1, true)
-            if quest.chainName then tooltip:AddLine(quest.chainName, 0.87, 0.87, 0.87, true) end
-        end
-        local status, color = quest.status, colors[quest.state]
-        if fromNPC and quest.state == "active" then status = GetNPCQuestProgress(quest.id) end
-        if color then tooltip:AddLine(status, color[1], color[2], color[3], true) end
-        local requirements = addon.GetQuestClassRequirements(quest.classes, true)
-        if quest.minimum and quest.minimum > 0 then
-            local level = "Min. level " .. quest.minimum
-            requirements = requirements and (level .. "  ·  " .. requirements) or level
-        end
-        if requirements then tooltip:AddLine(requirements, 0.92, 0.83, 0.68, true) end
-        if quest.missing then tooltip:AddLine(quest.missing, 1, 0.43, 0.41, true) end
-        if quest.requirement then tooltip:AddLine(quest.requirement, 0.92, 0.83, 0.68, true) end
-    end
-    return #details > 0
+local function MapTitleKey(title, isQuestie)
+    title = title:gsub(colorCode, ""):gsub("|r", "")
+    if not isQuestie then title = title:gsub("^" .. levelPrefix .. "%s+", "") end
+    return title
+end
+
+local function AddTitleLookup(byTitle, title, id)
+    local previous = byTitle[title]
+    byTitle[title] = (previous == nil or previous == id) and id or false
 end
 
 local function GetNPCId(tooltip, data)
@@ -77,10 +47,11 @@ end
 
 local questIcons = {
     NPC = "tooltip_available.png", Finisher = "tooltip_complete.png", itemFromMonster = "available_mobdrop.png",
+    itemFromObject = "available_mobdrop.png", Object = "available_object.png",
 }
 
 local function GetNPCQuests(records, profile)
-    local givers, seen, byTitle = {}, {}, {}
+    local byTitle = {}
     for _, record in pairs(records) do
         local id = record.questId
         if type(id) == "number" and id > 0 then
@@ -91,37 +62,111 @@ local function GetNPCQuests(records, profile)
                 and addon.IsQuestInLog(id)
             if named or objective then
                 local title = questLib:GetColoredQuestName(id, profile.enableTooltipsQuestLevel, true)
-                local key = (icon or "") .. title
-                local previous = byTitle[key]
-                byTitle[key] = (previous == nil or previous == id) and id or false
-            end
-            if named and (record.type == "NPC" or finisher) and not seen[id] then
-                givers[#givers + 1], seen[id] = id, true
+                AddTitleLookup(byTitle, (icon or "") .. title, id)
             end
         end
     end
-    table.sort(givers)
-    return givers, byTitle
+    return byTitle
 end
 
-local function AddXPToQuestTitles(tooltip, byTitle)
-    if not next(byTitle) then return end
-    local added
-    for i = 2, tooltip:NumLines() do
+local function FindQuestTitleRows(tooltip, byTitle, isNPC)
+    local rows, ids, seen = {}, {}, {}
+    if not (tooltip.GetLeftLine and next(byTitle)) then return rows, ids end
+    for i = isNPC and 2 or 1, tooltip:NumLines() do
         local row = tooltip:GetLeftLine(i)
         local text = row and row:GetText()
         if not IsSecret(text) and type(text) == "string" then
-            -- The icon distinguishes offers and turn-ins with the same formatted title.
-            local icon, title = text:match("^|TInterface\\Addons\\Questie\\Icons\\([^:]+):[^|]*|t(.*)$")
-            local id = byTitle[icon and (icon .. title) or text]
-            local xp = id and addon.GetQuestRewardXPText(id)
-            if xp then
-                row:SetText(text .. "  |cffffe399· " .. xp .. "|r")
-                added = true
+            local prefix, title, key
+            if isNPC then
+                -- Questie uses different icons on offers, turn-ins and item drops.
+                local icon
+                prefix, icon, title = text:match("^(|TInterface\\Addons\\Questie\\Icons\\([^:]+):[^|]*|t)(.*)$")
+                key = icon and (icon .. title) or text
+            else
+                -- Questie may indent giver lines with spaces or a reputation texture.
+                prefix, title = text:match("^(%s*|T[^|]*|t%s*)(.*)$")
+                if not prefix then prefix, title = text:match("^(%s*)(.*)$") end
+                key = MapTitleKey(title, tooltip.ShownAsMapIcon)
+            end
+            local id = byTitle[key]
+            if id then
+                rows[#rows + 1] = {font = row, prefix = prefix or "", title = title or text, id = id}
+                if not seen[id] then
+                    ids[#ids + 1], seen[id] = id, true
+                end
             end
         end
     end
+    return rows, ids
+end
+
+local function UpdateQuestTitles(rows, details, addXP)
+    local added
+    for _, row in ipairs(rows) do
+        local detail = details[row.id]
+        local tag = detail and detail.tag
+        local xp = addXP and addon.GetQuestRewardXPText(row.id)
+        if tag or xp then
+            local title = tag and FormatTaggedTitle(row.title, tag) or row.title
+            local reward = xp and ("  " .. colorCodes.heading .. "· " .. xp .. "|r") or ""
+            row.font:SetText(row.prefix .. title .. reward)
+            added = true
+        end
+    end
     return added
+end
+
+local function AddColoredLine(tooltip, text, color)
+    tooltip:AddLine(text, color[1], color[2], color[3], true)
+end
+
+function addon.AddQuestTooltipDetails(tooltip, ids)
+    local single = #ids == 1
+    local details = addon.GetQuestTooltipDetails(ids, single)
+    local showLevel = Questie.db.profile.enableTooltipsQuestLevel
+    local byTitle = {}
+    for id, quest in pairs(details) do
+        if not tooltip.ShownAsMapIcon then
+            AddTitleLookup(byTitle, quest.name, id)
+            local log = C_QuestLog
+            local title = log and log.GetTitleForQuestID and log.GetTitleForQuestID(id)
+            if not IsSecret(title) and type(title) == "string" then AddTitleLookup(byTitle, title, id) end
+        end
+        for _, showState in ipairs({true, false}) do
+            local title = questLib:GetColoredQuestName(id, showLevel, showState)
+            AddTitleLookup(byTitle, MapTitleKey(title, tooltip.ShownAsMapIcon), id)
+        end
+    end
+    local rows = FindQuestTitleRows(tooltip, byTitle)
+    local added = UpdateQuestTitles(rows, details)
+
+    -- Only a single-quest tooltip has an unambiguous place for extra requirements.
+    local quest = single and details[ids[1]]
+    if not quest then return added end
+    local journal = not (#rows > 0 and quest.journal == quest.name) and quest.journal
+    local chainName = quest.chainName ~= quest.name and quest.chainName ~= quest.journal and quest.chainName
+    local color = colors[quest.state]
+    local requirements = addon.GetQuestClassRequirements(quest.classes, true)
+    if not (journal or chainName or quest.optional or (quest.journal and color) or requirements or quest.missing or quest.requirement
+        or quest.state == "locked") then return added end
+    tooltip:AddLine(" ")
+    if journal then
+        local label = journal
+        if quest.optional then
+            label = label .. "  ·  Optional step"
+        elseif quest.tag and not added then
+            label = label .. "  ·  " .. quest.tag
+        end
+        AddColoredLine(tooltip, label, colors.heading)
+    elseif quest.optional then
+        AddColoredLine(tooltip, "Optional step", colors.heading)
+    end
+    if chainName then AddColoredLine(tooltip, chainName, colors.secondary) end
+    if color then AddColoredLine(tooltip, quest.status, color) end
+    if requirements then AddColoredLine(tooltip, requirements, colors.secondary) end
+    if quest.missing then AddColoredLine(tooltip, quest.missing, colors.locked) end
+    if quest.requirement then AddColoredLine(tooltip, quest.requirement, colors.secondary) end
+    return true
 end
 
 local function RegisterNPCQuestTooltips()
@@ -146,15 +191,31 @@ local function RegisterNPCQuestTooltips()
         local id = GetNPCId(tooltip, data)
         local records = id and questieTooltips.lookupByKey and questieTooltips.lookupByKey["m_" .. id]
         if not records then return end
-        local givers, byTitle = GetNPCQuests(records, profile)
+        local rows, ids = FindQuestTitleRows(tooltip, GetNPCQuests(records, profile), true)
+        if #ids == 0 then return end
         -- The native tooltip resizes after this pass.
-        added = AddXPToQuestTitles(tooltip, byTitle)
-        if #givers > 0 then
-            local detailsAdded = addon.AddQuestTooltipDetails(tooltip, givers, true)
-            added = added or detailsAdded
-        end
+        added = UpdateQuestTitles(rows, addon.GetQuestTooltipDetails(ids), true)
     end)
+end
+
+local function RegisterImmersionQuestTitles()
+    local frame = ImmersionFrame
+    local title = frame and frame.TalkBox and frame.TalkBox.NameFrame and frame.TalkBox.NameFrame.Name
+    if not (title and GetQuestID and GetTitleText) then return end
+    local function AddTag()
+        if InCombatLockdown() or not addon.IsQuestieReady() then return end
+        local id, name = GetQuestID(), GetTitleText()
+        if IsSecret(id) or type(id) ~= "number" or id <= 0 or IsSecret(name) or type(name) ~= "string" then return end
+        local displayed = title:GetText()
+        if IsSecret(displayed) or displayed ~= name then return end
+        local detail = addon.GetQuestTooltipDetails({id})[id]
+        if detail and detail.tag then title:SetText(FormatTaggedTitle(name, detail.tag)) end
+    end
+    for _, event in ipairs({"QUEST_DETAIL", "QUEST_PROGRESS", "QUEST_COMPLETE"}) do
+        if type(frame[event]) == "function" then hooksecurefunc(frame, event, AddTag) end
+    end
 end
 
 local api = Questie.API
 if api and api.RegisterOnReady then api.RegisterOnReady(RegisterNPCQuestTooltips) end
+RegisterImmersionQuestTitles()

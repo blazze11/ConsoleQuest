@@ -135,3 +135,65 @@ function addon.GetCurrentDungeon()
     end
     return family and candidates[1] or nil, false
 end
+
+local dungeonCategoryID = 2
+local groupActivityAliases = {
+    [717] = {"Stormwind Stockade", "Stormwind Stockades", "Stockades"},
+    [1477] = {"Sunken Temple"},
+    stratholmeLiving = {"Stratholme: Live", "Stratholme: Scarlet"},
+    direMaulEast = {"Dire Maul: Warpwood Quarter"},
+    direMaulWest = {"Dire Maul: Capital Gardens"},
+    direMaulNorth = {"Dire Maul: Gordok Commons", "Dire Maul: Tribute"},
+}
+
+local function FindDungeonActivity(dungeon)
+    local name = NameKey(dungeon.name)
+    local aliases = {}
+    for _, alias in ipairs(groupActivityAliases[dungeon.id] or {}) do
+        aliases[NameKey(alias)] = true
+    end
+    local aliasMatch, mapMatch
+    for _, id in ipairs(C_LFGList.GetAvailableActivities(dungeonCategoryID) or {}) do
+        local info = C_LFGList.GetActivityInfoTable(id)
+        if info then
+            local full, short = NameKey(info.fullName), NameKey(info.shortName)
+            if name and (full == name or short == name) then return id end
+            if not aliasMatch and (aliases[full] or aliases[short]) then aliasMatch = id end
+            -- Only match by instance map for dungeons that don't share a map with another wing.
+            if not mapMatch and instanceAreas[info.mapID] == dungeon.id then mapMatch = id end
+        end
+    end
+    return aliasMatch or mapMatch
+end
+
+if Questie and Questie.IsForever then
+    function addon.OpenDungeonGroupBrowser(dungeon)
+        if InCombatLockdown() then return false end
+        if C_LFGInfo and C_LFGInfo.CanPlayerUsePremadeGroup then
+            local allowed, reason = C_LFGInfo.CanPlayerUsePremadeGroup()
+            if not allowed then
+                return false, reason and reason ~= "" and reason or "The Group Browser is unavailable."
+            end
+        end
+        if not LFGVanilla_ShowFrame and GroupFinderVanillaStyle_LoadUI then
+            pcall(GroupFinderVanillaStyle_LoadUI)
+        end
+        if not (LFGBrowseFrame and LFGBrowseFrame:IsVisible()) then
+            local opened = LFGVanilla_ShowFrame and pcall(LFGVanilla_ShowFrame, LFGPARENT_BROWSING_TAB_INDEX)
+            if not (opened and LFGBrowseFrame and LFGBrowseFrame:IsVisible()) then
+                return false, "Couldn't open the Group Browser."
+            end
+        end
+        if C_LFGList and C_LFGList.GetAvailableActivities and C_LFGList.GetActivityInfoTable and C_LFGList.Search then
+            local found, activity = pcall(FindDungeonActivity, dungeon)
+            if found and activity then
+                -- Search on the user's press and let Blizzard display the results through its native event.
+                local ok, accepted = pcall(C_LFGList.Search, dungeonCategoryID, 0, 0, nil, false, nil, {activity})
+                if ok and accepted ~= false then return true, "Searching for groups for " .. dungeon.name .. "." end
+            elseif found then
+                return true, "The Group Browser has no matching activity for " .. dungeon.name .. "."
+            end
+        end
+        return true, "Select " .. dungeon.name .. " in the Group Browser to search for it."
+    end
+end

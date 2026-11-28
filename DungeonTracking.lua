@@ -23,21 +23,11 @@ local function TrackerEnabled()
     return profile.trackerEnabled and tracker.started and not tracker.disableHooks and flags and char.collapsedZones
 end
 
-local function GetLogIDs()
-    local ids, index = {}, 1
-    while true do
-        local info = log.GetInfo(index)
-        if not info then return ids end
-        if not info.isHeader and info.questID and info.questID > 0 then ids[info.questID] = true end
-        index = index + 1
-    end
-end
-
 function addon.GetDungeonTrackingInfo(dungeon)
     if not (dungeon and Questie.IsForever and log and log.GetInfo and addon.IsQuestieReady()) then return end
     local active = session and (session.area == dungeon.id or (dungeon.parent and session.area == dungeon.parent.id))
     local eligible, tracked, quests = 0, 0, {}
-    local ids = GetLogIDs()
+    local ids = addon.GetJournalQuestLogIDs()
     for id in pairs(addon.GetDungeonObjectiveIDs(dungeon)) do
         if ids[id] then
             eligible = eligible + 1
@@ -50,9 +40,9 @@ function addon.GetDungeonTrackingInfo(dungeon)
     active = active and (eligible > 0 or session.area == dungeon.id)
     local action
     if active then
-        action = "Restore quest tracker"
+        action = "Restore tracker"
     elseif eligible > 0 and TrackerEnabled() then
-        action = "Track dungeon quests"
+        action = "Track quests"
     end
     local hidden = Questie_BaseFrame and not Questie_BaseFrame:IsShown()
     return {active = active, eligible = eligible, tracked = tracked, quests = quests, action = action, hidden = hidden}
@@ -85,7 +75,7 @@ local function UpdateScopeNotice()
         scopeNotice.label:SetAllPoints()
         scopeNotice.label:SetJustifyH("LEFT")
         scopeNotice.label:SetMaxLines(1)
-        scopeNotice.label:SetTextColor(0.54, 0.87, 1)
+        scopeNotice.label:SetTextColor(unpack(addon.JournalColors.active))
         scopeNotice:SetScript("OnShow", AnchorTrackerExtras)
         scopeNotice:SetScript("OnHide", AnchorTrackerExtras)
     end
@@ -194,7 +184,7 @@ local function Update()
     local auto = not not profile.autoTrackQuests
     local flags = char[auto and "AutoUntrackedQuests" or "TrackedQuests"]
     local zones = char.collapsedZones
-    for id in pairs(GetLogIDs()) do
+    for id in pairs(addon.GetJournalQuestLogIDs()) do
         local matches = objectives and objectives[id] == true or false
         accepted[id] = matches ~= auto
         if matches then
@@ -224,7 +214,9 @@ local function Update()
     UpdateScopeNotice()
     if previousSession ~= session and addon.RefreshDungeonTrackerMenu then addon.RefreshDungeonTrackerMenu() end
     local details = addon.QuestDetails
-    if (changed or previousSession ~= session) and details and details.dungeon and details:IsShown() then details:Refresh() end
+    if (changed or previousSession ~= session) and details and details:IsShown() and details:GetSummaryDungeon() then
+        details:Refresh()
+    end
 end
 
 function addon.RestoreDungeonTracking()

@@ -87,13 +87,13 @@ addon.foreverDungeonQuests = {
         Horde = {2202, 2341, 2342, 2440},
     },
     [1176] = { -- Zul'Farrak
-        neutral = {2768, 2770, 2846, 2865, 3042, 3527, 82084},
+        neutral = {2768, 2770, 2846, 2865, 3042, 3527, 82084, 80455},
         Alliance = {2991, 96770},
         Horde = {2936, 96775},
     },
     [2100] = { -- Maraudon
         neutral = {7028, 7046, 7066, 7067, 93404},
-        Alliance = {7041, 7065, 7070},
+        Alliance = {7041, 7065, 7070, 81790},
         Horde = {7029, 7064, 7068, 96776},
     },
     alcaz = { -- Alcaz Prison
@@ -106,8 +106,8 @@ addon.foreverDungeonQuests = {
         Horde = {1445, 4146, 8413},
     },
     [1584] = { -- Blackrock Depths
-        neutral = {3802, 4024, 4083, 4123, 4136, 4201, 4295, 7604, 7848, 9015},
-        Alliance = {4126, 4263, 4286, 4322, 4363},
+        neutral = {3802, 4024, 4083, 4123, 4136, 4201, 4295, 7604, 7848, 9015, 82062},
+        Alliance = {4126, 4263, 4286, 4322, 4363, 81790},
         Horde = {3907, 4004, 4063, 4132, 4134, 7201, 97197},
     },
     direMaulEast = {
@@ -116,7 +116,7 @@ addon.foreverDungeonQuests = {
         Horde = {7489},
     },
     direMaulWest = {
-        neutral = {7877, 7631, 8950, 98830},
+        neutral = {7877, 7631, 7703, 8950, 98830},
         Alliance = {5247, 7482, 7643},
         Horde = {7481},
     },
@@ -132,7 +132,7 @@ addon.foreverDungeonQuests = {
         Horde = {4724, 4903, 4983},
     },
     ubrs = {
-        neutral = {4735, 5047, 5127, 5160, 7761, 6821, 8996},
+        neutral = {4735, 5047, 5127, 5166, 5167, 7761, 6821, 8996},
         Alliance = {4765, 5102, 6502},
         Horde = {4768, 6602},
     },
@@ -143,15 +143,15 @@ addon.foreverDungeonQuests = {
     },
     [2057] = { -- Scholomance
         neutral = {4771, 5466, 5529, 5582, 7629, 8969, 8992},
-        Alliance = {5343, 7647},
-        Horde = {5341, 7668},
+        Alliance = {5343, 7647, 97169},
+        Horde = {5341, 8258},
     },
     stratholmeLiving = {
         -- Aurius' Reckoning and Above and Beyond use both sides.
-        neutral = {5125, 5214, 5263, 5282, 5848, 8968, 8991},
+        neutral = {5125, 5212, 5214, 5243, 5263, 5282, 5848, 8968, 8991},
     },
     stratholmeUndead = {
-        neutral = {5125, 5212, 5213, 5243, 5263, 5463, 8945},
+        neutral = {5125, 5212, 5213, 5243, 5263, 5282, 5463, 8945},
         Horde = {6163},
     },
     [16985] = { -- Shaper's Terrace
@@ -191,6 +191,7 @@ addon.foreverDungeonObjectives = {
     [94998] = 94983, -- Curios of Curiosity
     [2439] = 2278,   -- The Platinum Discs (Alliance)
     [2440] = 2278,   -- The Platinum Discs (Horde)
+    [80455] = 80411, -- Biding Our Time
     [95263] = 95262, -- Somber News
     [96376] = 96335, -- State Secrets (Horde)
     [96377] = 96335, -- State Secrets (Alliance)
@@ -207,7 +208,72 @@ addon.foreverDungeonObjectives = {
 
 -- Forever pickup and prerequisite data missing from the installed QuestieDB rows.
 -- Pickup locations are cross-checked against Dungeon Journal and NeedRoll where both list them.
+local drownedTabletLocations = "Look for the tablets downstairs on the left after Zul'Alai, "
+    .. "beside Var'Taka, in Captain Dreadrise's area, and beside Min'loth."
+
 addon.foreverDungeonQuestOverrides = {
+    -- Connections and dungeon membership checked against the Forever quest records.
+    [261] = {leadIn = 6141},
+    [738] = {leadIn = 707},
+    [870] = {leadIn = 886},
+    [2040] = {leadIn = 2041},
+    [2770] = {leadIn = 2769, requirement = "A group member must bring the Mallet of Zul'Farrak to summon Gahz'rilla."},
+    [4735] = {objectiveDungeon = "ubrs"},
+    [5166] = {objectiveDungeon = "ubrs"},
+    [5167] = {objectiveDungeon = "ubrs"},
+    [5244] = {leadIn = 5250},
+    [6563] = {leadIn = 6562},
+    [7488] = {leadIn = 7494},
+    [7489] = {leadIn = 7492},
+    [7563] = {leadIn = 7562},
+    [7643] = {objectiveDungeon = "direMaulWest",
+        requirement = "Get Manna-Enriched Horse Feed from Merideth Carlson in Southshore before entering Dire Maul."},
+    [8234] = {leadIn = 8233},
+    [8251] = {leadIn = 8250},
+    [8258] = {level = 58, objectiveDungeon = 2057},
+    [8414] = {leadIn = 8415},
+    [8423] = {leadIn = 8417},
+    [9052] = {leadIn = 9063},
+    [79946] = {objectiveDungeon = "scarletCathedral"},
+    [80411] = {objectiveDungeon = 1176, requirement = "Enter Zul'Farrak alone to access the solo version for this quest."},
+    [80453] = {all = {80411}},
+    [80454] = {all = {80453}},
+    [80455] = {all = {80454}},
+    [80526] = {all = {6681, 78699}, objectiveNote = "Visit a capital city after finishing the Ravenholdt jobs to receive Fahrad's letter."},
+    [81762] = {all = {79970}},
+    [81764] = {all = {81762}},
+    [81765] = {all = {81764}, objectiveNote = "Loot the Bloody Missive from Elrick before turning in this quest."},
+    [81766] = {all = {81765}},
+    [81790] = {all = {96476},
+        objectiveNote = "Collect the grave dust near Princess Theradras in Maraudon and buy the lager from Plugger Spazzring in Blackrock Depths."},
+    [82062] = {pickupDungeon = 1584, objectiveDungeon = 1584,
+        pickup = "Rugged Traveler, hidden ledge above the lava in Blackrock Depths",
+        turnIn = "Rugged Traveler, Blackrock Depths", requirement = "Bring the Wanted Notice."},
+    [96476] = {all = {81766}, objectiveNote = "Interact with the Silver Hand Charger at Emerald Sanctuary before following the trail."},
+    [97169] = {all = {97168}, level = 58, requiredClasses = 64, objectiveDungeon = 2057}, -- Shaman
+
+    -- NeedRoll 2.0.2, Dungeon Journal 2.1.7 and the Forever quest records.
+    [1649] = {any = {1793, 1794}, pickup = "Read the Tome of Valor", turnIn = "Duthorian Rall, Cathedral Square, Stormwind"},
+    [3463] = {objectiveNote = "Equip the Torch of Retribution, then use it on the brazier at the top of each tower."},
+    [3802] = {objectiveNote = "Speak to Franclorn Forgewright as a ghost near the chains in Blackrock Mountain."},
+    [4022] = {pickup = "Cyrus Therepentous, Slither Rock, Burning Steppes",
+        objectiveNote = "Open the Hoard of the Black Dragonflight from Trinkets… to retrieve the molt."},
+    [4023] = {pickup = "Cyrus Therepentous, Slither Rock, Burning Steppes",
+        objectiveNote = "After accepting, ask Cyrus how to prove your worth to summon the Frenzied Black Drake."},
+    [4024] = {objectiveNote = "Use the Altered Black Dragonflight Molt on Bael'Gar's corpse."},
+    [4262] = {objectiveDungeon = 1584,
+        objectiveNote = "Defeat Overmaster Pyron in the Blackrock quarry, then return to Jalinda Sprig at Morgan's Vigil."},
+    [4787] = {objectiveNote = "The egg is deep inside the cave at the top of Jintha'Alor in the Hinterlands."},
+    [6521] = {objectiveNote = "Look for Ambassador Malcin in the thorn maze outside Razorfen Downs."},
+    [6626] = {objectiveNote = "The mobs for A Host of Evil are in the thorn maze outside Razorfen Downs."},
+    [94727] = {objectiveNote = "Find Clubtoe down the stairs in the Sunnyglade ruins near 50, 46."},
+    [94974] = {objectiveNote = "Bring 4 Thick Leather and 12 Iron Bars before going in to loot the moulding from Tunk."},
+    [94981] = {objectiveNote = "Bring 4 Thick Leather and 12 Iron Bars before going in to loot the moulding from Tunk."},
+    [95775] = {objectiveNote = drownedTabletLocations},
+    [95787] = {objectiveNote = drownedTabletLocations},
+    [97288] = {pickupDungeon = 16611, pickup = "Abominable Head dropped by The Baron",
+        turnIn = "Master Apothecary Faranell, Undercity"},
+
     -- NeedRoll 1.8.1 / Forever Dungeon Journal 2.0.10 audit (2026-11-17).
     -- Both Forever catalogues agree on these levels; retain disputed values.
     [914] = {level = 10},
@@ -235,8 +301,10 @@ addon.foreverDungeonQuestOverrides = {
     [92067] = {level = 45, questLevel = 55, objective = "Collect Fel-Tainted Flesh."},
     [92069] = {level = 45, pickup = "Ogtinc, Azshara (42.4, 42.7)",
         turnIn = "Ogtinc, Azshara (42.4, 42.7)"},
+    -- Forever players confirmed pickup at Neutral: https://www.wowhead.com/forever/quest=92066/the-twin-bears#comments
     [92066] = {level = 47, pickup = "Lorekeeper Nok, Ursolan, Azshara (41.4, 20.0)",
-        turnIn = "Lorekeeper Nok, Ursolan, Azshara (41.4, 20.0)"},
+        turnIn = "Lorekeeper Nok, Ursolan, Azshara (41.4, 20.0)",
+        requirement = "Reach Neutral reputation with Timbermaw Hold.", reputation = {576, 4}},
     [97327] = {level = 55, pickup = "Ekkal, Ruins of Eldarath, Azshara (42.0, 38.9)",
         turnIn = "Ekkal, Ruins of Eldarath, Azshara (42.0, 38.9)"},
     -- QuestieDB has the class/race masks, but not this prerequisite link.
@@ -277,7 +345,7 @@ addon.foreverDungeonQuestOverrides = {
     [5127] = {requirement = "Blacksmithing 270.", skill = {164, 270}},
     [4764] = {leadIn = 4766},
     [4768] = {leadIn = 4769},
-    [4734] = {leadIn = 4907},
+    [4734] = {leadIn = 4907, objectiveDungeon = "ubrs"},
     [8966] = {objectiveDungeon = "lbrs"},
     [8989] = {objectiveDungeon = "lbrs"},
     [8995] = {objectiveDungeon = "ubrs", requirement = "Use the Brazier of Beckoning in The Beast's chamber."},
@@ -299,7 +367,6 @@ addon.foreverDungeonQuestOverrides = {
     [2240] = {leadIn = 2398, pickupDungeon = 1337},
     [2846] = {leadIn = 2861},
     [2865] = {leadIn = 2864},
-    [2770] = {requirement = "A group member must bring the Mallet of Zul'Farrak to summon Gahz'rilla."},
     [96335] = {pickupDungeon = "alcaz", pickup = "Mason Connery, while still chained", level = 48,
         requirement = "Leave The Questioner alive until Mason Connery assigns this quest."},
     [96337] = {pickupDungeon = "alcaz", pickup = "Mason Connery, after freeing him", level = 48,
@@ -317,8 +384,8 @@ addon.foreverDungeonQuestOverrides = {
         requirement = "Bring a Gordok Shackle Key to free Knot Thimblejack."},
     [5518] = {pickupDungeon = "direMaulNorth", equivalents = {5519}},
     [5528] = {pickupDungeon = "direMaulNorth", requirement = "Speak to Stomper Kreeg after a Tribute run."},
-    -- Both pairs share a title, objective and reward. Keep one row for each quest.
-    [7703] = {pickupDungeon = "direMaulNorth", equivalents = {1318},
+    -- Both quest IDs represent the same cross-wing objective.
+    [7703] = {pickupDungeon = "direMaulNorth", objectiveDungeon = "direMaulWest", equivalents = {1318},
         requirement = "Take the quest during a Tribute run. Loot the Gauntlet of Gordok Might after killing Prince Tortheldrin in West, then return to Captain Kromcrush during a Tribute run."},
     [1193] = {pickupDungeon = "direMaulNorth",
         requirement = "Bring Frost Oil and a Thorium Widget to repair the trap."},
@@ -347,7 +414,7 @@ addon.foreverDungeonQuestOverrides = {
     [95250] = {pickupDungeon = 16611, pickup = "Captain Truman, just inside the entrance"},
     [95664] = {pickupDungeon = 16732, pickup = "Titan Relic dropped by a Relic Guardian"},
     [95795] = {pickupDungeon = 16732, pickup = "Daewyn Songblade"},
-    [95809] = {pickupDungeon = 16732, pickup = "Ardin Grassman"},
+    [95809] = {all = {95647}, pickupDungeon = 16732, pickup = "Ardin Grassman"},
     [95810] = {pickupDungeon = 16732, pickup = "Titan Relic dropped by a Relic Guardian"},
     [96987] = {pickupDungeon = 16544, pickup = "Rexxie Copperclutch near the sewer entrance"},
     [94973] = {pickupDungeon = 17780, pickup = "Krol'dok Moulding dropped by Tunk"},
@@ -360,9 +427,9 @@ addon.foreverDungeonQuestOverrides = {
         turnIn = "Unele, Ursolan, Azshara (43.4, 17.4)"},
     [95790] = {pickupDungeon = 16985, pickup = "Partially Digested Journal on the ground in the Verdant Plains"},
     -- Forever Wowhead quest 79963: player-confirmed room and healing requirement.
-    [79963] = {pickupDungeon = "scarletCathedral", pickup = "Aeonas, in Whitemane's room in the Cathedral",
+    [79963] = {all = {79946}, pickupDungeon = "scarletCathedral", pickup = "Aeonas, in Whitemane's room in the Cathedral",
         objectiveNote = "Heal Aeonas to full health before handing in the quest."},
-    [79970] = {pickupDungeon = "scarletCathedral", pickup = "Aeonas, in Whitemane's room in the Cathedral",
+    [79970] = {all = {79963}, pickupDungeon = "scarletCathedral", pickup = "Aeonas, in Whitemane's room in the Cathedral",
         turnIn = "Aeonas, Cathedral of Light, Stormwind"},
     [94982] = {all = {94891}}, -- Eye of Mugg (Alliance)
     [78699] = {all = {78676},
@@ -379,6 +446,8 @@ addon.foreverDungeonQuestOverrides = {
     [86777] = {name = "Master Feardred", all = {86791}},
     [86792] = {name = "Thinning Their Forces", all = {86791}},
     [86791] = {name = "Missing Blackmaw Scouts", all = {86752}},
-    [86752] = {name = "Report to Rageroar", all = {86746}},
+    -- Forever player reports: https://www.wowhead.com/forever/quest=86752/report-to-rageroar#comments
+    [86752] = {name = "Report to Rageroar", all = {86746},
+        requirement = "Reach Neutral reputation with Timbermaw Hold.", reputation = {576, 4}},
     [86746] = {name = "The Legashi Threat", level = 47},
 }
