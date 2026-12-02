@@ -34,7 +34,7 @@ addon.foreverDungeonQuests = {
     },
     [719] = { -- Blackfathom Deeps
         neutral = {1740},
-        Alliance = {971, 1198, 1199, 1200, 1275, 1806},
+        Alliance = {971, 1199, 1200, 1275, 1806},
         Horde = {6561, 6563, 6565, 6921, 6922, 95140},
     },
     [717] = { -- The Stockade
@@ -83,7 +83,7 @@ addon.foreverDungeonQuests = {
     },
     [1337] = { -- Uldaman
         neutral = {709, 1956, 2418},
-        Alliance = {17, 704, 1139, 1360, 2240, 2361, 2398, 2439},
+        Alliance = {17, 704, 1139, 1360, 2240, 2361, 2439},
         Horde = {2202, 2341, 2342, 2440},
     },
     [1176] = { -- Zul'Farrak
@@ -170,6 +170,7 @@ addon.foreverDungeonObjectives = {
     [3370] = 6981,   -- In Nightmares (Alliance)
     [396] = {[1581] = 373, [717] = 391}, -- An Audience with the King
     [1806] = 1654,   -- The Test of Righteousness
+    [95140] = {[719] = 95036}, -- A Moon-Kissed Blade needs the Kor Gem in BFD.
     [92819] = 92753, -- Destruction in Deadmines
     [95795] = 95772, -- Fallen in the Fen
     [95809] = 95647, -- Heartwoven
@@ -211,29 +212,19 @@ addon.foreverDungeonObjectives = {
 local drownedTabletLocations = "Look for the tablets downstairs on the left after Zul'Alai, "
     .. "beside Var'Taka, in Captain Dreadrise's area, and beside Min'loth."
 
+local darkIronGhost = "Release your spirit and speak to Franclorn Forgewright while in ghost form."
+
 addon.foreverDungeonQuestOverrides = {
     -- Connections and dungeon membership checked against the Forever quest records.
-    [261] = {leadIn = 6141},
-    [738] = {leadIn = 707},
-    [870] = {leadIn = 886},
-    [2040] = {leadIn = 2041},
-    [2770] = {leadIn = 2769, requirement = "A group member must bring the Mallet of Zul'Farrak to summon Gahz'rilla."},
+    [2770] = {requirement = "A group member must bring the Mallet of Zul'Farrak to summon Gahz'rilla."},
     [4735] = {objectiveDungeon = "ubrs"},
     [5166] = {objectiveDungeon = "ubrs"},
     [5167] = {objectiveDungeon = "ubrs"},
-    [5244] = {leadIn = 5250},
-    [6563] = {leadIn = 6562},
-    [7488] = {leadIn = 7494},
-    [7489] = {leadIn = 7492},
-    [7563] = {leadIn = 7562},
+    [5244] = {breadcrumbs = {5249, 5250}},
     [7643] = {objectiveDungeon = "direMaulWest",
         requirement = "Get Manna-Enriched Horse Feed from Merideth Carlson in Southshore before entering Dire Maul."},
-    [8234] = {leadIn = 8233},
-    [8251] = {leadIn = 8250},
+    [8251] = {breadcrumbs = {8250}},
     [8258] = {level = 58, objectiveDungeon = 2057},
-    [8414] = {leadIn = 8415},
-    [8423] = {leadIn = 8417},
-    [9052] = {leadIn = 9063},
     [79946] = {objectiveDungeon = "scarletCathedral"},
     [80411] = {objectiveDungeon = 1176, requirement = "Enter Zul'Farrak alone to access the solo version for this quest."},
     [80453] = {all = {80411}},
@@ -255,14 +246,16 @@ addon.foreverDungeonQuestOverrides = {
     -- NeedRoll 2.0.2, Dungeon Journal 2.1.7 and the Forever quest records.
     [1649] = {any = {1793, 1794}, pickup = "Read the Tome of Valor", turnIn = "Duthorian Rall, Cathedral Square, Stormwind"},
     [3463] = {objectiveNote = "Equip the Torch of Retribution, then use it on the brazier at the top of each tower."},
-    [3802] = {objectiveNote = "Speak to Franclorn Forgewright as a ghost near the chains in Blackrock Mountain."},
+    [3801] = {outsideDungeon = true, objectiveNote = darkIronGhost},
+    [3802] = {objectiveNote = darkIronGhost},
     [4022] = {pickup = "Cyrus Therepentous, Slither Rock, Burning Steppes",
         objectiveNote = "Open the Hoard of the Black Dragonflight from Trinkets… to retrieve the molt."},
     [4023] = {pickup = "Cyrus Therepentous, Slither Rock, Burning Steppes",
         objectiveNote = "After accepting, ask Cyrus how to prove your worth to summon the Frenzied Black Drake."},
     [4024] = {objectiveNote = "Use the Altered Black Dragonflight Molt on Bael'Gar's corpse."},
-    [4262] = {objectiveDungeon = 1584,
-        objectiveNote = "Defeat Overmaster Pyron in the Blackrock quarry, then return to Jalinda Sprig at Morgan's Vigil."},
+    [4262] = {outsideDungeon = true,
+        objectiveNote = "Defeat Overmaster Pyron in the quarry outside the Blackrock Depths entrance, then return to Jalinda Sprig at Morgan's Vigil."},
+    [3906] = {outsideDungeon = true},
     [4787] = {objectiveNote = "The egg is deep inside the cave at the top of Jintha'Alor in the Hinterlands."},
     [6521] = {objectiveNote = "Look for Ambassador Malcin in the thorn maze outside Razorfen Downs."},
     [6626] = {objectiveNote = "The mobs for A Host of Evil are in the thorn maze outside Razorfen Downs."},
@@ -273,6 +266,28 @@ addon.foreverDungeonQuestOverrides = {
     [95787] = {objectiveNote = drownedTabletLocations},
     [97288] = {pickupDungeon = 16611, pickup = "Abominable Head dropped by The Baron",
         turnIn = "Master Apothecary Faranell, Undercity"},
+
+    -- Dungeon Journal 2.1.8, checked against the Forever QuestieDB records.
+    [1654] = {pickupReminder = {id = 1442,
+        text = "Before Blackfathom Deeps, pick up Seeking the Kor Gem from Thundris Windweaver in Auberdine, Darkshore."}},
+    [95036] = {pickupReminder = {id = 95042,
+        text = "Before Blackfathom Deeps, pick up Seeking the Kor Gem from Ulric Frostveil at Zoram'gar Outpost, Ashenvale."}},
+    [4123] = {objectiveNote = "Bring 12 Relic Coffer Keys as a group to open the vault coffers. Defeat Watchman Doomgrip when he spawns, then loot the Heart."},
+    [4083] = {pickupDungeon = 1584, requirement = "Requires Mining 230.", skill = {186, 230}},
+    [4201] = {pickupDungeon = 1584,
+        objectiveNote = "Fill Nagmara's Vial atop the hill at Golakka Hot Springs in Un'Goro Crater before returning to the Grim Guzzler."},
+    [3982] = {pickupDungeon = 1584},
+    [4001] = {pickupDungeon = 1584},
+    [4004] = {pickupDungeon = 1584},
+    [4242] = {pickupDungeon = 1584},
+    [4264] = {pickupDungeon = 1584},
+    [4282] = {pickupDungeon = 1584},
+    [4322] = {pickupDungeon = 1584},
+    [4342] = {pickupDungeon = 1584},
+    [4361] = {outsideDungeon = true, pickupDungeon = 1584,
+        objectiveNote = "Pick up the quest from Kharan Mighthammer in Blackrock Depths, then deliver his news to King Magni Bronzebeard in Ironforge."},
+    [4363] = {pickupDungeon = 1584},
+    [5002] = {outsideDungeon = true, pickupDungeon = "lbrs"},
 
     -- NeedRoll 1.8.1 / Forever Dungeon Journal 2.0.10 audit (2026-11-17).
     -- Both Forever catalogues agree on these levels; retain disputed values.
@@ -322,10 +337,10 @@ addon.foreverDungeonQuestOverrides = {
     [79945] = {all = {79940}},
     -- Forever player report on 94768: Rumblings is needed; Rise Up! is not.
     [94768] = {all = {94745, 94748, 95431}},
-    -- Optional introductions remain breadcrumbs, rather than blocking quests.
-    [95284] = {leadIn = 95283},
-    [1275] = {leadIn = 3765},
-    [1838] = {leadIn = 1825},
+    -- Optional introductions omitted from the direct links in QuestieDB.
+    [95646] = {breadcrumbs = {463}},
+    [96393] = {breadcrumbs = {96408}},
+    [95284] = {breadcrumbs = {95283}},
 
     -- Forever's Onyxia introduction was added ahead of the existing Horde route.
     [98325] = {name = "Blood and Thunder", level = 55, questLevel = 60,
@@ -343,9 +358,7 @@ addon.foreverDungeonQuestOverrides = {
         requirement = "A group member with Skinning 300 must skin The Beast to free Pip Quickwit."},
     [5160] = {pickupDungeon = "ubrs"},
     [5127] = {requirement = "Blacksmithing 270.", skill = {164, 270}},
-    [4764] = {leadIn = 4766},
-    [4768] = {leadIn = 4769},
-    [4734] = {leadIn = 4907, objectiveDungeon = "ubrs"},
+    [4734] = {objectiveDungeon = "ubrs"},
     [8966] = {objectiveDungeon = "lbrs"},
     [8989] = {objectiveDungeon = "lbrs"},
     [8995] = {objectiveDungeon = "ubrs", requirement = "Use the Brazier of Beckoning in The Beast's chamber."},
@@ -353,20 +366,13 @@ addon.foreverDungeonQuestOverrides = {
 
     [92401] = {pickup = "The Sepulcher, Silverpine Forest"},
     [96773] = {pickup = "Archmage Lan'dalock, outside Violet Hold, Dalaran"},
-    [276] = {leadIn = 463},
-    [95647] = {leadIn = 95737},
-    [1200] = {leadIn = 1198},
-    [2926] = {leadIn = 2927},
-    [2922] = {leadIn = 2923},
-    [2930] = {leadIn = 2931},
-    [2924] = {leadIn = 2925},
+    [95647] = {breadcrumbs = {95737}},
+    [1200] = {breadcrumbs = {1198}},
     [2951] = {pickupDungeon = 721, requirement = "Bring a Grime-Encrusted Item and 3 silver.",
         equivalents = {2952, 2953, 4601, 4602, 4603, 4604, 4605, 4606}},
     [1221] = {requirement = "Pick up the quest supplies beside Mebok Mizzyrix in Ratchet."},
     [1051] = {pickupDungeon = "scarletGraveyard"},
-    [2240] = {leadIn = 2398, pickupDungeon = 1337},
-    [2846] = {leadIn = 2861},
-    [2865] = {leadIn = 2864},
+    [2240] = {breadcrumbs = {2398}, pickupDungeon = 1337},
     [96335] = {pickupDungeon = "alcaz", pickup = "Mason Connery, while still chained", level = 48,
         requirement = "Leave The Questioner alive until Mason Connery assigns this quest."},
     [96337] = {pickupDungeon = "alcaz", pickup = "Mason Connery, after freeing him", level = 48,
@@ -374,12 +380,9 @@ addon.foreverDungeonQuestOverrides = {
         requirement = "Keep the Document Box from the hand-in for State Secrets."},
     [96376] = {all = {96337}, pickup = "Rix Xizzix, Booty Bay", turnIn = "Rix Xizzix, Booty Bay"},
     [96377] = {all = {96337}, pickup = "Renzik the Shiv, Stormwind", turnIn = "Renzik the Shiv, Stormwind"},
-    [4136] = {leadIn = 4324},
-    [4126] = {leadIn = 4128},
-    [4134] = {leadIn = 4133},
     [4295] = {pickupDungeon = 1584, requirement = "Bring Dark Iron Ale from Plugger Spazzring in the Grim Guzzler.",
         repeatable = true},
-    [7481] = {leadIn = 7492},
+    [7481] = {breadcrumbs = {7492}},
     [5525] = {pickupDungeon = "direMaulNorth", level = 56, equivalents = {7429},
         requirement = "Bring a Gordok Shackle Key to free Knot Thimblejack."},
     [5518] = {pickupDungeon = "direMaulNorth", equivalents = {5519}},

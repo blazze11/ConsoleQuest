@@ -1,8 +1,8 @@
 local addonName, addon = ...
 local map = WorldMapFrame
-local pins = QuestieLoader and QuestieLoader:ImportModule("HBDPins")
-local template = pins and pins.worldmapPinTemplate
-if not (map and template) then
+local hbdPins = QuestieLoader and QuestieLoader:ImportModule("HBDPins")
+local questiePinTemplate = hbdPins and hbdPins.worldmapPinTemplate
+if not (map and questiePinTemplate) then
     return
 end
 
@@ -11,12 +11,12 @@ local ignoredPins = {}
 local skipObjectives = false
 local refreshPending
 
-local function IsObjective(icon)
+local function IsQuestObjectiveIcon(icon)
     return icon and icon.miniMapIcon == false and icon.data and objectiveTypes[icon.data.Type]
 end
 
 function addon.IsSkippedObjectivePin(pin)
-    return ignoredPins[pin] and IsObjective(pin.icon) and pin:GetAttribute("nodeignore") == true
+    return ignoredPins[pin] and IsQuestObjectiveIcon(pin.icon) and pin:GetAttribute("nodeignore") == true
 end
 
 local function RestorePin(pin)
@@ -28,9 +28,9 @@ local function RestorePin(pin)
     end
 end
 
-local function UpdatePin(pin)
+local function ApplyPinFilter(pin)
     -- The map wrapper belongs to this pin pool. Questie's icon can be recycled onto the minimap.
-    if skipObjectives and IsObjective(pin.icon) then
+    if skipObjectives and IsQuestObjectiveIcon(pin.icon) then
         if pin:GetAttribute("nodeignore") == nil then
             pin:SetAttribute("nodeignore", true)
             ignoredPins[pin] = true
@@ -41,7 +41,7 @@ local function UpdatePin(pin)
 end
 
 hooksecurefunc(map, "AcquirePin", function(_, pinTemplate, icon)
-    if pinTemplate == template and skipObjectives and icon then
+    if pinTemplate == questiePinTemplate and skipObjectives and icon then
         if InCombatLockdown() then
             refreshPending = true
             return
@@ -49,7 +49,7 @@ hooksecurefunc(map, "AcquirePin", function(_, pinTemplate, icon)
         local pin = icon:GetParent()
         -- Acquisition can reuse a wrapper that previously held an objective.
         if pin and pin.icon == icon then
-            UpdatePin(pin)
+            ApplyPinFilter(pin)
         end
     end
 end)
@@ -65,10 +65,10 @@ function addon.ApplyObjectiveFilter()
     if skipObjectives then
         -- Recheck the live pool after combat since Questie can recycle the wrappers.
         for pin in pairs(ignoredPins) do
-            if not IsObjective(pin.icon) then RestorePin(pin) end
+            if not IsQuestObjectiveIcon(pin.icon) then RestorePin(pin) end
         end
-        for pin in map:EnumeratePinsByTemplate(template) do
-            UpdatePin(pin)
+        for pin in map:EnumeratePinsByTemplate(questiePinTemplate) do
+            ApplyPinFilter(pin)
         end
     else
         for pin in pairs(ignoredPins) do

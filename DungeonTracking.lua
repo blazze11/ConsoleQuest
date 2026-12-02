@@ -1,14 +1,11 @@
 local _, addon = ...
 
-local tracker = QuestieLoader:ImportModule("QuestieTracker")
-local data = QuestieLoader:ImportModule("TrackerData")
-local utils = QuestieLoader:ImportModule("TrackerUtils")
-local log = C_QuestLog
-local session
+local field = addon.FieldTracker
+local questLog = C_QuestLog
+local trackingSession
 local confirmedWing
-local queued
+local refreshQueued
 local loggingOut
-local scopeNotice
 
 function addon.GetDungeonTrackerSettings()
     if type(QuestieControllerDetailsDungeonTracker) ~= "table" then
@@ -17,112 +14,49 @@ function addon.GetDungeonTrackerSettings()
     return QuestieControllerDetailsDungeonTracker
 end
 
-local function TrackerEnabled()
-    local profile, char = Questie.db.profile, Questie.db.char
-    local flags = char[profile.autoTrackQuests and "AutoUntrackedQuests" or "TrackedQuests"]
-    return profile.trackerEnabled and tracker.started and not tracker.disableHooks and flags and char.collapsedZones
-end
-
 function addon.GetDungeonTrackingInfo(dungeon)
-    if not (dungeon and Questie.IsForever and log and log.GetInfo and addon.IsQuestieReady()) then return end
-    local active = session and (session.area == dungeon.id or (dungeon.parent and session.area == dungeon.parent.id))
+    if not (dungeon and field:IsAvailable() and questLog.GetInfo and addon.IsQuestieReady()) then return end
+    local active = trackingSession and (trackingSession.area == dungeon.id
+        or (dungeon.parent and trackingSession.area == dungeon.parent.id))
     local eligible, tracked, quests = 0, 0, {}
     local ids = addon.GetJournalQuestLogIDs()
     for id in pairs(addon.GetDungeonObjectiveIDs(dungeon)) do
         if ids[id] then
             eligible = eligible + 1
-            if active and tracker.IsTrackedByQuestie(id) then
+            if active and field:IsWatched(id) then
                 tracked = tracked + 1
                 quests[id] = true
             end
         end
     end
-    active = active and (eligible > 0 or session.area == dungeon.id)
+    active = active and (eligible > 0 or trackingSession.area == dungeon.id)
     local action
     if active then
         action = "Restore tracker"
-    elseif eligible > 0 and TrackerEnabled() then
+    elseif eligible > 0 then
         action = "Track quests"
     end
-    local hidden = Questie_BaseFrame and not Questie_BaseFrame:IsShown()
-    return {active = active, eligible = eligible, tracked = tracked, quests = quests, action = action, hidden = hidden}
+    return {active = active, eligible = eligible, tracked = tracked, quests = quests, action = action}
 end
 
 function addon.GetDungeonTrackingScope()
-    return session and session.name
+    return trackingSession and trackingSession.name
 end
 
-function addon.GetDungeonScopeAnchor()
-    if scopeNotice and scopeNotice:IsVisible() then return scopeNotice end
+function addon.GetFieldDungeonQuestVisibility(id)
+    if not trackingSession then return end
+    local manual = trackingSession.quests[id]
+    if manual ~= nil then return manual end
+    return trackingSession.objectives[id] == true
 end
 
-local function AnchorTrackerExtras()
-    if addon.AnchorDungeonRun then addon.AnchorDungeonRun() end
-    addon.AnchorChainTracker()
+function addon.SetFieldDungeonQuestVisibility(id, visible)
+    if not trackingSession or InCombatLockdown() then return end
+    trackingSession.quests[id] = visible
+    return true
 end
 
-local function UpdateScopeNotice()
-    if not (session and Questie_BaseFrame) then
-        if scopeNotice then scopeNotice:Hide() end
-        return
-    end
-    if not scopeNotice then
-        scopeNotice = CreateFrame("Frame", nil, Questie_BaseFrame)
-        scopeNotice:Hide()
-        scopeNotice:SetPoint("TOPLEFT", Questie_BaseFrame, "BOTTOMLEFT", 0, -6)
-        scopeNotice:SetSize(300, 16)
-        scopeNotice.label = scopeNotice:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        scopeNotice.label:SetAllPoints()
-        scopeNotice.label:SetJustifyH("LEFT")
-        scopeNotice.label:SetMaxLines(1)
-        scopeNotice.label:SetTextColor(unpack(addon.JournalColors.active))
-        scopeNotice:SetScript("OnShow", AnchorTrackerExtras)
-        scopeNotice:SetScript("OnHide", AnchorTrackerExtras)
-    end
-    scopeNotice.label:SetText("Dungeon filter  ·  " .. session.name)
-    scopeNotice:Show()
-end
-
-local function ApplyOverrides(flags, changes, targets)
-    local changed
-    for key, record in pairs(changes) do
-        if targets[key] == nil then
-            if not record.manual and flags[key] == record.applied and flags[key] ~= record.original then
-                flags[key] = record.original
-                changed = true
-            end
-            changes[key] = nil
-        elseif flags[key] ~= record.applied then
-            record.manual = true
-        end
-    end
-    for key, desired in pairs(targets) do
-        if not changes[key] then
-            local applied = desired and true or nil
-            changes[key] = {original = flags[key], applied = applied}
-            if flags[key] ~= applied then
-                flags[key] = applied
-                changed = true
-            end
-        end
-    end
-    return changed
-end
-
-local function Restore(accepted)
-    if not session then return end
-    if accepted then
-        for id in pairs(session.quests) do
-            if accepted[id] == nil then session.quests[id] = nil end
-        end
-    end
-    local changed = ApplyOverrides(session.flags, session.quests, {})
-    local zonesChanged = ApplyOverrides(session.zones, session.groups, {})
-    session = nil
-    return changed or zonesChanged
-end
-
-local function CurrentObjectives(dungeon, exact)
+local function GetCurrentDungeonObjectives(dungeon, exact)
     if not dungeon then
         confirmedWing = nil
         return
@@ -146,13 +80,12 @@ local function CurrentObjectives(dungeon, exact)
     return family, ids
 end
 
-local function Update()
-    if InCombatLockdown() or not addon.IsQuestieReady() then return end
+local function UpdateDungeonTracking()
+    if InCombatLockdown() or not field:IsAvailable() or not questLog.GetInfo or not addon.IsQuestieReady() then return end
     local settings = QuestieControllerDetailsSettings
-    local profile, char = Questie.db.profile, Questie.db.char
     local autoTrack = type(settings) ~= "table" or settings.trackCurrentDungeonQuests ~= false
     local saved = addon.GetDungeonTrackerSettings()
-    if not (autoTrack or saved.dungeon or saved.pausedInstance or session) then return end
+    if not (autoTrack or saved.dungeon or saved.pausedInstance or trackingSession) then return end
 
     local dungeon, exact = addon.GetCurrentDungeon()
     local instance = dungeon and (dungeon.parent or dungeon).id
@@ -170,67 +103,52 @@ local function Update()
     end
 
     local scope, objectives
-    if TrackerEnabled() then
-        if manual then
-            scope, objectives = manual, addon.GetDungeonObjectiveIDs(manual)
-        elseif autoTrack and not saved.pausedInstance then
-            scope, objectives = CurrentObjectives(dungeon, exact)
-        end
+    if manual then
+        scope, objectives = manual, addon.GetDungeonObjectiveIDs(manual)
+    elseif autoTrack and not saved.pausedInstance then
+        scope, objectives = GetCurrentDungeonObjectives(dungeon, exact)
     end
     if not dungeon or (confirmedWing and confirmedWing.parent.id ~= instance) then confirmedWing = nil end
-    if not (scope or session) then return end
-    local previousSession = session
-    local accepted, groups, found = {}, {}, false
-    local auto = not not profile.autoTrackQuests
-    local flags = char[auto and "AutoUntrackedQuests" or "TrackedQuests"]
-    local zones = char.collapsedZones
-    for id in pairs(addon.GetJournalQuestLogIDs()) do
-        local matches = objectives and objectives[id] == true or false
-        accepted[id] = matches ~= auto
-        if matches then
-            found = true
-            local quest = data.GetQuest(id)
-            local group = quest and utils.GetQuestGroupName and utils.GetQuestGroupName(quest)
-            if group then groups[group] = false end
-        end
-    end
+    if not (scope or trackingSession) then return end
 
-    local changed
-    if session and (not found or session.area ~= scope.id or session.flags ~= flags or session.zones ~= zones) then
-        changed = Restore(accepted)
+    local previousSession = trackingSession
+    local accepted = addon.GetJournalQuestLogIDs()
+    local found = false
+    for id in pairs(objectives or {}) do
+        if accepted[id] then found = true break end
     end
-    if manual and scope and not found then saved.dungeon, saved.instance = nil, nil end
-    if found and flags and zones then
-        session = session or {area = scope.id, name = scope.name, flags = flags, zones = zones, quests = {}, groups = {}}
-        -- Questie clears its own tracking entries on turn-in and abandonment.
-        for id in pairs(session.quests) do
-            if accepted[id] == nil then session.quests[id] = nil end
+    if found then
+        if not trackingSession or trackingSession.area ~= scope.id then
+            trackingSession = {area = scope.id, name = scope.name, quests = {}}
         end
-        local questsChanged = ApplyOverrides(flags, session.quests, accepted)
-        local groupsChanged = ApplyOverrides(zones, session.groups, groups)
-        changed = changed or questsChanged or groupsChanged
+        trackingSession.objectives = objectives
+        for id in pairs(trackingSession.quests) do
+            if not accepted[id] then trackingSession.quests[id] = nil end
+        end
+    else
+        trackingSession = nil
+        if manual then saved.dungeon, saved.instance = nil, nil end
     end
-    if changed then tracker:Update() end
-    UpdateScopeNotice()
-    if previousSession ~= session and addon.RefreshDungeonTrackerMenu then addon.RefreshDungeonTrackerMenu() end
-    local details = addon.QuestDetails
-    if (changed or previousSession ~= session) and details and details:IsShown() and details:GetSummaryDungeon() then
-        details:Refresh()
+    field:QueueRefresh()
+    if previousSession ~= trackingSession then
+        if addon.RefreshDungeonTrackerMenu then addon.RefreshDungeonTrackerMenu() end
+        local details = addon.QuestDetails
+        if details and details:IsShown() and details:GetSummaryDungeon() then details:Refresh() end
     end
 end
 
 function addon.RestoreDungeonTracking()
     if InCombatLockdown() then return false, "Restore the tracker after combat." end
     local saved = addon.GetDungeonTrackerSettings()
-    if not (Questie.IsForever and (session or saved.dungeon)) then
+    if not (field:IsAvailable() and (trackingSession or saved.dungeon)) then
         return false, "No dungeon filter is active."
     end
     if not addon.IsQuestieReady() then return false, "Questie is still loading." end
     local current = addon.GetCurrentDungeon()
     saved.dungeon, saved.instance = nil, nil
     saved.pausedInstance = current and (current.parent or current).id
-    Update()
-    return true, "Questie tracker restored."
+    UpdateDungeonTracking()
+    return true, "Quest tracker restored."
 end
 
 function addon.ToggleDungeonTracking(dungeon)
@@ -245,24 +163,18 @@ function addon.ToggleDungeonTracking(dungeon)
     local current = addon.GetCurrentDungeon()
     local instance = current and (current.parent or current).id
     saved.dungeon, saved.instance, saved.pausedInstance = dungeon.id, instance, nil
-    Update()
-    if session then
-        if status.hidden and tracker.Show then tracker:Show() end
-        if tracker.Expand then tracker:Expand() end
-    end
+    UpdateDungeonTracking()
 end
 
 function addon.QueueDungeonTracking()
-    if queued or loggingOut or not Questie.IsForever or not (log and log.GetInfo) then return end
-    queued = true
+    if refreshQueued or loggingOut or not field:IsAvailable() or not questLog.GetInfo then return end
+    refreshQueued = true
     C_Timer.After(0, function()
-        queued = nil
-        if not loggingOut then Update() end
+        refreshQueued = nil
+        if not loggingOut then UpdateDungeonTracking() end
     end)
 end
 
--- Keep Questie's normal layout and controls. Only override its tracker flags,
--- independent of the Blizzard quest watches.
 local events = CreateFrame("Frame")
 for _, event in ipairs({"PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS",
     "QUEST_LOG_UPDATE", "QUEST_REMOVED", "PLAYER_REGEN_ENABLED", "PLAYER_LOGOUT"}) do
@@ -272,16 +184,10 @@ pcall(events.RegisterEvent, events, "QUEST_WATCH_LIST_CHANGED")
 events:SetScript("OnEvent", function(_, event, id)
     if event == "PLAYER_LOGOUT" then
         loggingOut = true
-        -- Restore the temporary Questie flags before SavedVariables are written.
-        -- No quest-watch APIs or tracker updates run during logout.
-        Restore()
     else
-        if event == "QUEST_REMOVED" and session and id then session.quests[id] = nil end
+        if event == "QUEST_REMOVED" and trackingSession and id then trackingSession.quests[id] = nil end
         addon.QueueDungeonTracking()
     end
 end)
 
-hooksecurefunc(tracker, "Update", function()
-    if session then addon.QueueDungeonTracking() end
-end)
 if Questie.API and Questie.API.RegisterOnReady then Questie.API.RegisterOnReady(addon.QueueDungeonTracking) end

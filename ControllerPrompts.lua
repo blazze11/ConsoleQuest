@@ -1,6 +1,7 @@
 local _, addon = ...
 
 local colors = {
+    questTitle = {0.96, 0.92, 0.85},
     heading = {1, 0.85, 0.61},
     secondary = {0.85, 0.73, 0.52},
     muted = {0.77, 0.72, 0.65},
@@ -27,10 +28,12 @@ function addon.CreateJournalSelection(row, bounds)
     fill:SetAllPoints(bounds or row)
     fill:Hide()
     row.selectionFill = fill
-    if bounds and hasJournalCardAtlases then
-        bounds:SetAtlas(defaultCardAtlas)
+    if hasJournalCardAtlases then
+        if bounds then
+            bounds:SetAtlas(defaultCardAtlas)
+            bounds:SetVertexColor(1, 0.81, 0.62)
+        end
         fill:SetAtlas(selectedCardAtlas)
-        bounds:SetVertexColor(1, 0.81, 0.62)
         fill:SetVertexColor(1, 0.90, 0.72)
         row.usesJournalCard = true
         return
@@ -64,10 +67,10 @@ local function UpdateJournalHover(driver)
         return
     end
     if InCombatLockdown() then return end
-    local x, y = GetCursorPosition()
+    local cursorX, cursorY = GetCursorPosition()
     -- Controller scrolling and reward reflow can bring a new row under a stationary mouse.
-    if x == mouseX and y == mouseY then return end
-    mouseX, mouseY = x, y
+    if cursorX == mouseX and cursorY == mouseY then return end
+    mouseX, mouseY = cursorX, cursorY
     driver.selectRow(row)
 end
 
@@ -180,7 +183,7 @@ local orders = {
     PADLSHOULDER = 13, PADLTRIGGER = 14, PADRSHOULDER = 15, PADRTRIGGER = 16,
     PAD1 = 21, PAD3 = 22, PAD4 = 23, PAD2 = 24,
 }
-local maxEntries = 4
+local defaultMaxColumns = 4
 local gap = 15
 local minRowHeight = 26
 local bottomPadding = 7
@@ -210,6 +213,7 @@ end
 -- Prompts use {button, fallback, label} with optional disabled, reserve and order fields.
 -- reserve is an alternative label or list of labels that the slot must be able to fit.
 -- By default the grid fits up to four columns. Grouped footers start a new row for each control group.
+-- Centered rows fit as many prompts as the width allows and balance wrapped rows.
 function addon.CreatePromptFooter(parent, inset, divider, activate)
     local footer = CreateFrame("Frame", nil, parent)
     footer:SetPoint("BOTTOMLEFT", inset, bottomPadding)
@@ -224,16 +228,16 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
     local measure = footer:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     measure:Hide()
 
-    function footer:SetPrompts(prompts, parentWidth, columns, groupByControl)
+    function footer:SetPrompts(prompts, parentWidth, columns, groupByControl, centerRows)
         local width = math.max(1, (parentWidth or parent:GetWidth()) - 2 * inset)
         for i, prompt in ipairs(prompts) do
             local button = prompt[1]:match("[^-]+$") or prompt[1]
             prompt.position = prompt.order or orders[button] or 17
             prompt.index = i
         end
-        table.sort(prompts, function(a, b)
-            if a.position ~= b.position then return a.position < b.position end
-            return a.index < b.index
+        table.sort(prompts, function(firstPrompt, secondPrompt)
+            if firstPrompt.position ~= secondPrompt.position then return firstPrompt.position < secondPrompt.position end
+            return firstPrompt.index < secondPrompt.index
         end)
 
         local glyphs = {}
@@ -248,14 +252,16 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
         local naturalWidth = glyphWidth + glyphGap + widestLabel
         local fittingColumns = math.floor((width + gap) / (naturalWidth + gap))
         local compactColumns = width >= 2 * (glyphWidth + glyphGap + compactLabelWidth) + gap and 2 or 1
-        local columnCount = columns
-            or math.min(maxEntries, math.max(1, #prompts), math.max(compactColumns, fittingColumns))
+        local columnLimit = centerRows and #prompts or defaultMaxColumns
+        local columnCount = columns or math.max(1, math.min(columnLimit, #prompts, math.max(compactColumns, fittingColumns)))
+        if centerRows and not columns and #prompts > columnCount then
+            columnCount = math.ceil(#prompts / math.ceil(#prompts / columnCount))
+        end
         local columnWidth = math.max(1, math.floor((width - (columnCount - 1) * gap) / columnCount))
         if not columns then columnWidth = math.min(columnWidth, naturalWidth) end
         glyphWidth = math.min(glyphWidth, math.max(1, columnWidth - glyphGap - 1))
         local labelOffset = glyphWidth + glyphGap
         local labelWidth = math.max(1, columnWidth - labelOffset)
-        local left = (width - columnCount * columnWidth - (columnCount - 1) * gap) / 2
         measure:SetWidth(labelWidth)
         measure:SetWordWrap(true)
 
@@ -327,27 +333,29 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
             slot.label:Hide()
         end
 
-        local y = 0
+        local rowOffset = 0
         for _, line in ipairs(rows) do
-            local middle = -y - line.height / 2
+            local rowCenterY = -rowOffset - line.height / 2
+            local columnsInRow = centerRows and #line or columnCount
+            local left = (width - columnsInRow * columnWidth - (columnsInRow - 1) * gap) / 2
             for column, slot in ipairs(line) do
-                local x = left + (column - 1) * (columnWidth + gap)
+                local columnLeft = left + (column - 1) * (columnWidth + gap)
                 if slot.button then
                     slot.button:ClearAllPoints()
-                    slot.button:SetPoint("TOPLEFT", footer, "TOPLEFT", x, -y)
+                    slot.button:SetPoint("TOPLEFT", footer, "TOPLEFT", columnLeft, -rowOffset)
                     slot.button:SetSize(columnWidth, line.height)
                     slot.button:Show()
                 end
                 slot.glyph:ClearAllPoints()
-                slot.glyph:SetPoint("LEFT", footer, "TOPLEFT", x, middle)
+                slot.glyph:SetPoint("LEFT", footer, "TOPLEFT", columnLeft, rowCenterY)
                 slot.glyph:Show()
                 slot.label:ClearAllPoints()
-                slot.label:SetPoint("LEFT", footer, "TOPLEFT", x + labelOffset, middle)
+                slot.label:SetPoint("LEFT", footer, "TOPLEFT", columnLeft + labelOffset, rowCenterY)
                 slot.label:Show()
             end
-            y = y + line.height
+            rowOffset = rowOffset + line.height
         end
-        if self:GetHeight() ~= math.max(1, y) then self:SetHeight(math.max(1, y)) end
+        if self:GetHeight() ~= math.max(1, rowOffset) then self:SetHeight(math.max(1, rowOffset)) end
         if activate then
             for i = 1, #prompts do
                 local slot = slots[i]
@@ -358,7 +366,7 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
                 end
             end
         end
-        return y + bottomPadding
+        return rowOffset + bottomPadding
     end
 
     return footer

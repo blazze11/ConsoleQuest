@@ -2,7 +2,7 @@ local _, addon = ...
 
 -- Map.LoadingScreenID and LoadingScreens file IDs from Forever 1.60.1.71037.
 -- Wings inherit the loading screen for their shared instance.
-local classicScreens = {
+local classicLoadingScreens = {
     [209] = 131869,  -- Shadowfang Keep
     [491] = 131865,  -- Razorfen Kraul
     [717] = 131870,  -- The Stockade
@@ -24,7 +24,7 @@ local classicScreens = {
     [2557] = 131835, -- Dire Maul
 }
 
-local foreverScreens = {
+local foreverLoadingScreens = {
     [1216] = 7963784,  -- Blackmaw Hold
     [16544] = 7963775, -- City of Dalaran
     [16611] = 7963782, -- Ruins of Lordaeron
@@ -53,8 +53,8 @@ end
 local function FindDungeonArtwork(dungeon)
     if not dungeon then return end
     local area = (dungeon.parent or dungeon).id
-    local classic = classicScreens[area]
-    return classic or foreverScreens[area], classic ~= nil
+    local classic = classicLoadingScreens[area]
+    return classic or foreverLoadingScreens[area], classic ~= nil
 end
 
 function addon.HasDungeonArtwork(dungeon)

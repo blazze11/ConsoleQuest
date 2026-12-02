@@ -2,14 +2,14 @@ local _, addon = ...
 
 -- Forever instance IDs, cross-checked with the installed dungeon journal.
 -- These are instance map IDs, separate from Questie's area IDs.
-local instanceAreas = {
+local areaByInstanceID = {
     [389] = 2437, [43] = 718, [36] = 1581, [33] = 209, [48] = 719, [34] = 717,
     [90] = 721, [47] = 491, [129] = 722, [70] = 1337, [209] = 1176, [349] = 2100,
     [109] = 1477, [230] = 1584, [289] = 2057, [2999] = 16611, [2959] = 16544,
     [3001] = 16985, [2970] = "drowned", [3039] = 17780, [2998] = 16732,
     [3065] = 16919, [2994] = "alcaz", [2974] = 1216,
 }
-local sharedAreas = {[189] = 796, [229] = 1583, [429] = 2557, [329] = 2017}
+local sharedAreaByInstanceID = {[189] = 796, [229] = 1583, [429] = 2557, [329] = 2017}
 local wingMaps = {[302] = "scarletGraveyard", [303] = "scarletLibrary",
     [304] = "scarletArmory", [305] = "scarletCathedral"}
 -- First map tile IDs from the Forever dungeon maps. Shared Stratholme art
@@ -39,7 +39,7 @@ local wingRooms = {
         "The Scarlet Bastion", "The Hall of Lights", "The Hoard", "The Crimson Throne"},
     stratholmeUndead = {"Elders' Square", "The Gauntlet", "Slaughter Square", "The Slaughter House"},
 }
-local function NameKey(name)
+local function NormalizeDungeonName(name)
     if type(name) ~= "string" or (issecretvalue and issecretvalue(name)) then return end
     return name:lower():gsub("’", "'"):gsub("^the%s+", ""):gsub("[%s%p]", "")
 end
@@ -55,13 +55,13 @@ function addon.GetDungeonEntranceChoices(instances)
     end
     for _, instance in ipairs(instances) do
         if not instance[3] then
-            local id, name = instance[1], NameKey(instance[2])
-            local family = sharedAreas[id]
+            local id, name = instance[1], NormalizeDungeonName(instance[2])
+            local family = sharedAreaByInstanceID[id]
             local wing = areas[wingMaps[id]]
             if family then
                 -- Some markers name each wing separately, while Stratholme names the whole instance.
                 for _, dungeon in ipairs(list) do
-                    if dungeon.parent and dungeon.parent.id == family and NameKey(dungeon.name) == name then
+                    if dungeon.parent and dungeon.parent.id == family and NormalizeDungeonName(dungeon.name) == name then
                         wing = dungeon
                         break
                     end
@@ -72,7 +72,7 @@ function addon.GetDungeonEntranceChoices(instances)
                     if dungeon.parent and dungeon.parent.id == family then Add(dungeon) end
                 end
             else
-                Add(wing or areas[instanceAreas[id]])
+                Add(wing or areas[areaByInstanceID[id]])
             end
         end
     end
@@ -80,12 +80,12 @@ function addon.GetDungeonEntranceChoices(instances)
 end
 
 local function MatchesRoom(text, dungeon, family)
-    local key = NameKey(text)
+    local key = NormalizeDungeonName(text)
     if not key or key == "" then return end
-    if key == NameKey(dungeon.name) then return true end
+    if key == NormalizeDungeonName(dungeon.name) then return true end
     if not family then return end
     for _, room in ipairs(wingRooms[dungeon.id] or {}) do
-        if key == NameKey(room) then return true end
+        if key == NormalizeDungeonName(room) then return true end
     end
     -- Blizzard supplies localized floor names as globals on Classic clients.
     local floors = {
@@ -95,7 +95,7 @@ local function MatchesRoom(text, dungeon, family)
         ubrs = "BLACKROCKSPIRE7",
     }
     local floor = floors[dungeon.id]
-    return floor and key == NameKey(_G["DUNGEON_FLOOR_" .. floor])
+    return floor and key == NormalizeDungeonName(_G["DUNGEON_FLOOR_" .. floor])
 end
 
 function addon.GetCurrentDungeon()
@@ -104,10 +104,10 @@ function addon.GetCurrentDungeon()
     if kind ~= "party" and kind ~= "raid" then return end
     if issecretvalue and issecretvalue(instance) then return end
     local list, areas = addon.GetDungeonCatalogue()
-    local direct = areas[instanceAreas[instance]]
+    local direct = areas[areaByInstanceID[instance]]
     if direct then return direct, true end
 
-    local family = sharedAreas[instance]
+    local family = sharedAreaByInstanceID[instance]
     local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
     local wing = map and areas[wingMaps[map]]
     if wing and wing.parent.id == family then return wing, true end
@@ -147,20 +147,20 @@ local groupActivityAliases = {
 }
 
 local function FindDungeonActivity(dungeon)
-    local name = NameKey(dungeon.name)
+    local name = NormalizeDungeonName(dungeon.name)
     local aliases = {}
     for _, alias in ipairs(groupActivityAliases[dungeon.id] or {}) do
-        aliases[NameKey(alias)] = true
+        aliases[NormalizeDungeonName(alias)] = true
     end
     local aliasMatch, mapMatch
     for _, id in ipairs(C_LFGList.GetAvailableActivities(dungeonCategoryID) or {}) do
         local info = C_LFGList.GetActivityInfoTable(id)
         if info then
-            local full, short = NameKey(info.fullName), NameKey(info.shortName)
+            local full, short = NormalizeDungeonName(info.fullName), NormalizeDungeonName(info.shortName)
             if name and (full == name or short == name) then return id end
             if not aliasMatch and (aliases[full] or aliases[short]) then aliasMatch = id end
             -- Only match by instance map for dungeons that don't share a map with another wing.
-            if not mapMatch and instanceAreas[info.mapID] == dungeon.id then mapMatch = id end
+            if not mapMatch and areaByInstanceID[info.mapID] == dungeon.id then mapMatch = id end
         end
     end
     return aliasMatch or mapMatch

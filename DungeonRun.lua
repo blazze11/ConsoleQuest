@@ -1,65 +1,15 @@
 local _, addon = ...
 
-local colors = addon.JournalColors
-local frame = CreateFrame("Frame", nil, UIParent)
-local width, top = 280, 39
-frame:SetSize(width, top)
-frame:SetClampedToScreen(true)
-frame:Hide()
-
-local function MakeLabel(parent, font, x, y, labelWidth)
-    local text = parent:CreateFontString(nil, "OVERLAY", font)
-    text:SetPoint("TOPLEFT", x, y)
-    text:SetJustifyH("LEFT")
-    if labelWidth then text:SetWidth(labelWidth) end
-    return text
-end
-
-local title = MakeLabel(frame, "GameFontNormal", 0, 0, width - 24)
-title:SetMaxLines(1)
-title:SetTextColor(unpack(colors.heading))
-local timer = MakeLabel(frame, "GameFontHighlightSmall", 0, -20)
-local gold = MakeLabel(frame, "GameFontHighlightSmall", 106, -20)
-local run, current, exact, demo
-local rows, rosters = {}, {}
-local anchor, belowQuestie
+local field = addon.FieldTracker
+local run, currentDungeon, isExactDungeonMatch, demoRun
+local encounterRosters = {}
 local corpseRunTimeout = 90 * 60
 
-function addon.GetVisibleDungeonRunTracker()
-    if frame:IsShown() then return frame, belowQuestie end
-end
-
-local function Layout()
-    local questie = Questie_BaseFrame
-    if questie and not questie:IsShown() then questie = nil end
-    local scope = addon.GetDungeonScopeAnchor and addon.GetDungeonScopeAnchor()
-    local target = scope or questie or UIParent
-    local room = questie and (target:GetBottom() or 0) * target:GetEffectiveScale() / frame:GetEffectiveScale() - 12 or 0
-    local below = questie ~= nil and room >= frame:GetHeight()
-    if target == anchor and below == belowQuestie then return end
-    anchor, belowQuestie = target, below
-    frame:ClearAllPoints()
-    if below then
-        frame:SetPoint("TOPLEFT", target, "BOTTOMLEFT", 0, -8)
-    elseif questie then
-        frame:SetPoint("TOPRIGHT", questie, "TOPLEFT", -12, 0)
-    else
-        frame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -36, -260)
-    end
-    return true
-end
-
-function addon.AnchorDungeonRun()
-    if frame:IsShown() then Layout() end
-end
-
-frame:SetScript("OnHide", function() addon.AnchorChainTracker() end)
-
-local function Plain(value)
+local function GetPublicValue(value)
     if not (issecretvalue and issecretvalue(value)) then return value end
 end
 
-local function Normalize(name)
+local function NormalizeNameForMatch(name)
     if type(name) == "string" then
         return (name:gsub("|H[^|]*|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
             :lower():gsub("’", "'"):gsub("[%s%p]", ""))
@@ -78,8 +28,8 @@ local omitted = {
     [1176] = {Ruuzlu = true},
 }
 
-local function Roster(area)
-    if rosters[area.id] then return rosters[area.id] end
+local function GetEncounterRoster(area)
+    if encounterRosters[area.id] then return encounterRosters[area.id] end
     local roster = {}
     local faction = UnitFactionGroup("player")
     local metadata = addon.ForeverDungeonBossIDs[area.id] or {}
@@ -109,17 +59,17 @@ local function Roster(area)
             end
         end
     end
-    rosters[area.id] = roster
+    encounterRosters[area.id] = roster
     return roster
 end
 
-local function CurrentAreas()
-    if exact or not current.parent then return {current} end
+local function GetRunAreas()
+    if isExactDungeonMatch or not currentDungeon.parent then return {currentDungeon} end
     local list, byID = addon.GetDungeonCatalogue()
     if run.wing and byID[run.wing] then return {byID[run.wing]} end
     local areas = {}
     for _, area in ipairs(list) do
-        if area.parent and area.parent.id == current.parent.id then areas[#areas + 1] = area end
+        if area.parent and area.parent.id == currentDungeon.parent.id then areas[#areas + 1] = area end
     end
     return areas
 end
@@ -140,165 +90,124 @@ local function FormatCoin(value)
         or ("%dg %ds %dc"):format(math.floor(value / 10000), math.floor(value / 100) % 100, value % 100)
 end
 
-local function UpdateTime(view)
+local function FormatTime(view)
     local elapsed = view.elapsed or math.max(0, GetServerTime() - view.started)
     local time = ("%d:%02d"):format(math.floor(elapsed / 60), elapsed % 60)
     if elapsed >= 3600 then time = ("%d:%02d:%02d"):format(math.floor(elapsed / 3600), math.floor(elapsed / 60) % 60, elapsed % 60) end
-    timer:SetText("Time " .. time)
+    return time
 end
 
-local function UpdateLootValue(view)
-    gold:SetText("Loot value " .. FormatCoin(addon.DungeonRunLootValue(view)))
+local function GetRunView()
+    local settings = QuestieControllerDetailsSettings
+    if demoRun then return demoRun, {demoRun.dungeon}, demoRun.dungeon end
+    if not (run and currentDungeon) or (type(settings) == "table" and settings.showDungeonRun == false) then return end
+    local areas = GetRunAreas()
+    return run, areas, #areas == 1 and areas[1] or currentDungeon.parent or currentDungeon
 end
 
-local function RenderEncounters(areas, view, collapsed)
-    local count, y = 0, top
-    local function Add(text, color, inset)
-        count = count + 1
-        local row = rows[count] or MakeLabel(frame, "GameFontHighlightSmall", inset, -y, width - 18)
-        rows[count] = row
-        row:SetPoint("TOPLEFT", inset, -y)
-        row:SetText(text)
-        row:SetTextColor(unpack(color))
-        row:Show()
-        y = y + math.ceil(row:GetStringHeight()) + 3
-    end
-    if not collapsed then
-        for _, rare in ipairs({false, true}) do
-            local heading = rare and "Rares" or "Bosses"
-            for _, area in ipairs(areas) do
-                for _, entry in ipairs(Roster(area)) do
-                    if (entry.rare == true) == rare then
-                        if heading then
-                            if count > 0 then y = y + 4 end
-                            Add(heading, colors.heading, 0)
-                            heading = nil
-                        end
-                        local color = IsDefeated(entry, view.kills) and colors.completed or colors.muted
-                        Add(entry.name, color, 9)
+local function RunStats(view)
+    return FormatTime(view) .. "  ·  " .. FormatCoin(addon.DungeonRunLootValue(view))
+end
+
+local function HideDefeatedEncounters()
+    local settings = QuestieControllerDetailsSettings
+    return type(settings) == "table" and settings.hideDefeatedDungeonRunEncounters == true
+end
+
+function addon.GetFieldDungeonRun(showRows)
+    local view, areas, displayArea = GetRunView()
+    if not view then return end
+    local hideDefeated = HideDefeatedEncounters()
+    local bosses, defeated, count = showRows and {}, 0, 0
+    for _, rare in ipairs(showRows and {false, true} or {false}) do
+        for _, area in ipairs(areas) do
+            for _, entry in ipairs(GetEncounterRoster(area)) do
+                if (entry.rare == true) == rare then
+                    local done = IsDefeated(entry, view.kills)
+                    if not rare then
+                        count = count + 1
+                        if done then defeated = defeated + 1 end
+                    end
+                    if bosses and not (hideDefeated and done) then
+                        bosses[#bosses + 1] = {
+                            key = area.id .. ":" .. entry.name, name = entry.name,
+                            state = done and "completed" or "active", rare = rare,
+                        }
                     end
                 end
             end
         end
-        if count == 0 then Add("Boss roster unavailable", colors.secondary, 0) end
     end
-    for i = count + 1, #rows do rows[i]:Hide() end
-    return y
-end
-
-local function Render()
-    local settings = QuestieControllerDetailsSettings
-    if not demo and (not (run and current and not run.hidden)
-        or (type(settings) == "table" and settings.showDungeonRun == false)) then
-        frame:Hide()
-        return
-    end
-    local view = demo or run
-    local areas = demo and {demo.dungeon} or CurrentAreas()
-    local viewSettings = demo or addon.GetDungeonTrackerSettings()
-    local displayArea = #areas == 1 and areas[1] or current.parent or current
-    title:SetText((viewSettings.runCollapsed and "+  " or "") .. (demo and "Demo · " or "") .. displayArea.name)
-    UpdateTime(view)
-    UpdateLootValue(view)
-    frame:SetHeight(RenderEncounters(areas, view, viewSettings.runCollapsed))
-    Layout()
-    frame:Show()
-    addon.AnchorChainTracker()
-end
-
-function addon.RefreshDungeonRunVisibility()
-    if run then run.hidden = nil end
-    Render()
+    return {name = (demoRun and "Demo · " or "") .. displayArea.name, stats = showRows and RunStats(view), bosses = bosses,
+        count = count > 0 and ("%d/%d defeated"):format(defeated, count) or nil}
 end
 
 local demoBossInterval = 6
 
 local function StopDemo()
-    demo = nil
-    Render()
+    demoRun = nil
+    field:QueueRefresh()
 end
 
 function addon.ToggleDungeonRunDemo()
-    if demo then StopDemo() return end
+    if demoRun then StopDemo() return end
     if not (Questie.IsForever and addon.IsQuestieReady()) then
         print("Questie Controller Details: Wait for Questie to finish loading, then try /qct rundemo again.")
         return
     end
     local _, areas = addon.GetDungeonCatalogue()
     local dungeon = areas.drowned
-    if not dungeon or #Roster(dungeon) == 0 then
+    if not dungeon or #GetEncounterRoster(dungeon) == 0 then
         print("Questie Controller Details: Drowned City demo data is unavailable.")
         return
     end
-    demo = {
+    demoRun = {
         dungeon = dungeon, started = GetServerTime(), elapsed = 0, lootedCoins = 0, kills = {},
         items = {{count = 0, price = 150}, {count = 0, price = 6400}}, bosses = {},
     }
-    for _, entry in ipairs(Roster(dungeon)) do
+    for _, entry in ipairs(GetEncounterRoster(dungeon)) do
         if entry.rare then
-            demo.rare = demo.rare or entry
+            demoRun.rare = demoRun.rare or entry
         else
-            demo.bosses[#demo.bosses + 1] = entry
+            demoRun.bosses[#demoRun.bosses + 1] = entry
         end
     end
-    Render()
+    field:QueueRefresh()
 end
 
 local function DefeatDemoEncounter(entry)
-    for _, member in ipairs(entry.members) do demo.kills[member.key] = true end
+    for _, member in ipairs(entry.members) do demoRun.kills[member.key] = true end
 end
 
 local function UpdateDemo()
-    local elapsed = math.min(GetServerTime() - demo.started, #demo.bosses * demoBossInterval)
-    if elapsed <= demo.elapsed then return end
-    demo.elapsed = elapsed
-    demo.lootedCoins = math.floor(elapsed / 3) * 211
-    demo.items[1].count = math.floor(elapsed / 2)
-    demo.items[2].count = math.floor(elapsed / 12)
-    for i = 1, math.floor(elapsed / demoBossInterval) do DefeatDemoEncounter(demo.bosses[i]) end
-    if demo.rare and elapsed >= 9 then DefeatDemoEncounter(demo.rare) end
-    Render()
+    local elapsed = math.min(GetServerTime() - demoRun.started, #demoRun.bosses * demoBossInterval)
+    if elapsed <= demoRun.elapsed then return end
+    demoRun.elapsed = elapsed
+    demoRun.lootedCoins = math.floor(elapsed / 3) * 211
+    demoRun.items[1].count = math.floor(elapsed / 2)
+    demoRun.items[2].count = math.floor(elapsed / 12)
+    for i = 1, math.floor(elapsed / demoBossInterval) do DefeatDemoEncounter(demoRun.bosses[i]) end
+    if demoRun.rare and elapsed >= 9 then DefeatDemoEncounter(demoRun.rare) end
+    field:QueueRefresh()
 end
 
-local header = CreateFrame("Button", nil, frame)
-header:SetPoint("TOPLEFT")
-header:SetPoint("TOPRIGHT", -24, 0)
-header:SetHeight(17)
-header:RegisterForClicks("LeftButtonUp")
-header:SetScript("OnClick", function()
-    local saved = demo or addon.GetDungeonTrackerSettings()
-    saved.runCollapsed = not saved.runCollapsed or nil
-    Render()
-end)
-local close = CreateFrame("Button", nil, frame)
-close:SetPoint("TOPRIGHT", -1, 0)
-close:SetSize(18, 17)
-close:SetNormalFontObject(GameFontHighlightSmall)
-close:SetHighlightFontObject(GameFontNormalSmall)
-close:SetText("X")
-close:SetScript("OnClick", function()
-    if demo then StopDemo() return end
-    if run then run.hidden = true end
-    frame:Hide()
-end)
-
-local function Sync(event)
+local function SyncDungeonRun(event)
     if not (Questie.IsForever and addon.IsQuestieReady()) then return end
     local saved = addon.GetDungeonTrackerSettings()
-    current, exact = addon.GetCurrentDungeon()
-    if not current then
+    currentDungeon, isExactDungeonMatch = addon.GetCurrentDungeon()
+    if not currentDungeon then
         if not IsInInstance() and saved.run then
             local now = GetServerTime()
-            if Plain(UnitIsDeadOrGhost("player")) == true and not saved.run.corpseRun then
+            if GetPublicValue(UnitIsDeadOrGhost("player")) == true and not saved.run.corpseRun then
                 saved.run.corpseRun = now
             end
             if not saved.run.corpseRun or now - saved.run.corpseRun > corpseRunTimeout then saved.run = nil end
         end
         run = nil
-        Render()
+        field:QueueRefresh()
         return
     end
-    local area = (current.parent or current).id
+    local area = (currentDungeon.parent or currentDungeon).id
     local previous = run
     local now = GetServerTime()
     if not saved.run or saved.run.area ~= area
@@ -306,47 +215,47 @@ local function Sync(event)
         saved.run = {area = area, started = now, lootedCoins = 0, kills = {}}
     end
     run = saved.run
-    local instanceName = Plain(GetInstanceInfo())
+    local instanceName = GetPublicValue(GetInstanceInfo())
     if type(instanceName) == "string" then run.instanceName = instanceName end
     if (previous ~= run or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST")
-        and Plain(UnitIsDeadOrGhost("player")) == false then run.corpseRun = nil end
-    if exact then run.wing = current.id end
-    Render()
+        and GetPublicValue(UnitIsDeadOrGhost("player")) == false then run.corpseRun = nil end
+    if isExactDungeonMatch then run.wing = currentDungeon.id end
+    field:QueueRefresh()
 end
 
 local function CreatureID(guid)
-    guid = Plain(guid)
+    guid = GetPublicValue(guid)
     if type(guid) ~= "string" then return end
     local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
     if kind == "Creature" or kind == "Vehicle" then return tonumber(id) end
 end
 
 local function RecordKill(encounter, name, guid)
-    if not run or not current or not IsInInstance() then return end
-    name = Normalize(Plain(name))
+    if not run or not currentDungeon or not IsInInstance() then return end
+    name = NormalizeNameForMatch(GetPublicValue(name))
     local npc = CreatureID(guid)
     if not (encounter or npc or name) then return end
-    local scopes = CurrentAreas()
-    if current.parent then
+    local scopes = GetRunAreas()
+    if currentDungeon.parent then
         scopes = {}
         for _, wing in ipairs(addon.GetDungeonCatalogue()) do
-            if wing.parent and wing.parent.id == current.parent.id then scopes[#scopes + 1] = wing end
+            if wing.parent and wing.parent.id == currentDungeon.parent.id then scopes[#scopes + 1] = wing end
         end
     end
     local matchesByID, matchesByName = {}, {}
     for _, area in ipairs(scopes) do
-        for _, boss in ipairs(Roster(area)) do
-            local groupNameMatches = boss.previousKey and name and name == Normalize(boss.name)
+        for _, boss in ipairs(GetEncounterRoster(area)) do
+            local groupNameMatches = boss.previousKey and name and name == NormalizeNameForMatch(boss.name)
             for _, member in ipairs(boss.members) do
                 local ids = member.ids
                 if encounter and (encounter == boss.encounter or ids.encounters and tContains(ids.encounters, encounter))
                     or npc and ids.npcs and tContains(ids.npcs, npc) then
                     matchesByID[#matchesByID + 1] = member.key
                 elseif name then
-                    local matched = groupNameMatches or name == Normalize(member.name)
+                    local matched = groupNameMatches or name == NormalizeNameForMatch(member.name)
                     if not matched then
                         for _, alias in ipairs(ids.aliases or {}) do
-                            if Normalize(alias) == name then matched = true break end
+                            if NormalizeNameForMatch(alias) == name then matched = true break end
                         end
                     end
                     if matched then matchesByName[#matchesByName + 1] = member.key end
@@ -361,27 +270,27 @@ local function RecordKill(encounter, name, guid)
             changed = true
         end
     end
-    if changed then Render() end
+    if changed then field:QueueRefresh() end
 end
 
 local NameFromCombatText = addon.MatchDungeonRunText
 
 local function ObserveCorpse(unit)
-    if not (run and current and unit) or Plain(UnitIsDead(unit)) ~= true then return end
-    local guid = Plain(UnitGUID(unit))
-    if CreatureID(guid) or Plain(UnitCanAttack("player", unit)) == true then
+    if not (run and currentDungeon and unit) or GetPublicValue(UnitIsDead(unit)) ~= true then return end
+    local guid = GetPublicValue(UnitGUID(unit))
+    if CreatureID(guid) or GetPublicValue(UnitCanAttack("player", unit)) == true then
         RecordKill(nil, UnitName(unit), guid)
     end
 end
 
 local function ScanCorpses()
-    if not (run and current) then return end
+    if not (run and currentDungeon) then return end
     ObserveCorpse("target")
     ObserveCorpse("mouseover")
-    local plates = C_NamePlate and C_NamePlate.GetNamePlates and Plain(C_NamePlate.GetNamePlates())
+    local plates = C_NamePlate and C_NamePlate.GetNamePlates and GetPublicValue(C_NamePlate.GetNamePlates())
     if not plates or (issecrettable and issecrettable(plates)) then return end
     for _, plate in ipairs(plates) do
-        if not plate:IsForbidden() then ObserveCorpse(Plain(plate.namePlateUnitToken)) end
+        if not plate:IsForbidden() then ObserveCorpse(GetPublicValue(plate.namePlateUnitToken)) end
     end
 end
 
@@ -393,9 +302,10 @@ local function ClearResetRun(message)
     if not reset then return end
     local _, areas = addon.GetDungeonCatalogue()
     local dungeon = areas[previous.wing or previous.area]
-    local name = Normalize(reset)
-    if name == Normalize(previous.instanceName)
-        or dungeon and (name == Normalize(dungeon.name) or dungeon.parent and name == Normalize(dungeon.parent.name)) then
+    local name = NormalizeNameForMatch(reset)
+    if name == NormalizeNameForMatch(previous.instanceName)
+        or dungeon and (name == NormalizeNameForMatch(dungeon.name)
+            or dungeon.parent and name == NormalizeNameForMatch(dungeon.parent.name)) then
         saved.run = nil
     end
 end
@@ -412,27 +322,28 @@ local lootEvents = {CHAT_MSG_LOOT = true, CHAT_MSG_MONEY = true, GET_ITEM_INFO_R
 for event in pairs(lootEvents) do pcall(events.RegisterEvent, events, event) end
 events:SetScript("OnEvent", function(_, event, ...)
     if lootEvents[event] then
-        if run and current and IsInInstance() and addon.UpdateDungeonRunLoot(run, event, ...) and not demo
-            and frame:IsShown() then
-            UpdateLootValue(run)
+        if run and currentDungeon and IsInInstance() and addon.UpdateDungeonRunLoot(run, event, ...) and not demoRun then
+            if field:HasVisibleRunStats() then field:UpdateRunStats(RunStats(run)) end
         end
     elseif event == "ENCOUNTER_END" then
         local id, name, _, _, success = ...
-        success = Plain(success)
-        if success == 1 or success == true then RecordKill(Plain(id), name) end
+        success = GetPublicValue(success)
+        if success == 1 or success == true then RecordKill(GetPublicValue(id), name) end
     elseif event == "BOSS_KILL" then
         local id, name = ...
-        RecordKill(Plain(id), name)
+        RecordKill(GetPublicValue(id), name)
     elseif event == "PARTY_KILL" then
         RecordKill(nil, nil, select(2, ...))
     elseif event == "UNIT_DIED" then
         RecordKill(nil, nil, (...))
     elseif event == "CHAT_MSG_COMBAT_HOSTILE_DEATH" then
+        if not (run and currentDungeon) then return end
         local message = ...
         RecordKill(nil, NameFromCombatText(message, UNITDIESOTHER or "%s dies.")
             or NameFromCombatText(message, UNITDESTROYEDOTHER or "%s is destroyed.")
             or NameFromCombatText(message, SELFKILLOTHER))
     elseif event == "CHAT_MSG_COMBAT_XP_GAIN" then
+        if not (run and currentDungeon) then return end
         local name = NameFromCombatText((...), COMBATLOG_XPGAIN_FIRSTPERSON, "suffix")
         if name then RecordKill(nil, name) end
     elseif event == "PLAYER_DEAD" then
@@ -448,21 +359,20 @@ events:SetScript("OnEvent", function(_, event, ...)
     elseif event == "NAME_PLATE_UNIT_ADDED" then
         ObserveCorpse((...))
     else
-        Sync(event)
+        SyncDungeonRun(event)
         if event == "PLAYER_ENTERING_WORLD" then
             C_Timer.After(1, function()
-                Sync()
+                SyncDungeonRun()
                 ScanCorpses()
             end)
         end
     end
 end)
 C_Timer.NewTicker(1, function()
-    if demo then
+    if demoRun then
         UpdateDemo()
-    elseif frame:IsShown() and run then
-        UpdateTime(run)
+    elseif run and field:HasVisibleRunStats() then
+        field:UpdateRunStats(RunStats(run))
     end
-    if frame:IsShown() and Layout() then addon.AnchorChainTracker() end
 end)
-if Questie.API and Questie.API.RegisterOnReady then Questie.API.RegisterOnReady(Sync) end
+if Questie.API and Questie.API.RegisterOnReady then Questie.API.RegisterOnReady(SyncDungeonRun) end

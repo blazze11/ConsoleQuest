@@ -216,6 +216,6 @@ local function RegisterImmersionQuestTitles()
     end
 end
 
-local api = Questie.API
-if api and api.RegisterOnReady then api.RegisterOnReady(RegisterNPCQuestTooltips) end
+local questieAPI = Questie.API
+if questieAPI and questieAPI.RegisterOnReady then questieAPI.RegisterOnReady(RegisterNPCQuestTooltips) end
 RegisterImmersionQuestTitles()

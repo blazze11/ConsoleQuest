@@ -2,6 +2,7 @@ local _, addon = ...
 local map = WorldMapFrame
 if not (map and ConsolePort and ConsolePort.GetCursorNode and ConsolePort.SetCursorNodeIfActive) then return end
 local colors = addon.JournalColors
+local journalTitles = addon.JournalTitles
 local hbdPins = QuestieLoader and QuestieLoader:ImportModule("HBDPins")
 local questiePinTemplate = hbdPins and hbdPins.worldmapPinTemplate
 local questieMapTooltip = QuestieLoader and QuestieLoader:ImportModule("MapIconTooltip")
@@ -118,10 +119,10 @@ local function GetPinDungeons(node)
     end
 end
 
-local function GetQuestFocusState(id, questiePin)
+local function GetQuestFocusState(id)
     if not (id and C_QuestLog and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id)) then return end
     local questieFocused
-    if questiePin and addon.GetQuestieFocusState and addon.ToggleQuestieFocus then
+    if addon.IsQuestieReady() and addon.GetQuestieFocusState and addon.ToggleQuestieFocus then
         questieFocused = addon.GetQuestieFocusState(id)
         if questieFocused then return true, true end
     end
@@ -133,12 +134,6 @@ local function GetQuestFocusState(id, questiePin)
     end
     if questieFocused == false then return false, true end
     if superTracking then return false end
-end
-
-local function GetPinFocusTarget(node)
-    local id, _, questiePin = GetPinQuest(node)
-    local focused, useQuestie = GetQuestFocusState(id, questiePin)
-    if focused ~= nil then return id, focused, useQuestie end
 end
 
 local function ToggleQuestFocus(id, focused, useQuestie)
@@ -218,47 +213,65 @@ local function IsMapValue(value, expectedType)
     return not (issecretvalue and issecretvalue(value)) and type(value) == expectedType
 end
 
+local function IsNormalizedMapPoint(mapX, mapY)
+    return IsMapValue(mapX, "number") and IsMapValue(mapY, "number")
+        and mapX >= 0 and mapX <= 1 and mapY >= 0 and mapY <= 1
+end
+
 local function GetPanPlayerPosition()
     if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition) then return end
     local mapID = C_Map.GetBestMapForUnit("player")
     if not IsMapValue(mapID, "number") then return end
-    local pos = C_Map.GetPlayerMapPosition(mapID, "player")
-    if (issecretvalue and issecretvalue(pos)) or not pos then return end
-    local x, y = pos:GetXY()
-    if IsMapValue(x, "number") and IsMapValue(y, "number") and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
-        return mapID, x, y
+    local playerPosition = C_Map.GetPlayerMapPosition(mapID, "player")
+    if (issecretvalue and issecretvalue(playerPosition)) or not playerPosition then return end
+    local mapX, mapY = playerPosition:GetXY()
+    if IsNormalizedMapPoint(mapX, mapY) then
+        return mapID, mapX, mapY
     end
 end
 
-local function WritePanCoordinates(pill, label, x, y)
+local function WritePanCoordinates(pill, label, mapX, mapY)
     if pill.label:GetText() ~= label then
         pill.label:SetText(label)
         pill:SetWidth(math.ceil(pill.label:GetStringWidth()) + 102)
     end
     local values = "--"
-    if IsMapValue(x, "number") and IsMapValue(y, "number") and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
-        values = ("%.1f, %.1f"):format(x * 100, y * 100)
+    if IsNormalizedMapPoint(mapX, mapY) then
+        values = ("%.1f, %.1f"):format(mapX * 100, mapY * 100)
     end
     if pill.values:GetText() ~= values then pill.values:SetText(values) end
 end
 
-local function UpdatePanMapInfo(view)
-    local u, v = OpenMapAPI.GetView()
-    local mapID = IsMapValue(u, "number") and IsMapValue(v, "number") and OpenMapAPI.MapAt and OpenMapAPI.MapAt(u, v)
-    local name, x, y
+local function ReadPanZone(view, worldX, worldY)
+    local mapID = worldX and worldY and OpenMapAPI.MapAt and OpenMapAPI.MapAt(worldX, worldY)
+    local name, mapX, mapY
     if IsMapValue(mapID, "number") then
-        if OpenMapAPI.MapFromWorld then x, y = OpenMapAPI.MapFromWorld(mapID, u, v) end
+        if OpenMapAPI.MapFromWorld then mapX, mapY = OpenMapAPI.MapFromWorld(mapID, worldX, worldY) end
         local info = C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(mapID)
         if IsMapValue(info, "table") and IsMapValue(info.name, "string") then name = info.name end
     end
-    WritePanCoordinates(diamondCoordinates, name or "Diamond", x, y)
-
     local title, fishing = name
     if IsMapValue(mapID, "number") and view.PlaceLabel then
         -- Use OpenMap's hover formatting and fishing data for the whole zone.
-        local ok, zoneText, fishingText = pcall(view.PlaceLabel, mapID, x, y, true)
+        local ok, zoneText, fishingText = pcall(view.PlaceLabel, mapID, mapX, mapY, true)
         if ok then title, fishing = zoneText, fishingText end
     end
+    return {name = name, mapX = mapX, mapY = mapY, title = title, fishing = fishing}
+end
+
+local panZoneInfo
+local function UpdatePanMapInfo(view)
+    local worldX, worldY = OpenMapAPI.GetView()
+    worldX, worldY = IsMapValue(worldX, "number") and worldX or nil, IsMapValue(worldY, "number") and worldY or nil
+    local now = GetTime()
+    if not panZoneInfo or panZoneInfo.view ~= view or panZoneInfo.worldX ~= worldX or panZoneInfo.worldY ~= worldY
+        or now >= panZoneInfo.retryAt then
+        panZoneInfo = ReadPanZone(view, worldX, worldY)
+        panZoneInfo.view, panZoneInfo.worldX, panZoneInfo.worldY = view, worldX, worldY
+        panZoneInfo.retryAt = now + 0.8
+    end
+    WritePanCoordinates(diamondCoordinates, panZoneInfo.name or "Diamond", panZoneInfo.mapX, panZoneInfo.mapY)
+    local title, fishing = panZoneInfo.title, panZoneInfo.fishing
     if IsMapValue(title, "string") and title ~= "" then
         local showFishing = IsMapValue(fishing, "string") and fishing ~= ""
         if panZoneName:GetText() ~= title then panZoneName:SetText(title) end
@@ -278,15 +291,16 @@ end
 local panShortcut = CreateFrame("Frame", nil, map)
 panShortcut:SetFrameStrata("DIALOG")
 panShortcut:Hide()
+local mapBackKey = "PAD2"
+local questDetailsKey = "PAD1"
+local questActionsKey = "PADRSHOULDER"
+local questFocusKey = "PAD3"
 local panKey = "PADRSTICK"
-local panCenterKey = "PAD1"
+local panCenterKey = "PAD4"
 local panMarkerKey = "PADLSTICK"
-local panTooltipKey = "PAD3"
-local panShiftTooltipKey = "PAD4"
-local panQuestFocusKey = "PADRSHOULDER"
-local panQuestActionsKey = "PADLTRIGGER"
-local panQuestDetailsKey = "PADRTRIGGER"
-local panQuestKeys = {[panQuestFocusKey] = true, [panQuestActionsKey] = true, [panQuestDetailsKey] = true}
+local panTooltipKey = "PADLTRIGGER"
+local panShiftTooltipKey = "PADRTRIGGER"
+local panQuestKeys = {[questFocusKey] = true, [questActionsKey] = true, [questDetailsKey] = true}
 local panKeyDown, panExitKeyDown
 
 local panButton = CreateFrame("Button", nil, map)
@@ -339,7 +353,7 @@ local function ShowPanButtonTooltip(self)
     GameTooltip:ClearLines()
     GameTooltip:AddLine("Map panning")
     GameTooltip:AddLine(addon.ControlPrompt(panKey, "R3", active and "Exit pan" or "Pan mode"), 1, 1, 1)
-    if CanOpenPanSettings() then GameTooltip:AddLine("Right-click for journal settings", 1, 1, 1) end
+    if CanOpenPanSettings() then GameTooltip:AddLine("Right-click for " .. journalTitles.settings, 1, 1, 1) end
     GameTooltip:Show()
 end
 
@@ -372,116 +386,38 @@ local function GetPanView()
         and not (view.DungeonViewShown and view.DungeonViewShown()) then return view end
 end
 
-local function CanSetMapWaypoint()
-    local rule = Enum and Enum.GameRule and Enum.GameRule.WorldMapTrackingPinDisabled
-    return not InCombatLockdown()
-        and not (rule and C_GameRules and C_GameRules.IsGameRuleActive and C_GameRules.IsGameRuleActive(rule))
-end
-
-local function CanPlacePanMarker(view)
-    return view and view.TrackPoint and OpenMapAPI.MapAt and OpenMapAPI.MapFromWorld and CanSetMapWaypoint()
-end
-
-local function IsWaypointPoint(mapID, x, y)
+local function IsWaypointPoint(mapID, mapX, mapY)
     return IsMapValue(mapID, "number") and mapID > 0
-        and IsMapValue(x, "number") and IsMapValue(y, "number") and x >= 0 and x <= 1 and y >= 0 and y <= 1
+        and IsNormalizedMapPoint(mapX, mapY)
 end
 
 local function GetPinWaypoint(node)
     local _, _, questiePin, pin = GetPinQuest(node)
     if not pin then return end
-    local mapID, x, y
+    local mapID, mapX, mapY
     local api = OpenMapAPI
     if questiePin then
         local icon = pin.icon
         mapID = icon.UiMapID
-        if IsMapValue(icon.x, "number") and IsMapValue(icon.y, "number") then x, y = icon.x / 100, icon.y / 100 end
+        if IsMapValue(icon.x, "number") and IsMapValue(icon.y, "number") then mapX, mapY = icon.x / 100, icon.y / 100 end
     elseif pin.questMark and api and api.MapFromWorld then
         mapID = pin.data.map
-        if mapID and pin.u and pin.v then x, y = api.MapFromWorld(mapID, pin.u, pin.v) end
+        if mapID and pin.u and pin.v then mapX, mapY = api.MapFromWorld(mapID, pin.u, pin.v) end
     elseif pin.GetPosition then
         mapID = map:GetMapID()
-        x, y = pin:GetPosition()
+        mapX, mapY = pin:GetPosition()
         -- Pins on the continent canvas can be navigated to using their own zone coordinates.
-        if IsWaypointPoint(mapID, x, y) and api and api.IsStitched and api.IsStitched()
+        if IsWaypointPoint(mapID, mapX, mapY) and api and api.IsStitched and api.IsStitched()
             and api.WorldFromMap and api.MapAt and api.MapFromWorld then
-            local u, v = api.WorldFromMap(mapID, x, y)
-            local zone = u and v and api.MapAt(u, v)
+            local worldX, worldY = api.WorldFromMap(mapID, mapX, mapY)
+            local zone = worldX and worldY and api.MapAt(worldX, worldY)
             if zone and zone ~= mapID and zone ~= (OpenMap and OpenMap.MapStitch and OpenMap.MapStitch.WORLD) then
-                local zx, zy = api.MapFromWorld(zone, u, v)
-                if IsWaypointPoint(zone, zx, zy) then mapID, x, y = zone, zx, zy end
+                local zoneX, zoneY = api.MapFromWorld(zone, worldX, worldY)
+                if IsWaypointPoint(zone, zoneX, zoneY) then mapID, mapX, mapY = zone, zoneX, zoneY end
             end
         end
     end
-    if IsWaypointPoint(mapID, x, y) then return {mapID = mapID, x = x, y = y} end
-end
-
-local function CanSetNativeWaypoint(mapID)
-    return C_Map and C_Map.SetUserWaypoint and UiMapPoint and UiMapPoint.CreateFromCoordinates
-        and (not C_Map.CanSetUserWaypointOnMap or C_Map.CanSetUserWaypointOnMap(mapID))
-end
-
-function addon.CanSetQuestWaypoint(point)
-    if not (point and IsWaypointPoint(point.mapID, point.x, point.y) and CanSetMapWaypoint()) then return false end
-    local view = GetPanView()
-    return not not (CanSetNativeWaypoint(point.mapID) or view and view.TrackPoint or TomTom and TomTom.AddWaypoint)
-end
-
-local tomTomQuestWaypoint, tomTomFollowsMapPin
-local waypointOwner = "QuestieControllerDetails"
-
-local function ReplaceTomTomQuestWaypoint(waypoint, mapPin)
-    local previous = tomTomQuestWaypoint
-    tomTomQuestWaypoint = waypoint and waypoint.from == waypointOwner and waypoint or nil
-    tomTomFollowsMapPin = tomTomQuestWaypoint and mapPin
-    if previous and previous ~= waypoint and TomTom and TomTom.RemoveWaypoint
-        and (not TomTom.IsValidWaypoint or TomTom:IsValidWaypoint(previous)) then
-        TomTom:RemoveWaypoint(previous)
-    end
-end
-
-local function TrackQuestWithTomTom(mapID, x, y, title, mapPin)
-    if not (TomTom and TomTom.AddWaypoint) then return end
-    local options = {title = title, from = waypointOwner, persistent = false, crazy = not TomTom.SetCrazyArrow}
-    if mapPin then options.world, options.minimap = false, false end
-    local ok, waypoint = pcall(TomTom.AddWaypoint, TomTom, mapID, x, y, options)
-    if not (ok and waypoint) then return end
-    ReplaceTomTomQuestWaypoint(waypoint, mapPin)
-    if TomTom.SetCrazyArrow then
-        -- TomTom returns an existing waypoint without activating its arrow.
-        local arrival = TomTom.profile and TomTom.profile.arrow and TomTom.profile.arrow.arrival
-        pcall(TomTom.SetCrazyArrow, TomTom, waypoint, waypoint.arrivaldistance or arrival or 15, title)
-    end
-    return true
-end
-
-local function ClearTomTomAfterMapPinRemoved()
-    if tomTomFollowsMapPin and not InCombatLockdown() and C_Map and C_Map.HasUserWaypoint
-        and not C_Map.HasUserWaypoint() then
-        ReplaceTomTomQuestWaypoint()
-    end
-end
-
-function addon.SetQuestWaypoint(point, title)
-    if not (point and IsWaypointPoint(point.mapID, point.x, point.y) and CanSetMapWaypoint()) then return end
-    if not IsMapValue(title, "string") or title == "" then title = "Quest waypoint" end
-    local mapID, x, y = point.mapID, point.x, point.y
-    if CanSetNativeWaypoint(mapID) then
-        local ok, placed = pcall(C_Map.SetUserWaypoint, UiMapPoint.CreateFromCoordinates(mapID, x, y))
-        if ok and placed then
-            if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then
-                pcall(C_SuperTrack.SetSuperTrackedUserWaypoint, true)
-            end
-            TrackQuestWithTomTom(mapID, x, y, title, true)
-            return true
-        end
-    end
-    if TrackQuestWithTomTom(mapID, x, y, title) then return true end
-    local view = GetPanView()
-    if view and view.TrackPoint and pcall(view.TrackPoint, mapID, x, y, title) then
-        ReplaceTomTomQuestWaypoint()
-        return true
-    end
+    if IsWaypointPoint(mapID, mapX, mapY) then return {mapID = mapID, x = mapX, y = mapY} end
 end
 
 local function CanOpenPinQuestActions(id, node)
@@ -489,44 +425,52 @@ local function CanOpenPinQuestActions(id, node)
         or addon.CanOpenWorldMapQuestActions(id, GetPinWaypoint(node)))
 end
 
-local function IsPanMarkerUnderReticle(view, u, v, zoom)
+local function CanOpenPinQuestPanel(id, node, actions)
+    return id and addon.IsQuestieReady() and addon.OpenWorldMapQuestDetails and (not actions
+        or CanOpenPinQuestActions(id, node))
+end
+
+local function IsPanMarkerUnderReticle(view, worldX, worldY, zoom, marker)
     local scroll = map.ScrollContainer
-    if not (scroll and u and v and zoom and view.WaypointPoint and view.ClearPin
-        and OpenMapAPI.WorldFromMap) then return false end
-    local mapID, x, y = view.WaypointPoint()
-    if not (mapID and x and y) then return false end
-    local markerU, markerV = OpenMapAPI.WorldFromMap(mapID, x, y)
-    if not (markerU and markerV) then return false end
+    if not (scroll and zoom and OpenMapAPI.WorldFromMap) then return false end
+    local markerWorldX, markerWorldY = OpenMapAPI.WorldFromMap(marker.mapID, marker.x, marker.y)
+    if not (markerWorldX and markerWorldY) then return false end
     local halfWidth, halfHeight = view.ViewHalfExtents(zoom)
     local width, height = scroll:GetWidth(), scroll:GetHeight()
     if halfWidth <= 0 or halfHeight <= 0 or width <= 0 or height <= 0 then return false end
     -- Compare in viewport units so the hit area follows the drawn marker at any zoom.
-    local dx = (markerU - u) * width / (2 * halfWidth)
-    local dy = (markerV - v) * height / (2 * halfHeight)
+    local offsetX = (markerWorldX - worldX) * width / (2 * halfWidth)
+    local offsetY = (markerWorldY - worldY) * height / (2 * halfHeight)
     local radius = 14 * (view.db and view.db.iconScale or 1)
-    return dx * dx + dy * dy <= radius * radius
+    return offsetX * offsetX + offsetY * offsetY <= radius * radius
+end
+
+local function GetPanMarkerAction(view)
+    if not (view and OpenMapAPI.MapAt and OpenMapAPI.MapFromWorld) then return end
+    local worldX, worldY, zoom = OpenMapAPI.GetView()
+    if not (worldX and worldY) then return end
+    local marker = addon.GetQuestWaypoint()
+    if marker and IsPanMarkerUnderReticle(view, worldX, worldY, zoom, marker) then return marker, true end
+    local mapID = OpenMapAPI.MapAt(worldX, worldY)
+    local worldMapID = OpenMap.MapStitch and OpenMap.MapStitch.WORLD
+    if not mapID or mapID == worldMapID then return end
+    local mapX, mapY = OpenMapAPI.MapFromWorld(mapID, worldX, worldY)
+    local point = {mapID = mapID, x = mapX, y = mapY}
+    if addon.CanSetQuestWaypoint(point) then return point end
 end
 
 local function TogglePanMarker()
-    local view = GetPanView()
-    if not CanPlacePanMarker(view) or GetOpenMenu() or GetCurrentKeyBoardFocus() then return end
-    local u, v, zoom = OpenMapAPI.GetView()
-    if not (u and v) then return end
-    if IsPanMarkerUnderReticle(view, u, v, zoom) then
-        view.ClearPin()
-        return
-    end
-    local mapID = OpenMapAPI.MapAt(u, v)
-    local worldMapID = OpenMap.MapStitch and OpenMap.MapStitch.WORLD
-    if not mapID or mapID == worldMapID then return end
-    local x, y = OpenMapAPI.MapFromWorld(mapID, u, v)
-    if x and y and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
-        -- Follow a waypoint without entering OpenMap's saved-pin editor.
-        view.TrackPoint(mapID, x, y)
+    if GetOpenMenu() or GetCurrentKeyBoardFocus() then return end
+    local point, remove = GetPanMarkerAction(GetPanView())
+    if remove then
+        addon.ClearQuestWaypoint()
+    elseif point then
+        local zone = C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(point.mapID)
+        addon.SetQuestWaypoint(point, IsMapValue(zone, "table") and zone.name or "Map marker")
     end
 end
 
-local panCursor, panNode, panX, panY
+local panCursor, panNode, panStickX, panStickY
 local panHadCursor
 local panSettings, panStartedMoving
 local SelectPanExitNode, panFocusRequest, UpdatePanPreview, ClearPanPreview, TogglePanTooltip, OpenPanPanel
@@ -536,6 +480,11 @@ local panQuestPresses = {}
 local panQuestPanel
 local zoomTilt, zoomLimit = 0, nil
 local zoomRate = 1.8
+local closePanSettings
+local emulatedStickDown
+local panHoverNode, panTooltipMode, nextPanPreview, lastPanScan
+local panQuestieTooltip, panLogTooltip, panHoverKind
+local centeredPinRequest
 
 local function ResizePanTargetGlow(node, zoom)
     local mapScale = map:GetEffectiveScale()
@@ -557,39 +506,53 @@ local function CanRestorePanNode(node, allowSkippedObjective)
     local scroll = map.ScrollContainer
     if not scroll or not IsWithin(node, scroll) then return true end
     -- A pin can still be shown even after panning has moved it outside the canvas.
-    local x, y = node:GetCenter()
+    local nodeCenterX, nodeCenterY = node:GetCenter()
     local left, bottom, width, height = scroll:GetRect()
-    if not (x and y and left and bottom and width and height) then return false end
+    if not (nodeCenterX and nodeCenterY and left and bottom and width and height) then return false end
     local scale = node:GetEffectiveScale() / scroll:GetEffectiveScale()
-    x, y = x * scale, y * scale
-    return x >= left and x <= left + width and y >= bottom and y <= bottom + height
+    nodeCenterX, nodeCenterY = nodeCenterX * scale, nodeCenterY * scale
+    return nodeCenterX >= left and nodeCenterX <= left + width and nodeCenterY >= bottom and nodeCenterY <= bottom + height
 end
 
-local function BeginPanMovement(view, u, v, zoom)
+local function BeginPanMovement(view, worldX, worldY, zoom)
     if panStartedMoving then return end
     -- Cancel any outstanding glide and let OpenMap know the view was moved.
-    view.ShowNow(u, v, zoom)
+    view.ShowNow(worldX, worldY, zoom)
     panStartedMoving = true
+end
+
+local function CenterPanOnNode(view, node, instant)
+    local scroll = map.ScrollContainer
+    if not (scroll and node and node ~= scroll and IsWithin(node, scroll)
+        and CanRestorePanNode(node, not instant)) then return end
+    local worldX, worldY, zoom = OpenMapAPI.GetView()
+    local centerX, centerY = scroll:GetCenter()
+    local nodeCenterX, nodeCenterY = node:GetCenter()
+    local width, height = scroll:GetWidth(), scroll:GetHeight()
+    if not (worldX and worldY and zoom and centerX and centerY and nodeCenterX and nodeCenterY)
+        or width <= 0 or height <= 0 then return end
+    local halfWidth, halfHeight = view.ViewHalfExtents(zoom)
+    if halfWidth <= 0 or halfHeight <= 0 then return end
+    local scale = node:GetEffectiveScale() / scroll:GetEffectiveScale()
+    local targetWorldX = worldX + (nodeCenterX * scale - centerX) * 2 * halfWidth / width
+    local targetWorldY = worldY - (nodeCenterY * scale - centerY) * 2 * halfHeight / height
+    panStickX, panStickY, zoomTilt, zoomLimit = nil, nil, 0, nil
+    if instant then
+        view.ShowNow(targetWorldX, targetWorldY, zoom)
+        panStartedMoving = true
+    else
+        BeginPanMovement(view, worldX, worldY, zoom)
+        view.PanTo(targetWorldX, targetWorldY)
+    end
+    return true
 end
 
 local function CenterPanTarget()
     local view = GetPanView()
-    local scroll, node = map.ScrollContainer, panTargetNode
-    if not (view and scroll and node and IsWithin(node, scroll) and CanRestorePanNode(node, panDestinationQuest ~= nil))
-        or GetOpenMenu() or GetCurrentKeyBoardFocus() then return end
-    local u, v, zoom = OpenMapAPI.GetView()
-    local centerX, centerY = scroll:GetCenter()
-    local x, y = node:GetCenter()
-    local width, height = scroll:GetWidth(), scroll:GetHeight()
-    if not (u and v and zoom and centerX and centerY and x and y) or width <= 0 or height <= 0 then return end
-    local halfWidth, halfHeight = view.ViewHalfExtents(zoom)
-    if halfWidth <= 0 or halfHeight <= 0 then return end
-    local scale = node:GetEffectiveScale() / scroll:GetEffectiveScale()
-    BeginPanMovement(view, u, v, zoom)
-    panX, panY, zoomTilt, zoomLimit = nil, nil, 0, nil
-    view.PanTo(u + (x * scale - centerX) * 2 * halfWidth / width,
-        v - (y * scale - centerY) * 2 * halfHeight / height)
-    return true
+    if view then UpdatePanPreview(true) end
+    if view and not GetOpenMenu() and not GetCurrentKeyBoardFocus() then
+        return CenterPanOnNode(view, panTargetNode)
+    end
 end
 
 local function SetPanControlsEnabled(enabled)
@@ -606,11 +569,12 @@ local function StopMapPan(restoreCursor)
         and panTargetNode
     if panDestinationQuest then addon.CancelCenteredQuestPin() end
     panDestinationQuest = nil
+    panZoneInfo = nil
     SetPanControlsEnabled(false)
     ClearPanPreview()
     panInput:Hide()
     local followZone = panSettings and panStartedMoving
-    panX, panY, panStartedMoving = nil, nil, nil
+    panStickX, panStickY, panStartedMoving = nil, nil, nil
     panQuestPresses = {}
     panQuestPanel = nil
     zoomTilt, zoomLimit = 0, nil
@@ -648,19 +612,32 @@ end
 
 local function CenterPanOnPlayer(view)
     if not OpenMapAPI.WorldFromMap then return end
-    local mapID, x, y = GetPanPlayerPosition()
+    local mapID, mapX, mapY = GetPanPlayerPosition()
     if not mapID then return end
-    local u, v = OpenMapAPI.WorldFromMap(mapID, x, y)
+    local worldX, worldY = OpenMapAPI.WorldFromMap(mapID, mapX, mapY)
     local _, _, zoom = OpenMapAPI.GetView()
-    if not (IsMapValue(u, "number") and IsMapValue(v, "number") and IsMapValue(zoom, "number")) then return end
-    view.ShowNow(u, v, zoom)
+    if not (IsMapValue(worldX, "number") and IsMapValue(worldY, "number") and IsMapValue(zoom, "number")) then return end
+    view.ShowNow(worldX, worldY, zoom)
     panStartedMoving = true
 end
 
-local function StartMapPan(centerOnPlayer)
+local function GetSelectedMapPin()
+    if not CanUseCursor() then return end
+    local scroll = map.ScrollContainer
+    local pin = ConsolePort:GetCursorNode()
+    while pin and pin ~= scroll and pin ~= map do
+        if questiePinTemplate and pin.pinTemplate == questiePinTemplate then return pin.icon end
+        if pin.pinTemplate or (pin.look and IsMapValue(pin.u, "number") and IsMapValue(pin.v, "number")) then return pin end
+        pin = pin:GetParent()
+    end
+end
+
+local function StartMapPan(useStartMode)
     local view = GetPanView()
     if not view or GetOpenMenu() or GetCurrentKeyBoardFocus() then return end
     if panInput:IsShown() then return true end
+    local mode = useStartMode and not addon.IsQuestMapCenterPending() and addon.GetPanStartMode()
+    local selectedPin = mode == "pin" and GetSelectedMapPin()
     -- OpenMap can reload the host map and its quest list when its scroll settles.
     -- Hold the host map until pan mode ends, even when pausing at a map edge.
     if view.db and view.db.autoSwitch == true then
@@ -680,10 +657,12 @@ local function StartMapPan(centerOnPlayer)
     SetPanControlsEnabled(true)
     panShortcut:Hide()
     panInput:Show()
-    local tooltip = GameTooltip
-    if tooltip and not tooltip:IsForbidden() and addon.IsGuideMapPin(tooltip:GetOwner()) then tooltip:Hide() end
     UpdatePanButton()
-    if centerOnPlayer and not addon.IsQuestMapCenterPending() then CenterPanOnPlayer(view) end
+    if mode == "player" then
+        CenterPanOnPlayer(view)
+    elseif selectedPin then
+        CenterPanOnNode(view, selectedPin, true)
+    end
     UpdatePanMapInfo(view)
     UpdatePanPreview()
     return true
@@ -695,7 +674,6 @@ local function ToggleMapPan()
     StartMapPan(true)
 end
 
-local closePanSettings
 local function OpenPanSettings(button)
     if InCombatLockdown() or panQuestPanel or GetOpenMenu() or not CanOpenPanSettings() then return end
     if panInput:IsShown() then StopMapPan(true) end
@@ -727,7 +705,6 @@ local function CanUsePanShortcut()
     return node and node:IsVisible() and IsWithin(node, map)
 end
 
-local emulatedStickDown
 local function CheckEmulatedPanShortcut()
     local getCVar = (C_CVar and C_CVar.GetCVar) or GetCVar
     if not (HasFreeMapCursor() and CanUsePanShortcut() and getCVar and C_GamePad
@@ -765,17 +742,17 @@ panShortcut:SetScript("OnGamePadButtonUp", function(self, key)
     if pressed and CanUsePanShortcut() then ToggleMapPan() end
 end)
 
-panInput:SetScript("OnGamePadStick", function(self, stick, x, y, length)
+panInput:SetScript("OnGamePadStick", function(self, stick, stickX, stickY, length)
     if InCombatLockdown() or panQuestPanel then return end
     self:SetPropagateKeyboardInput(false)
     local deadzone = 0.18
     if stick == "Left" then
         local strength = length > deadzone and (length - deadzone) / ((1 - deadzone) * length) or 0
-        panX, panY = x * strength, y * strength
+        panStickX, panStickY = stickX * strength, stickY * strength
     elseif stick == "Right" then
-        local magnitude = math.min(1, math.abs(y))
+        local magnitude = math.min(1, math.abs(stickY))
         local tilt = magnitude > deadzone and ((magnitude - deadzone) / (1 - deadzone)) ^ 1.8 or 0
-        if y < 0 then tilt = -tilt end
+        if stickY < 0 then tilt = -tilt end
         if tilt == 0 or tilt * zoomTilt < 0 then
             zoomLimit = nil
         end
@@ -783,26 +760,26 @@ panInput:SetScript("OnGamePadStick", function(self, stick, x, y, length)
     end
 end)
 
-local function ZoomPanView(view, u, v, zoom, elapsed)
+local function ZoomPanView(view, worldX, worldY, zoom, elapsed)
     -- OpenMap clamps zoom by location. Wait for the center or zoom to change
     -- before retrying a direction that already reached its limit.
-    if zoomLimit and math.abs(zoomLimit.u - u) < 1e-6 and math.abs(zoomLimit.v - v) < 1e-6
-        and math.abs(zoomLimit.zoom - zoom) < 1e-6 then return u, v, zoom end
+    if zoomLimit and math.abs(zoomLimit.worldX - worldX) < 1e-6 and math.abs(zoomLimit.worldY - worldY) < 1e-6
+        and math.abs(zoomLimit.zoom - zoom) < 1e-6 then return worldX, worldY, zoom end
     zoomLimit = nil
     -- Scale at the render frame rate, with small changes near the stick deadzone.
     local targetZoom = zoom * math.exp(zoomTilt * zoomRate * math.min(elapsed, 0.05))
-    if math.abs(targetZoom - zoom) < 1e-6 then return u, v, zoom end
+    if math.abs(targetZoom - zoom) < 1e-6 then return worldX, worldY, zoom end
     -- Use the same zoom activity marker as OpenMap's native stick control.
     view.padZoomAt = GetTime()
-    view.ShowNow(u, v, targetZoom)
+    view.ShowNow(worldX, worldY, targetZoom)
     panStartedMoving = true
-    local newU, newV, newZoom = OpenMapAPI.GetView()
-    if not (newU and newV and newZoom) then return u, v, zoom end
+    local newWorldX, newWorldY, newZoom = OpenMapAPI.GetView()
+    if not (newWorldX and newWorldY and newZoom) then return worldX, worldY, zoom end
     if panTargetNode and panTargetNode:IsVisible() then ResizePanTargetGlow(panTargetNode, newZoom) end
     if math.abs(newZoom - zoom) < 1e-6 then
-        zoomLimit = {u = newU, v = newV, zoom = newZoom}
+        zoomLimit = {worldX = newWorldX, worldY = newWorldY, zoom = newZoom}
     end
-    return newU, newV, newZoom
+    return newWorldX, newWorldY, newZoom
 end
 
 panInput:SetScript("OnUpdate", function(_, elapsed)
@@ -810,24 +787,24 @@ panInput:SetScript("OnUpdate", function(_, elapsed)
     local view = GetPanView()
     if not view or GetOpenMenu() or GetCurrentKeyBoardFocus() then return StopMapPan(false) end
     UpdatePanPreview()
-    local moving = panX and (panX ~= 0 or panY ~= 0)
+    local moving = panStickX and (panStickX ~= 0 or panStickY ~= 0)
     if not moving and zoomTilt == 0 then return end
     if panDestinationQuest then
         panDestinationQuest, panStartedMoving = nil, nil
         addon.CancelCenteredQuestPin()
         UpdatePanPreview(true)
     end
-    local u, v, zoom = OpenMapAPI.GetView()
-    if not (u and v and zoom) then return StopMapPan(false) end
+    local worldX, worldY, zoom = OpenMapAPI.GetView()
+    if not (worldX and worldY and zoom) then return StopMapPan(false) end
     if zoomTilt ~= 0 then
-        u, v, zoom = ZoomPanView(view, u, v, zoom, elapsed)
+        worldX, worldY, zoom = ZoomPanView(view, worldX, worldY, zoom, elapsed)
     end
     if not moving then return end
-    BeginPanMovement(view, u, v, zoom)
+    BeginPanMovement(view, worldX, worldY, zoom)
     local halfWidth, halfHeight = view.ViewHalfExtents(zoom)
     -- Give Blizzard's scroll easing a nearby target without changing canvas scale.
     local lookAhead = 0.12
-    view.PanTo(u + panX * halfWidth * lookAhead, v - panY * halfHeight * lookAhead)
+    view.PanTo(worldX + panStickX * halfWidth * lookAhead, worldY - panStickY * halfHeight * lookAhead)
 end)
 
 local function PanCancelDown(self, cancel)
@@ -839,20 +816,15 @@ local function PanCancelUp(self, cancel)
     self:SetPropagateKeyboardInput(not cancel)
     if cancel then StopMapPan(true) end
 end
-local function CanOpenPanQuestPanel(id, actions)
-    return id and addon.OpenWorldMapQuestDetails and (not actions
-        or CanOpenPinQuestActions(id, panTargetNode))
-end
-
 local function GetPanQuestTarget(key)
     if not GetPanView() or GetOpenMenu() or GetCurrentKeyBoardFocus() then return end
-    local id, name, questiePin = GetPinQuest(panTargetNode)
-    if key == panQuestFocusKey then
-        local focused, useQuestie = GetQuestFocusState(id, questiePin)
+    local id, name = GetPinQuest(panTargetNode)
+    if key == questFocusKey then
+        local focused, useQuestie = GetQuestFocusState(id)
         if focused ~= nil then return id, name, focused, useQuestie end
-    elseif CanOpenPanQuestPanel(id, key == panQuestActionsKey) then
+    elseif CanOpenPinQuestPanel(id, panTargetNode, key == questActionsKey) then
         return id, name
-    elseif key == panQuestDetailsKey and addon.IsQuestieReady() and GetPinDungeons(panTargetNode) then
+    elseif key == questDetailsKey and addon.IsQuestieReady() and GetPinDungeons(panTargetNode) then
         return panTargetNode
     end
 end
@@ -861,10 +833,11 @@ panInput:SetScript("OnGamePadButtonDown", function(self, key)
     if InCombatLockdown() or panQuestPanel then return end
     if key == panKey then panExitKeyDown = true end
     if panQuestKeys[key] then
+        UpdatePanPreview(true)
         panQuestPresses[key] = GetPanQuestTarget(key)
-        return PanCancelDown(self, panQuestPresses[key] ~= nil)
+        return PanCancelDown(self, true)
     end
-    PanCancelDown(self, key == "PAD2" or key == panKey or key == panMarkerKey
+    PanCancelDown(self, key == mapBackKey or key == panKey or key == panMarkerKey
         or key == panCenterKey or key == panTooltipKey or key == panShiftTooltipKey)
 end)
 panInput:SetScript("OnGamePadButtonUp", function(self, key)
@@ -881,11 +854,11 @@ panInput:SetScript("OnGamePadButtonUp", function(self, key)
     elseif panQuestKeys[key] then
         local pressed = panQuestPresses[key]
         panQuestPresses[key] = nil
-        self:SetPropagateKeyboardInput(pressed == nil)
+        self:SetPropagateKeyboardInput(false)
         if not pressed then return end
         local id, name, focused, useQuestie = GetPanQuestTarget(key)
         if id ~= pressed then return end
-        if key == panQuestFocusKey then
+        if key == questFocusKey then
             ToggleQuestFocus(id, focused, useQuestie)
         elseif id == panTargetNode then
             OpenPanPanel(function(onClose)
@@ -894,9 +867,9 @@ panInput:SetScript("OnGamePadButtonUp", function(self, key)
                 end
             end)
         else
-            local actions = key == panQuestActionsKey
+            local actions = key == questActionsKey
             OpenPanPanel(function(onClose)
-                if GetPinQuest(panTargetNode) == id and CanOpenPanQuestPanel(id, actions) then
+                if GetPinQuest(panTargetNode) == id and CanOpenPinQuestPanel(id, panTargetNode, actions) then
                     return addon.OpenWorldMapQuestDetails(id, name, onClose, true, actions,
                         actions and GetPinWaypoint(panTargetNode))
                 end
@@ -910,7 +883,7 @@ panInput:SetScript("OnGamePadButtonUp", function(self, key)
             StopMapPan(true)
         end
     else
-        PanCancelUp(self, key == "PAD2")
+        PanCancelUp(self, key == mapBackKey)
     end
 end)
 panInput:SetScript("OnKeyDown", function(self, key) PanCancelDown(self, key == "ESCAPE") end)
@@ -957,10 +930,10 @@ local function GetTooltipQuests(tooltip, owner)
             for _, quest in pairs(giver) do Add(quest.questId) end
         end
         if #ids > 0 then
-            table.sort(ids, function(a, b)
-                if a == hovered then return b ~= hovered end
-                if b == hovered then return false end
-                return a < b
+            table.sort(ids, function(firstQuestID, secondQuestID)
+                if firstQuestID == hovered then return secondQuestID ~= hovered end
+                if secondQuestID == hovered then return false end
+                return firstQuestID < secondQuestID
             end)
             return ids
         end
@@ -998,7 +971,7 @@ end
 
 if GameTooltip then HookMapTooltip(GameTooltip) end
 
-local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId, allowSkippedObjective)
+local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId, inPan)
     local viewLeft, viewBottom, viewWidth, viewHeight = scroll:GetRect()
     if not (viewLeft and viewBottom and viewWidth and viewHeight) or viewWidth <= 0 or viewHeight <= 0 then return end
     local viewScale = scroll:GetEffectiveScale()
@@ -1009,12 +982,12 @@ local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId
 
     local function AddNode(node)
         if seen[node] then return end
-        local x, y = node:GetCenter()
-        if not (x and y) then return end
+        local nodeCenterX, nodeCenterY = node:GetCenter()
+        if not (nodeCenterX and nodeCenterY) then return end
         local scale = node:GetEffectiveScale()
-        x, y = x * scale, y * scale
-        if x < minX or x > maxX or y < minY or y > maxY then return end
-        local distance = (x - targetX) ^ 2 + (y - targetY) ^ 2
+        nodeCenterX, nodeCenterY = nodeCenterX * scale, nodeCenterY * scale
+        if nodeCenterX < minX or nodeCenterX > maxX or nodeCenterY < minY or nodeCenterY > maxY then return end
+        local distance = (nodeCenterX - targetX) ^ 2 + (nodeCenterY - targetY) ^ 2
         if radiusSquared and distance > radiusSquared then return end
         local hit = false
         if not questId then
@@ -1025,40 +998,56 @@ local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId
             end
         end
         seen[node] = true
-        candidates[#candidates + 1] = {node = node, distance = distance, hit = hit}
+        local best = inPan and candidates[1]
+        if not best then
+            candidates[#candidates + 1] = {node = node, distance = distance, hit = hit}
+        elseif hit and not best.hit or hit == best.hit and distance < best.distance then
+            best.node, best.distance, best.hit = node, distance, hit
+        end
     end
 
     local function AddQuestPins(template, useIcon)
         if not (template and map.EnumeratePinsByTemplate) then return end
         for pin in map:EnumeratePinsByTemplate(template) do
             local node = useIcon and pin.icon or pin
-            if GetPinQuest(node) == questId and CanRestorePanNode(node, allowSkippedObjective) then
+            local id = GetPinQuest(node)
+            if id and (not questId or id == questId) and CanRestorePanNode(node, inPan) then
                 AddNode(node)
             end
         end
     end
 
-    if questId then
+    if questId or inPan then
+        -- The reticle can target Questie objectives skipped by the ConsolePort cursor.
         AddQuestPins("QuestPinTemplate")
         AddQuestPins(questiePinTemplate, true)
     end
-    if cursorNodes and (not questId or #candidates == 0) then
+    if cursorNodes and (inPan or not questId or #candidates == 0) then
         local canvas = map:GetCanvas()
         -- Scan the viewport so custom overlay objects are included alongside Blizzard's pins.
         -- Copy candidates before setting focus, which runs a new scan and replaces this cache.
         for _, candidate in ipairs(cursorNodes(scroll)) do
             local node = candidate.node
-            if node ~= scroll and node ~= canvas and (not questId
-                or (GetPinQuest(node) == questId and CanRestorePanNode(node))) then
-                AddNode(node)
+            if node ~= scroll and node ~= canvas and not seen[node] then
+                if questId or inPan then
+                    local id, _, questiePin, pin = GetPinQuest(node)
+                    if inPan and pin then node = questiePin and pin.icon or pin end
+                    if (not questId or id == questId) and not seen[node] and CanRestorePanNode(node, inPan) then
+                        AddNode(node)
+                    end
+                else
+                    AddNode(node)
+                end
             end
         end
     end
     -- A box that contains the crosshair has zero distance to the point.
-    table.sort(candidates, function(a, b)
-        if a.hit ~= b.hit then return a.hit end
-        return a.distance < b.distance
-    end)
+    if not inPan then
+        table.sort(candidates, function(firstCandidate, secondCandidate)
+            if firstCandidate.hit ~= secondCandidate.hit then return firstCandidate.hit end
+            return firstCandidate.distance < secondCandidate.distance
+        end)
+    end
     return candidates
 end
 
@@ -1071,8 +1060,6 @@ local function SelectClosestMapNode(scroll, targetX, targetY, radiusSquared, que
     end
 end
 
-local panHoverNode, panTooltipMode, nextPanPreview
-local panQuestieTooltip, panLogTooltip, panGuideTooltip, panHoverKind
 local function HasPanShiftTooltip(node)
     if not (node and node.miniMapIcon == false and node.data and questiePinTemplate
         and questieMapTooltip and questieMapTooltip.ShowOnTooltip and questieFrame and questieFrame.ResetHoverHighlights) then
@@ -1175,8 +1162,6 @@ local function SetPanHover(node, mode)
             HidePanQuestieTooltip()
         elseif panHoverKind == "questLog" then
             panLogTooltip:Hide()
-        elseif panHoverKind == "guide" then
-            panGuideTooltip:Hide()
         elseif panHoverNode and tooltip and not tooltip:IsForbidden()
             and IsPanTooltipOwner(tooltip:GetOwner(), panHoverNode) then
             tooltip:Hide()
@@ -1191,8 +1176,6 @@ local function SetPanHover(node, mode)
             HidePanQuestieTooltip()
         elseif panHoverKind == "questLog" then
             panLogTooltip:Hide()
-        elseif panHoverKind == "guide" then
-            panGuideTooltip:Hide()
         elseif panHoverNode and cursor and cursor.OnLeaveNode then
             cursor:OnLeaveNode(panHoverNode)
         end
@@ -1203,9 +1186,6 @@ local function SetPanHover(node, mode)
             ShowPanQuestieTooltip(node)
         elseif id and not questiePin and ShowPanQuestLogTooltip(node, id) then
             panHoverKind = "questLog"
-        elseif addon.IsGuideMapPin(node) then
-            panGuideTooltip = panGuideTooltip or CreatePanTooltip("QuestieControllerDetailsPanGuideTooltip")
-            if addon.ShowGuideMapTooltip(node, panGuideTooltip) then panHoverKind = "guide" end
         elseif node and cursor and cursor.OnEnterNode then
             cursor:OnEnterNode(node)
         end
@@ -1250,14 +1230,31 @@ end
 ClearPanPreview = function()
     SetPanHover(nil)
     HidePanTarget()
-    panTargetNode, nextPanPreview = nil, nil
+    panTargetNode, nextPanPreview, lastPanScan = nil, nil, nil
 end
 
 UpdatePanPreview = function(force)
+    if not (OpenMapAPI and OpenMapAPI.GetView) then return end
     local now = GetTime()
     if not force and nextPanPreview and now < nextPanPreview then return end
     nextPanPreview = now + 0.18
     local scroll = map.ScrollContainer
+    local worldX, worldY, zoom = OpenMapAPI.GetView()
+    local mapId = map:GetMapID()
+    local viewportLeft, viewportBottom, width, height
+    if scroll then viewportLeft, viewportBottom, width, height = scroll:GetRect() end
+    local last = lastPanScan
+    if not force and last and now < last.retryAt and last.scroll == scroll and last.mapId == mapId
+        and last.worldX == worldX and last.worldY == worldY and last.zoom == zoom
+        and last.viewportLeft == viewportLeft and last.viewportBottom == viewportBottom
+        and last.width == width and last.height == height and last.quest == panDestinationQuest
+        and (not panTargetNode or panTargetNode:IsVisible()) then
+        if panHoverNode and not panHoverKind then AnchorPanTooltip(panHoverNode) end
+        return
+    end
+    -- Pool changes from other addons can happen even when the view does not move.
+    lastPanScan = {retryAt = now + 0.8, scroll = scroll, mapId = mapId, worldX = worldX, worldY = worldY, zoom = zoom,
+        viewportLeft = viewportLeft, viewportBottom = viewportBottom, width = width, height = height, quest = panDestinationQuest}
     local candidates = scroll and GetMapCandidates(scroll, nil, nil, nil, panDestinationQuest, true)
     local candidate = candidates and candidates[1]
     local node = candidate and candidate.node
@@ -1286,7 +1283,7 @@ OpenPanPanel = function(open)
     local request = {}
     panQuestPanel = request
     panQuestPresses = {}
-    panX, panY, zoomTilt, zoomLimit = nil, nil, 0, nil
+    panStickX, panStickY, zoomTilt, zoomLimit = nil, nil, 0, nil
     SetPanControlsEnabled(false)
     SetPanHover(nil)
 
@@ -1312,16 +1309,16 @@ OpenPanPanel = function(open)
     end)
 end
 
-local function SelectQuestPin(id, api, u, v)
+local function SelectQuestPin(id, api, worldX, worldY)
     if not CanUseCursor() then return end
     local canvas, scroll = map:GetCanvas(), map.ScrollContainer
     local mapId = map:GetMapID()
     if not (canvas and scroll and mapId) then return end
-    local x, y = api.MapFromWorld(mapId, u, v)
+    local mapX, mapY = api.MapFromWorld(mapId, worldX, worldY)
     local left, bottom, width, height = canvas:GetRect()
-    if not (x and y and left) then return end
+    if not (mapX and mapY and left) then return end
     local scale = canvas:GetEffectiveScale()
-    return SelectClosestMapNode(scroll, (left + x * width) * scale, (bottom + (1 - y) * height) * scale,
+    return SelectClosestMapNode(scroll, (left + mapX * width) * scale, (bottom + (1 - mapY) * height) * scale,
         (64 * scroll:GetEffectiveScale()) ^ 2, id)
 end
 
@@ -1350,17 +1347,16 @@ local function RefreshPanExitNode()
     end
 end
 
-local centeredPinRequest
 function addon.CancelCenteredQuestPin()
     centeredPinRequest = nil
     panFocusRequest = nil
 end
 
-function addon.FollowCenteredQuestPin(id, api, u, v, inPan)
+function addon.FollowCenteredQuestPin(id, api, worldX, worldY, inPan)
     if InCombatLockdown() or not (api.GetView and (inPan or api.MapFromWorld)) then return end
     local request = {}
     centeredPinRequest = request
-    local lastU, lastV, lastZoom
+    local lastWorldX, lastWorldY, lastZoom
     local stableSamples, attempts = 0, 0
     local function TrySelect()
         if centeredPinRequest ~= request then return end
@@ -1369,15 +1365,15 @@ function addon.FollowCenteredQuestPin(id, api, u, v, inPan)
             addon.CancelCenteredQuestPin()
             return
         end
-        local viewU, viewV, zoom = api.GetView()
-        if viewU and viewV and zoom and lastU and lastV and lastZoom
-            and math.abs(viewU - lastU) < 0.000001 and math.abs(viewV - lastV) < 0.000001
+        local viewWorldX, viewWorldY, zoom = api.GetView()
+        if viewWorldX and viewWorldY and zoom and lastWorldX and lastWorldY and lastZoom
+            and math.abs(viewWorldX - lastWorldX) < 0.000001 and math.abs(viewWorldY - lastWorldY) < 0.000001
             and math.abs(zoom - lastZoom) < 0.0001 then
             stableSamples = stableSamples + 1
         else
             stableSamples = 0
         end
-        lastU, lastV, lastZoom = viewU, viewV, zoom
+        lastWorldX, lastWorldY, lastZoom = viewWorldX, viewWorldY, zoom
         attempts = attempts + 1
         -- Let the glide and pin redraw settle before choosing the icon.
         local selected
@@ -1388,7 +1384,7 @@ function addon.FollowCenteredQuestPin(id, api, u, v, inPan)
                     if panTargetNode then selected = CenterPanTarget() end
                 end
             else
-                selected = SelectQuestPin(id, api, u, v)
+                selected = SelectQuestPin(id, api, worldX, worldY)
             end
         end
         if selected or attempts >= 12 then
@@ -1400,14 +1396,14 @@ function addon.FollowCenteredQuestPin(id, api, u, v, inPan)
     C_Timer.After(0.20, TrySelect)
 end
 
-function addon.ShowQuestInMapPan(id, api, u, v)
+function addon.ShowQuestInMapPan(id, api, worldX, worldY)
     if not StartMapPan() then return end
     ClearPanPreview()
     panDestinationQuest = id
-    panX, panY, panStartedMoving, zoomTilt, zoomLimit = nil, nil, nil, 0, nil
-    if u and v then api.ShowWorld(u, v) end
+    panStickX, panStickY, panStartedMoving, zoomTilt, zoomLimit = nil, nil, nil, 0, nil
+    if worldX and worldY then api.ShowWorld(worldX, worldY) end
     if not panQuestPanel then UpdatePanPreview(true) end
-    if id then addon.FollowCenteredQuestPin(id, api, u, v, true) end
+    if id then addon.FollowCenteredQuestPin(id, api, worldX, worldY, true) end
     return true
 end
 
@@ -1418,33 +1414,43 @@ addon.StyleQuestPanel(hint, 28)
 local mapFooter = addon.CreatePromptFooter(hint, 14)
 hint:Hide()
 
-local function UpdatePanHints(view)
-    local canMark = CanPlacePanMarker(view)
-    local markerLabel = "Place marker"
-    if canMark then
-        local u, v, zoom = OpenMapAPI.GetView()
-        if IsPanMarkerUnderReticle(view, u, v, zoom) then markerLabel = "Remove marker" end
+local mapPromptSignature
+local function SetMapPrompts(prompts, grouped)
+    local width = map:GetWidth()
+    local fields = {width, grouped and "grouped" or "flat"}
+    for _, prompt in ipairs(prompts) do
+        fields[#fields + 1] = table.concat({prompt[1], prompt[2], prompt[3],
+            prompt.disabled and "1" or "0", prompt.reserve or "", prompt.order or ""}, "\031")
     end
-    local id, _, questiePin = GetPinQuest(panTargetNode)
-    local focused = GetQuestFocusState(id, questiePin)
+    local signature = table.concat(fields, "\030")
+    if signature == mapPromptSignature then return end
+    mapPromptSignature = signature
+    hint:SetHeight(mapFooter:SetPrompts(prompts, width, nil, grouped, not grouped) + 7)
+end
+
+local function UpdatePanHints(view)
+    local point, remove = GetPanMarkerAction(view)
+    local markerLabel = remove and "Remove marker" or "Place marker"
+    local id = GetPinQuest(panTargetNode)
+    local focused = GetQuestFocusState(id)
     local dungeon = not id and addon.IsQuestieReady() and GetPinDungeons(panTargetNode)
     local hasTarget = panTargetNode ~= nil
-    local height = mapFooter:SetPrompts({
+    SetMapPrompts({
         {"PADLSTICKAXIS", "Left stick", "Pan"},
         {"PADRSTICKAXIS", "Right stick", "Zoom"},
-        {panMarkerKey, "L3", markerLabel, order = 9, reserve = "Remove marker", disabled = not canMark},
-        {panQuestActionsKey, "LT", "Actions", disabled = not CanOpenPanQuestPanel(id, true)},
-        {panQuestFocusKey, "RB", QuestFocusLabel(focused), reserve = "Unfocus", disabled = focused == nil},
-        {panQuestDetailsKey, "RT", dungeon and "Dungeon Quests" or "Details",
-            reserve = "Dungeon Quests", disabled = not (dungeon or CanOpenPanQuestPanel(id))},
-        {panCenterKey, "A", "Center pin", disabled = not hasTarget},
-        {panTooltipKey, "X", panTooltipMode == "normal" and "Hide tooltip" or "Tooltip",
+        {panMarkerKey, "L3", markerLabel, order = 9, reserve = "Remove marker", disabled = not point},
+        {panKey, "R3", "Exit pan"},
+        {panTooltipKey, "LT", panTooltipMode == "normal" and "Hide tooltip" or "Tooltip",
             reserve = "Hide tooltip", disabled = not hasTarget},
-        {panShiftTooltipKey, "Y", panTooltipMode == "shift" and "Hide expanded" or "Expanded tooltip",
+        {questActionsKey, "RB", "Actions", disabled = not CanOpenPinQuestPanel(id, panTargetNode, true)},
+        {panShiftTooltipKey, "RT", panTooltipMode == "shift" and "Hide expanded" or "Expanded tooltip",
             reserve = "Expanded tooltip", disabled = not HasPanShiftTooltip(panTargetNode)},
-        {"PAD2", "B", "Exit pan"},
-    }, map:GetWidth(), nil, true)
-    hint:SetHeight(height + 7)
+        {questDetailsKey, "A", dungeon and journalTitles.dungeons or "Details",
+            reserve = journalTitles.dungeons, disabled = not (dungeon or CanOpenPinQuestPanel(id, panTargetNode))},
+        {questFocusKey, "X", QuestFocusLabel(focused), reserve = "Unfocus", disabled = focused == nil},
+        {panCenterKey, "Y", "Center pin", disabled = not hasTarget},
+        {mapBackKey, "B", "Back"},
+    }, true)
 end
 
 local hintMaximized
@@ -1473,6 +1479,65 @@ local function AddCursorPrompt(prompts, setting, defaultKey, fallback, label)
     if key then prompts[#prompts + 1] = {key, key == defaultKey and fallback or key, label} end
 end
 
+local cursor = ConsolePortCursor
+local cursorDB = ConsolePort.GetData and ConsolePort:GetData()
+local cursorLayers = cursorDB and cursorDB.Layers
+-- Own the temporary bindings so ConsolePort's cursor bindings can resume when focus leaves the pin.
+local mapCursorBindings = CreateFrame("Button", "QuestieControllerDetailsMapCursorBindings", UIParent,
+    "SecureHandlerStateTemplate")
+local mapCursorBindingsActive = false
+mapCursorBindings:Hide()
+mapCursorBindings:RegisterForClicks("AnyUp")
+if cursorLayers then mapCursorBindings:SetFrameRef("layers", cursorLayers) end
+function mapCursorBindings:ForgetBindings()
+    mapCursorBindingsActive = false
+end
+mapCursorBindings:SetAttribute("_onstate-combat", [[
+    if newstate == "combat" then
+        local layers = self:GetFrameRef("layers")
+        if layers then
+            layers:RunAttribute("ReleaseAll", self:GetName())
+        else
+            self:ClearBindings()
+        end
+        self:CallMethod("ForgetBindings")
+    end
+]])
+RegisterStateDriver(mapCursorBindings, "combat", "[combat] combat; nocombat")
+
+local function BindMapCursorClick(key, button)
+    if cursorLayers then
+        cursorLayers:Claim(mapCursorBindings, "MODAL", key, "click", mapCursorBindings, button)
+    else
+        SetOverrideBindingClick(mapCursorBindings, true, key, mapCursorBindings:GetName(), button)
+    end
+end
+
+local function SetMapCursorBindings(enabled)
+    if enabled == mapCursorBindingsActive or InCombatLockdown() then return end
+    mapCursorBindingsActive = enabled
+    if enabled then
+        BindMapCursorClick(questDetailsKey, "LeftButton")
+        BindMapCursorClick(questActionsKey, "RightButton")
+        BindMapCursorClick(questFocusKey, "MiddleButton")
+        if cursorLayers then
+            cursorLayers:Claim(mapCursorBindings, "MODAL", mapBackKey, "binding", "TOGGLEWORLDMAP")
+        else
+            SetOverrideBinding(mapCursorBindings, true, mapBackKey, "TOGGLEWORLDMAP")
+        end
+    elseif cursorLayers then
+        cursorLayers:ReleaseAll(mapCursorBindings)
+    else
+        ClearOverrideBindings(mapCursorBindings)
+    end
+end
+
+local function GetMapCursorQuest(node)
+    if not node or not CanUseCursor() or panInput:IsShown() or GetOpenMenu() or GetCurrentKeyBoardFocus()
+        or ConsolePort:GetCursorNode() ~= node then return end
+    return GetPinQuest(node)
+end
+
 local function OpenControllerMapPanel(scope, validate, open, restore)
     if InCombatLockdown() or not scope then return end
     addon.CancelCenteredQuestPin()
@@ -1490,6 +1555,7 @@ local function OpenControllerMapPanel(scope, validate, open, restore)
             end)
         end
         if open(ReleaseCursor) then
+            SetMapCursorBindings(false)
             if ConsolePort.SetCursorObstructor then ConsolePort:SetCursorObstructor(scope, true) end
             if hadCursor and ConsolePort:IsCursorActive() then cursor:SetEnabled(false) end
         end
@@ -1517,10 +1583,12 @@ local function UpdateHint()
     local panAvailable = not not CanUsePanShortcut()
     panShortcut:SetShown(panAvailable)
     if panQuestPanel then
+        SetMapCursorBindings(false)
         panZoneLabel:Hide()
         hint:Hide()
         return
     elseif panInput:IsShown() and view then
+        SetMapCursorBindings(false)
         UpdatePanMapInfo(view)
         UpdatePanHints(view)
         hint:Show()
@@ -1528,27 +1596,27 @@ local function UpdateHint()
     end
 
     local prompts = {}
-    if CanUseCursor() and not GetOpenMenu() then
-        local node = ConsolePort:GetCursorNode()
-        local pinQuest, _, questiePin = GetPinQuest(node)
+    local node = CanUseCursor() and not GetOpenMenu() and ConsolePort:GetCursorNode()
+    local id = GetMapCursorQuest(node)
+    SetMapCursorBindings(id ~= nil)
+    if id then
+        if CanOpenPinQuestPanel(id, node) then prompts[#prompts + 1] = {questDetailsKey, "A", "Details"} end
+        if CanOpenPinQuestPanel(id, node, true) then prompts[#prompts + 1] = {questActionsKey, "RB", "Actions"} end
+        local focused = GetQuestFocusState(id)
+        if focused ~= nil then prompts[#prompts + 1] = {questFocusKey, "X", QuestFocusLabel(focused)} end
+        prompts[#prompts + 1] = {mapBackKey, "B", "Back"}
+    elseif node then
         if node == panButton and CanOpenPanSettings() then
-            AddCursorPrompt(prompts, "UICursorRightClick", "PAD3", "X", "Settings")
-        elseif node and node.OnSpecialClick == OpenPinDungeonQuests and addon.IsQuestieReady() and GetPinDungeons(node) then
-            AddCursorPrompt(prompts, "UICursorSpecial", "PAD4", "Y", "Dungeon Quests")
-        elseif pinQuest or IsQuestRow(node, GetQuestList()) then
+            AddCursorPrompt(prompts, "UICursorRightClick", "PAD3", "X", journalTitles.settings)
+        elseif node.OnSpecialClick == OpenPinDungeonQuests and addon.IsQuestieReady() and GetPinDungeons(node) then
+            AddCursorPrompt(prompts, "UICursorSpecial", "PAD4", "Y", journalTitles.dungeons)
+        elseif IsQuestRow(node, GetQuestList()) then
             AddCursorPrompt(prompts, "UICursorSpecial", "PAD4", "Y", "Details")
-            if not pinQuest or (CanOpenPinQuestActions(pinQuest, node)
-                and ConsolePortInputHandler and ConsolePortCursor and ConsolePortCursor.SetClickButtonsForNode) then
-                AddCursorPrompt(prompts, "UICursorRightClick", "PAD3", "X", pinQuest and "Actions" or "Quest menu")
-            end
-            local focused = GetQuestFocusState(pinQuest, questiePin)
-            if focused ~= nil and ConsolePortInputHandler and ConsolePortCursor and ConsolePortCursor.SetClickButtonsForNode then
-                AddCursorPrompt(prompts, "UICursorLeftClick", "PAD1", "A", QuestFocusLabel(focused))
-            end
+            AddCursorPrompt(prompts, "UICursorRightClick", "PAD3", "X", "Quest menu")
         end
     end
     if panAvailable then prompts[#prompts + 1] = {panKey, "R3", "Pan mode"} end
-    if #prompts > 0 then hint:SetHeight(mapFooter:SetPrompts(prompts, map:GetWidth()) + 7) end
+    if #prompts > 0 then SetMapPrompts(prompts) end
     hint:SetShown(#prompts > 0)
 end
 
@@ -1566,7 +1634,14 @@ map:HookScript("OnUpdate", function(_, elapsed)
     UpdateHint()
 end)
 map:HookScript("OnShow", UpdateHint)
+if InputDeviceIconSetManager and InputDeviceIconSetManager.RegisterActiveInputDeviceIconSetUpdatedCallback then
+    InputDeviceIconSetManager:RegisterActiveInputDeviceIconSetUpdatedCallback(function()
+        mapPromptSignature = nil
+        if map:IsShown() then UpdateHint() end
+    end)
+end
 map:HookScript("OnHide", function()
+    SetMapCursorBindings(false)
     StopMapPan(false)
     panButton:Hide()
     panShortcut:Hide()
@@ -1605,33 +1680,30 @@ local function OpenControllerQuestDetails(list, questId, name, pin, actions)
     end)
 end
 
-local function OpenPinQuest(node, actions)
-    if not CanUseCursor() or GetOpenMenu() or ConsolePort:GetCursorNode() ~= node then return end
-    local id, name = GetPinQuest(node)
-    if id then OpenControllerQuestDetails(GetQuestList(), id, name, node, actions) end
-end
+mapCursorBindings:SetScript("OnClick", function(_, button)
+    local node = ConsolePort:GetCursorNode()
+    local id, name = GetMapCursorQuest(node)
+    if not id then return end
+    if button == "MiddleButton" then
+        local focused, useQuestie = GetQuestFocusState(id)
+        if focused ~= nil then ToggleQuestFocus(id, focused, useQuestie) end
+    else
+        local actions = button == "RightButton"
+        if CanOpenPinQuestPanel(id, node, actions) then
+            OpenControllerQuestDetails(GetQuestList(), id, name, node, actions)
+        end
+    end
+end)
 
-local function OpenPinDetails(node)
-    OpenPinQuest(node)
-end
-
-local function OpenPinActions(_, down)
-    if down == false then OpenPinQuest(ConsolePort:GetCursorNode(), true) end
-end
-
-local function FocusCursorQuest(_, down)
-    if down ~= false or not CanUseCursor() or GetOpenMenu() or GetCurrentKeyBoardFocus() then return end
-    local id, focused, useQuestie = GetPinFocusTarget(ConsolePort:GetCursorNode())
-    if id then ToggleQuestFocus(id, focused, useQuestie) end
-end
-
-local cursor = ConsolePortCursor
-local input = ConsolePortInputHandler
 if cursor and cursor.Navigate then
     hooksecurefunc(cursor, "Navigate", addon.CancelCenteredQuestPin)
 end
+if cursor then
+    cursor:HookScript("OnHide", function() SetMapCursorBindings(false) end)
+end
 if cursor and cursor.SetClickButtonsForNode then
-    hooksecurefunc(cursor, "SetClickButtonsForNode", function(self, node)
+    hooksecurefunc(cursor, "SetClickButtonsForNode", function(_, node)
+        SetMapCursorBindings(GetMapCursorQuest(node) ~= nil)
         if not CanUseCursor() then return end
         if GetPinDungeons(node) then
             if not (node.OnSpecialClick or node:GetAttribute("nodespecialclick")) then
@@ -1640,22 +1712,6 @@ if cursor and cursor.SetClickButtonsForNode then
             return
         elseif node and node.OnSpecialClick == OpenPinDungeonQuests then
             node.OnSpecialClick = nil
-        end
-        local id, _, questiePin = GetPinQuest(node)
-        if not id then return end
-        if not (node.OnSpecialClick or node:GetAttribute("nodespecialclick")) then
-            node.OnSpecialClick = OpenPinDetails
-        end
-        if not input then return end
-        local db = ConsolePort.GetData and ConsolePort:GetData()
-        local left = db and db("Settings/UICursorLeftClick")
-        if left and GetQuestFocusState(id, questiePin) ~= nil then
-            input:SetCommand(left, self, true, "LeftButton", "QCDQuestPinFocus", FocusCursorQuest)
-        end
-        local right = db and db("Settings/UICursorRightClick")
-        -- Questie pins deliberately let physical right-clicks pass through to the map.
-        if right and CanOpenPinQuestActions(id, node) then
-            input:SetCommand(right, self, true, "RightButton", "QCDQuestPinActions", OpenPinActions)
         end
     end)
 end
@@ -1733,6 +1789,11 @@ if Menu and Menu.ModifyMenu and Menu.GetManager then
                 if addon.SetQuestWaypoint(waypoint, name) then RestoreQuestCursor(list, questId) end
             end)
         end
+        if addon.GetQuestWaypoint() then
+            description:CreateButton("Clear Waypoint", function()
+                if addon.ClearQuestWaypoint() then RestoreQuestCursor(list, questId) end
+            end)
+        end
         description:CreateButton("Quest Details (Journal)", function()
             OpenControllerQuestDetails(list, questId, name)
         end)
@@ -1743,14 +1804,9 @@ end
 panInput:RegisterEvent("PLAYER_REGEN_DISABLED")
 panInput:RegisterEvent("PLAYER_REGEN_ENABLED")
 panInput:RegisterEvent("PLAYER_LOGOUT")
-panInput:RegisterEvent("USER_WAYPOINT_UPDATED")
 panInput:SetScript("OnEvent", function(_, event)
-    if event == "USER_WAYPOINT_UPDATED" then
-        ClearTomTomAfterMapPinRemoved()
-        return
-    elseif event == "PLAYER_REGEN_ENABLED" then
+    if event == "PLAYER_REGEN_ENABLED" then
         if InCombatLockdown() then return end
-        ClearTomTomAfterMapPinRemoved()
         HidePanQuestieTooltip()
         if panTarget:GetParent() ~= panInput then HidePanTarget() end
         UpdatePanButton()

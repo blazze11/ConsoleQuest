@@ -28,14 +28,14 @@ function addon.RefreshQuestieMapTooltip(pin, shift, tooltip)
     -- Override Shift only inside this Questie tooltip renderer. Leave the
     -- client's modifier state and other addons' input handling alone.
     if not (getfenv and setfenv) then return end
-    local rebuild = tooltip._Rebuild
-    local original = getfenv(rebuild)
-    local env = setmetatable({IsShiftKeyDown = function() return shift end}, {__index = original})
-    if not pcall(setfenv, rebuild, env) then return end
-    local ok, err = pcall(RebuildQuestieMapTooltip, tooltip)
-    setfenv(rebuild, original)
+    local rebuildTooltip = tooltip._Rebuild
+    local originalEnvironment = getfenv(rebuildTooltip)
+    local tooltipEnvironment = setmetatable({IsShiftKeyDown = function() return shift end}, {__index = originalEnvironment})
+    if not pcall(setfenv, rebuildTooltip, tooltipEnvironment) then return end
+    local ok, tooltipError = pcall(RebuildQuestieMapTooltip, tooltip)
+    setfenv(rebuildTooltip, originalEnvironment)
     if not ok then
-        geterrorhandler()(err)
+        geterrorhandler()(tooltipError)
         return
     end
     return true

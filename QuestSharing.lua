@@ -1,17 +1,17 @@
 local _, addon = ...
-local data = QuestieLoader:ImportModule("TrackerData")
-local utils = QuestieLoader:ImportModule("TrackerUtils")
+local trackerData = QuestieLoader:ImportModule("TrackerData")
+local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
 
-local queue
+local activeBatch
 local events = CreateFrame("Frame")
 
 local function InQuestLog(id)
-    return data.ContainsQuest(id) or (C_QuestLog and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id))
+    return trackerData.ContainsQuest(id) or (C_QuestLog and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id))
 end
 
 function addon.CanShareQuest(id)
     return id and InQuestLog(id) and not InCombatLockdown()
-        and utils.CanShareQuest and utils.ShareQuest and utils.CanShareQuest(id)
+        and trackerUtils.CanShareQuest and trackerUtils.ShareQuest and trackerUtils.CanShareQuest(id)
 end
 
 function addon.GetDungeonShareQuests(route)
@@ -26,12 +26,12 @@ function addon.GetDungeonShareQuests(route)
 end
 
 function addon.CancelQuestSharing(reason)
-    if not queue then return end
-    queue = nil
+    if not activeBatch then return end
+    activeBatch = nil
     print("Questie Controller Details: Sharing stopped. " .. reason)
 end
 
-local function Recipients()
+local function GetShareRecipients()
     local members = {}
     local raid = IsInRaid()
     local count = raid and GetNumGroupMembers() or GetNumSubgroupMembers()
@@ -45,8 +45,8 @@ local function Recipients()
     return members
 end
 
-local function SendNext(batch)
-    if queue ~= batch then return end
+local function ShareNextQuest(batch)
+    if activeBatch ~= batch then return end
     if InCombatLockdown() or not IsInGroup() then
         addon.CancelQuestSharing("Join a group and share again out of combat.")
         return
@@ -57,11 +57,11 @@ local function SendNext(batch)
         id = batch.ids[batch.index]
     until not id or addon.CanShareQuest(id)
     if not id then
-        queue = nil
+        activeBatch = nil
         print(("Questie Controller Details: Sharing finished. %d quests offered."):format(batch.sent))
         return
     end
-    local pending = Recipients()
+    local pending = GetShareRecipients()
     if not next(pending) then
         addon.CancelQuestSharing("No party members are available.")
         return
@@ -69,17 +69,17 @@ local function SendNext(batch)
     local request = {pending = pending}
     batch.request = request
     batch.sent = batch.sent + 1
-    utils.ShareQuest(id)
+    trackerUtils.ShareQuest(id)
     -- Stop on a missing response so the next quest cannot overwrite an outstanding offer.
     C_Timer.After(65, function()
-        if queue == batch and batch.request == request then
+        if activeBatch == batch and batch.request == request then
             addon.CancelQuestSharing("Timed out waiting for party responses.")
         end
     end)
 end
 
 function addon.ShareQuests(ids)
-    if queue then
+    if activeBatch then
         print("Questie Controller Details: Quest sharing is already in progress.")
         return
     end
@@ -94,8 +94,8 @@ function addon.ShareQuests(ids)
         print("Questie Controller Details: No shareable quests in your log.")
         return
     end
-    queue = {ids = eligible, index = 0, sent = 0}
-    SendNext(queue)
+    activeBatch = {ids = eligible, index = 0, sent = 0}
+    ShareNextQuest(activeBatch)
 end
 
 local function MatchResponse(message, key)
@@ -127,7 +127,7 @@ events:RegisterEvent("CHAT_MSG_SYSTEM")
 events:RegisterEvent("PLAYER_REGEN_DISABLED")
 events:RegisterEvent("GROUP_ROSTER_UPDATE")
 events:SetScript("OnEvent", function(_, event, message)
-    local batch = queue
+    local batch = activeBatch
     if not batch then return end
     if event == "PLAYER_REGEN_DISABLED" then
         addon.CancelQuestSharing("Combat started.")
@@ -150,7 +150,7 @@ events:SetScript("OnEvent", function(_, event, message)
                         request.pending[member] = nil
                         if not next(request.pending) then
                             batch.request = nil
-                            C_Timer.After(1, function() SendNext(batch) end)
+                            C_Timer.After(1, function() ShareNextQuest(batch) end)
                         end
                     end
                     return
