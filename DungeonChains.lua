@@ -840,9 +840,15 @@ local function GetQuestStatus(id, level, races, classes, any, all, override)
     return "Available"
 end
 
+function addon.GetQuestMinimumLevel(id, route)
+    if route and route[1] == id and route.minimum then return route.minimum end
+    local override = questOverrides[id]
+    return override and override.level or questDB.QueryQuestSingle(id, "requiredLevel")
+end
+
 function addon.GetQuestListState(id)
     local override = questOverrides[id]
-    local level = override and override.level or questDB.QueryQuestSingle(id, "requiredLevel")
+    local level = addon.GetQuestMinimumLevel(id)
     local any, all = ReadPrerequisites(id)
     local _, state = GetQuestStatus(id, level, questDB.QueryQuestSingle(id, "requiredRaces"),
         RequiredClasses(id), any, all, override)
@@ -856,8 +862,7 @@ function addon.GetDungeonChainSteps(route)
         local name = QuestName(id)
         if name then
             local override = questOverrides[id]
-            local level = (id == route[1] and route.minimum) or override and override.level
-                or questDB.QueryQuestSingle(id, "requiredLevel")
+            local level = addon.GetQuestMinimumLevel(id, route)
             local races = questDB.QueryQuestSingle(id, "requiredRaces")
             local classes = RequiredClasses(id)
             local any, all = ReadPrerequisites(id, route)
@@ -877,7 +882,6 @@ function addon.GetDungeonChainSteps(route)
                 grouped = route.grouped, any = any, requiredClasses = classes,
                 repeatable = override and override.repeatable,
                 status = status,
-                minLevel = level,
             }
         end
     end
@@ -1077,8 +1081,7 @@ function addon.GetQuestTooltipDetails(ids, includeRequirements)
             }
             if includeRequirements then
                 local override = questOverrides[id]
-                local minimum = (route and id == route[1] and route.minimum) or override and override.level
-                    or questDB.QueryQuestSingle(id, "requiredLevel")
+                local minimum = addon.GetQuestMinimumLevel(id, route)
                 local races = questDB.QueryQuestSingle(id, "requiredRaces")
                 detail.classes = RequiredClasses(id)
                 local any, all = ReadPrerequisites(id, route)

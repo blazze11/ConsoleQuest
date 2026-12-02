@@ -2,7 +2,7 @@ local addonName, addon = ...
 local trackerData = QuestieLoader:ImportModule("TrackerData")
 local distanceUtils = QuestieLoader:ImportModule("DistanceUtils")
 local questieTracker = QuestieLoader:ImportModule("QuestieTracker")
-local colors, colorCodes = addon.JournalColors, addon.JournalColorCodes
+local colors = addon.JournalColors
 local questLog = C_QuestLog
 local field = {}
 addon.FieldTracker = field
@@ -295,7 +295,12 @@ local function UpdateHoverLabel(button)
     local red, green, blue = unpack(button.labelColor)
     if button.textHovered then
         red, green, blue = hoverRed / 255, hoverGreen / 255, hoverBlue / 255
-        text = text:gsub("|c(%x%x)%x%x%x%x%x%x", hoverTextCode)
+        if button.entry and button.entry.id then
+            -- Only tint the quest name. Questie's inline state keeps its own color.
+            text = text:gsub("^|c(%x%x)%x%x%x%x%x%x", hoverTextCode, 1)
+        else
+            text = text:gsub("|c(%x%x)%x%x%x%x%x%x", hoverTextCode)
+        end
     end
     button.hoverLabel:SetTextColor(red, green, blue)
     button.hoverLabel:SetText(text)
@@ -420,13 +425,12 @@ local function BuildQuests(sort)
             local completion = quest:IsComplete()
             local ready = completion == 1 or quest.isComplete
             local entry = {
-                id = id, key = id, name = quest.name, text = addon.ColorJournalQuestPrefix(trackerData.GetColoredQuestName(quest, true, false)),
+                id = id, key = id, name = quest.name,
+                text = trackerData.GetColoredQuestName(quest, Questie.db.profile.trackerShowQuestLevel, true),
                 level = quest.level, groupName = QuestZone(quest),
                 isCollapsed = collapsed[id] == true, expandable = true,
                 state = completion == -1 and "locked" or ready and "ready" or "active",
             }
-            local status = entry.state == "locked" and "Failed" or ready and "Ready to turn in" or "In progress"
-            entry.body = colorCodes[entry.state] .. status .. "|r"
             if sort == "byComplete" then entry.progress = GetQuestProgress(quest) end
             if sort == "byProximity" and distanceUtils.GetNearestSpawnForQuest then
                 local _, _, _, range = distanceUtils.GetNearestSpawnForQuest(quest)
@@ -901,16 +905,18 @@ local function DrawRow(row, entry, width, size, focusId)
     end
     local textWidth = math.max(20, width - inset - 6 - reserve)
     local title = entry.text
-    if entry.id and focusId == entry.id then
-        title = addon.QuestStatusIconMarkup("focus") .. " " .. title
-    end
     if entry.expandable and not entry.state then
         title = (entry.isCollapsed and expandIcon or collapseIcon) .. title
     end
     row.title:SetFont(font, size, flags)
     row.title:SetWidth(textWidth)
     row.title:SetPoint("TOPLEFT", inset, -titleTop)
-    SetHoverLabel(row, title, entry.heading and colors.heading or (entry.id or entry.chain) and colors.questTitle or whiteText)
+    local titleColor = entry.heading and colors.heading or (entry.id or entry.chain) and colors.questTitle or whiteText
+    if entry.id and entry.id == focusId then
+        titleColor = colors.active
+        title = title:gsub("^|c%x%x%x%x%x%x%x%x", addon.JournalColorCodes.active, 1)
+    end
+    SetHoverLabel(row, title, titleColor)
     local height = math.ceil(row.title:GetStringHeight()) + (isBanner and padding * 2 or entry.compact and 2 or 7)
     local headingHeight = height
     DrawHeaderArt(row, isBanner, height)
