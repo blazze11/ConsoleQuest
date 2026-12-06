@@ -88,13 +88,19 @@ background:SetTexture(texture)
 background:SetTexCoord(0, 1, 0, 0.5)
 background:SetPoint("TOPLEFT", -24, 13)
 background:SetPoint("BOTTOMRIGHT", 24, -13)
-background:SetVertexColor(0.07, 0.055, 0.035, 0.94)
+background:SetVertexColor(0, 0, 0, 0.94)
+
+local banner = label:CreateTexture(nil, "BACKGROUND", nil, 1)
+banner:SetPoint("TOPLEFT", -3, 0)
+banner:SetPoint("TOPRIGHT", 3, 0)
+banner:SetHeight(22)
+if not addon.FieldTracker:StyleHeaderArt(banner, true) then banner:Hide() end
 
 local glow = label:CreateTexture(nil, "ARTWORK")
 glow:SetTexture(texture)
 glow:SetTexCoord(0, 1, 0.5, 1)
-glow:SetPoint("TOPLEFT", -22, 10)
-glow:SetPoint("BOTTOMRIGHT", 22, -24)
+glow:SetPoint("TOPLEFT", -14, 4)
+glow:SetPoint("BOTTOMRIGHT", 14, -16)
 glow:SetVertexColor(1, 0.68, 0.30)
 glow:SetAlpha(0)
 
@@ -102,7 +108,7 @@ local objectText = label:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 objectText:SetPoint("TOP", 0, -4)
 objectText:SetWordWrap(false)
 local questText = label:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-questText:SetPoint("TOP", objectText, "BOTTOM", 0, -2)
+questText:SetPoint("TOP", objectText, "BOTTOM", 0, -4)
 questText:SetWordWrap(false)
 
 local bar = CreateFrame("StatusBar", nil, label)
@@ -119,26 +125,33 @@ track:SetColorTexture(0.92, 0.78, 0.53, 0.23)
 
 local anchor, anchorToken, pendingGUID, removedPlate, removedToken
 local shownGUID, shownName, shownDetails, shownObjective, shownCount, shownOutOfRange
-local lastX, lastY
+local lastX, lastY, fadingPlate, fadingToken
+local enabled = true
 local alpha, barAlpha, glowAlpha = 0, 0, 0
 local interaction, sentCast, recentCast, activeCast, pulseAt
 local castWindow = 0.4
 
 local function HideLabel(fade)
     if fade and not anchor then return end
-    anchor, anchorToken, sentCast, recentCast, activeCast = nil, nil, nil, nil, nil
-    label:ClearAllPoints()
-    if fade and alpha > 0 and lastX and lastY then
-        -- Nameplate frames can disappear or be recycled. Finish the fade at the last screen position.
-        label:SetPoint("CENTER", UIParent, "BOTTOMLEFT", lastX, lastY)
+    if fade and alpha > 0 and ((lastX and lastY) or anchorToken or shownGUID) then
+        if lastX and lastY then
+            -- A removed plate may be recycled before the fade completes.
+            label:ClearAllPoints()
+            label:SetPoint("CENTER", UIParent, "BOTTOMLEFT", lastX, lastY)
+        else
+            -- Restricted anchors may allow placement while withholding their screen coordinates.
+            fadingPlate, fadingToken = anchor, anchorToken
+        end
     else
         label:Hide()
+        label:ClearAllPoints()
         alpha, barAlpha, glowAlpha = 0, 0, 0
         label:SetAlpha(0)
         bar:SetAlpha(0)
         glow:SetAlpha(0)
-        shownGUID, interaction, pulseAt = nil, nil, nil
+        shownGUID, pulseAt, fadingPlate, fadingToken = nil, nil, nil, nil
     end
+    anchor, anchorToken, sentCast, recentCast = nil, nil, nil, nil
     lastX, lastY = nil, nil
 end
 
@@ -148,8 +161,12 @@ local function ShowLabel(plate, token, guid, name, details, record, count, outOf
     end
     if anchor ~= plate then
         label:ClearAllPoints()
-        if not pcall(label.SetPoint, label, "BOTTOM", plate, "TOP", 0, 5) then return end
+        if not pcall(label.SetPoint, label, "BOTTOM", plate, "TOP", 0, 5) then
+            HideLabel(false)
+            return
+        end
         anchor = plate
+        fadingPlate, fadingToken = nil, nil
         lastX, lastY = nil, nil
     end
     anchorToken, shownGUID, shownObjective, shownCount = token, guid, record, count
@@ -166,12 +183,14 @@ local function ShowLabel(plate, token, guid, name, details, record, count, outOf
         shownName, shownDetails = name, details
     end
     if outOfRange ~= shownOutOfRange then
+        banner:SetDesaturated(outOfRange)
+        banner:SetAlpha(outOfRange and 0.55 or 1)
         if outOfRange then
-            objectText:SetTextColor(0.76, 0.77, 0.73)
-            questText:SetTextColor(0.84, 0.85, 0.80)
+            objectText:SetTextColor(0.62, 0.62, 0.62)
+            questText:SetTextColor(0.70, 0.70, 0.70)
         else
-            objectText:SetTextColor(1, 0.85, 0.52)
-            questText:SetTextColor(1, 0.95, 0.86)
+            objectText:SetTextColor(1, 1, 0)
+            questText:SetTextColor(0.933, 0.933, 0.933)
         end
         shownOutOfRange = outOfRange
     end
@@ -237,7 +256,8 @@ local function CheckPickup(now)
     if record and interaction.count and ReadValue(questLog.IsOnQuest, record.questId) == true then
         local _, count = GetProgress(record.questId, record.objective)
         if count and count > interaction.count then
-            pulseAt, interaction = now, nil
+            if shownGUID == interaction.guid then pulseAt = now end
+            interaction = nil
         end
     end
 end
@@ -342,7 +362,19 @@ end
 
 local function Animate(now, delta)
     if not label:IsShown() then return end
-    if anchor then
+    if fadingPlate then
+        if fadingPlate:IsForbidden() then
+            HideLabel(false)
+            return
+        end
+        local token = PublicText(PublicValue(fadingPlate.namePlateUnitToken))
+        local guid = token and PublicText(ReadValue(UnitGUID, token))
+        if (token and fadingToken and token ~= fadingToken) or (guid and shownGUID and guid ~= shownGUID) then
+            HideLabel(false)
+            return
+        end
+    end
+    if anchor and ReadValue(label.IsAnchoringRestricted, label) ~= true then
         local ok, x, y = pcall(label.GetCenter, label)
         if ok then
             x, y = PublicValue(x), PublicValue(y)
@@ -350,7 +382,7 @@ local function Animate(now, delta)
         end
     end
 
-    alpha = Approach(alpha, anchor and 1 or 0, delta / (anchor and 0.18 or 0.24))
+    alpha = Approach(alpha, anchor and 1 or 0, delta / (anchor and 0.18 or 0.36))
     label:SetAlpha(alpha)
     if alpha == 0 and not anchor then
         HideLabel(false)
@@ -358,7 +390,7 @@ local function Animate(now, delta)
     end
 
     local cast = activeCast
-    local casting = cast and cast.endTime and now < cast.endTime
+    local casting = anchor and cast and cast.object == shownGUID and cast.endTime and now < cast.endTime
     if casting then
         bar:SetValue(math.max(0, math.min(1, (now - cast.startTime) / (cast.endTime - cast.startTime))))
     end
@@ -367,7 +399,7 @@ local function Animate(now, delta)
 
     local pulse = pulseAt and math.max(0, 1 - (now - pulseAt) / 0.62) or 0
     if pulse == 0 then pulseAt = nil end
-    local glowTarget = math.max(casting and 0.64 or 0, pulse * pulse * 0.88)
+    local glowTarget = math.max(casting and 0.28 or 0, pulse * pulse * 0.60)
     glowAlpha = Approach(glowAlpha, glowTarget, delta / (glowTarget > glowAlpha and 0.10 or 0.22))
     glow:SetAlpha(glowAlpha)
 end
@@ -379,19 +411,19 @@ local elapsed, retries = 0, 0
 driver:SetScript("OnUpdate", function(self, delta)
     local now = GetTime()
     elapsed = elapsed + delta
-    if elapsed >= interval then
+    if enabled and elapsed >= interval then
         elapsed = 0
         CheckPickup(now)
         if UpdateLabel() then
             retries = 8
-            RefreshCast(now)
         else
             HideLabel(true)
             retries = retries - 1
         end
+        RefreshCast(now)
     end
     Animate(now, delta)
-    if retries <= 0 and not label:IsShown() then
+    if retries <= 0 and not (label:IsShown() or activeCast) then
         pendingGUID = nil
         self:Hide()
     end
@@ -399,10 +431,12 @@ end)
 
 function addon.RefreshQuestObjectNameplate()
     local settings = QuestieControllerDetailsSettings
-    if type(settings) == "table" and settings.showQuestObjectNameplates == false then
-        HideLabel(false)
-        pendingGUID = nil
-        driver:Hide()
+    enabled = type(settings) ~= "table" or settings.showQuestObjectNameplates ~= false
+    if not enabled then
+        HideLabel(true)
+        pendingGUID, activeCast, interaction = nil, nil, nil
+        retries = 0
+        driver:SetShown(label:IsShown())
         return
     end
     if not driver:IsShown() then elapsed = interval end
@@ -432,12 +466,16 @@ driver:SetScript("OnEvent", function(_, event, token, newTarget, arg3, arg4)
         elapsed = interval
     elseif event == "NAME_PLATE_UNIT_ADDED" then
         if removedToken and PublicValue(token) == removedToken then removedPlate, removedToken = nil, nil end
+        if fadingToken and PublicValue(token) == fadingToken
+            and (not shownGUID or ReadValue(UnitGUID, fadingToken) ~= shownGUID) then
+            HideLabel(false)
+        end
         if not anchor then elapsed = interval end
     elseif event == "PLAYER_SOFT_TARGET_INTERACTION" then
         OnInteraction()
         elapsed = interval
     elseif event == "UNIT_SPELLCAST_SENT" or castStarts[event] or castEnds[event] then
-        if PublicValue(token) ~= "player" or not anchor then return end
+        if PublicValue(token) ~= "player" or not (anchor or activeCast) then return end
         OnPlayerCast(event, newTarget, arg3, arg4)
         elapsed = interval
     elseif event == "QUEST_LOG_UPDATE" then
@@ -447,7 +485,7 @@ driver:SetScript("OnEvent", function(_, event, token, newTarget, arg3, arg4)
         elapsed = interval
     end
     if event == "PLAYER_ENTERING_WORLD" then
-        removedPlate, removedToken = nil, nil
+        removedPlate, removedToken, activeCast, interaction = nil, nil, nil, nil
         HideLabel(false)
     elseif event == "NAME_PLATE_UNIT_REMOVED" and anchorToken and PublicValue(token) == anchorToken then
         removedPlate, removedToken = anchor, anchorToken
