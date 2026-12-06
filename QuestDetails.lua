@@ -5,6 +5,7 @@ local questDB = QuestieLoader:ImportModule("QuestieDB")
 local questLib = QuestieLoader:ImportModule("QuestieLib")
 local corrections = QuestieLoader:ImportModule("QuestieCorrections")
 local trackerData = QuestieLoader:ImportModule("TrackerData")
+local weeklyQuests = addon.foreverDungeonWeeklies or {}
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
 local xpData = QuestieLoader:ImportModule("QuestXP")
 local compat = QuestieLoader:ImportModule("QuestieCompat")
@@ -136,6 +137,17 @@ local function ObjectiveLines(id, quest, formatLine)
                 list[#list + 1] = formatLine(text, false)
             end
         end
+    end
+    local weekly = weeklyQuests[id]
+    if #list == 0 and weekly then
+        local _, dungeons = addon.GetDungeonCatalogue()
+        local objectives = {}
+        for area, objective in pairs(weekly.objectives) do
+            local dungeon = dungeons[area]
+            objectives[#objectives + 1] = dungeon and (dungeon.name .. "  ·  " .. objective) or objective
+        end
+        table.sort(objectives)
+        for _, objective in ipairs(objectives) do list[#list + 1] = formatLine(objective, false) end
     end
     return list
 end
@@ -291,7 +303,8 @@ end
 function addon.GetMapQuestPreview(id, waypoint, loadedObjectives)
     local quest = trackerData.GetQuest(id)
     local map = waypoint and C_Map and ReadAPIResult(C_Map.GetMapInfo, waypoint.mapID)
-    local zoneName = (type(map) == "table" and map.name) or ZoneName(id, quest)
+    local weekly = weeklyQuests[id]
+    local zoneName = (type(map) == "table" and map.name) or ZoneName(id, quest) or (weekly and "Booty Bay")
     local override = addon.foreverDungeonQuestOverrides[id]
     local level = (override and override.questLevel) or ReadAPIResult(questLib.GetEffectiveQuestLevel, id)
         or ReadAPIResult(questDB.QueryQuestSingle, id, "questLevel")
@@ -299,6 +312,7 @@ function addon.GetMapQuestPreview(id, waypoint, loadedObjectives)
     local _, questType = ReadAPIResult(questDB.GetQuestTagInfo, id)
     local facts = {}
     if zoneName and zoneName ~= "" then facts[#facts + 1] = zoneName end
+    if weekly then facts[#facts + 1] = "Weekly" end
     if type(level) == "number" and level > 0 then facts[#facts + 1] = "Quest level " .. level end
     if not (issecretvalue and issecretvalue(questType)) and type(questType) == "string" and questType ~= "" then
         facts[#facts + 1] = questType
@@ -353,9 +367,18 @@ local symbols = {
     share = {x = 0, y = 320}, abandon = {x = 64, y = 320},
     spent = {x = 128, y = 320}, torch = {x = 192, y = 320},
     empty = {x = 0, y = 384},
+    weekly = {atlas = "Recurringavailablequesticon", texture = "Interface\\AddOns\\Questie\\Icons\\repeatable.blp"},
 }
 
+local function HasJournalAtlas(icon)
+    return icon.atlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(icon.atlas)
+end
+
 local function SymbolMarkup(symbol, size)
+    if symbol.atlas then
+        if HasJournalAtlas(symbol) then return ("|A:%s:%d:%d|a"):format(symbol.atlas, size, size) end
+        return ("|T%s:%d:%d|t"):format(symbol.texture, size, size)
+    end
     return ("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d|t"):format(symbolSheet, size, size, sheetWidth, sheetHeight,
         symbol.x, symbol.x + symbolSize, symbol.y, symbol.y + symbolSize)
 end
@@ -375,7 +398,14 @@ function addon.CreateQuestSectionDivider(parent, width)
 end
 
 function addon.SetJournalIconTexture(texture, icon)
-    if type(icon) == "table" then
+    if type(icon) == "table" and icon.atlas then
+        if HasJournalAtlas(icon) then
+            texture:SetAtlas(icon.atlas, false)
+        else
+            texture:SetTexture(icon.texture)
+            texture:SetTexCoord(0, 1, 0, 1)
+        end
+    elseif type(icon) == "table" then
         texture:SetTexture(symbolSheet)
         texture:SetTexCoord(icon.x / sheetWidth, (icon.x + symbolSize) / sheetWidth,
             icon.y / sheetHeight, (icon.y + symbolSize) / sheetHeight)
@@ -1541,7 +1571,10 @@ local function AddQuestLogRows(addRow)
             state = "ready"
         end
         local text = addon.ColorJournalQuestPrefix(trackerData.GetColoredQuestName(quest, true, true))
-        addRow(text, "quest", QuestStatusIcon(state), quest.Id, nil, {id = quest.Id, text = text}, nil, status)
+        local weekly = weeklyQuests[quest.Id]
+        local label = weekly and (text .. "  " .. colorCodes.active .. "Weekly|r") or text
+        addRow(label, "quest", weekly and symbols.weekly or QuestStatusIcon(state), quest.Id, nil,
+            {id = quest.Id, text = text}, nil, status)
     end
     if #quests == 0 then addRow("No quests in your quest log.") end
 end
@@ -1605,6 +1638,8 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     local minimumLevel = addon.GetQuestMinimumLevel(id, dungeonRoute)
     local levelRequirement = minimumLevel and minimumLevel > 0 and ("Requires level " .. minimumLevel)
     local zoneName = ZoneName(id, quest)
+    local weekly = weeklyQuests[id]
+    if weekly then zoneName = (zoneName or "Booty Bay") .. "  ·  " .. SymbolMarkup(symbols.weekly, 14) .. " Weekly" end
     zone:SetWidth(detailContentWidth)
     zone:SetMaxLines(0)
     if zoneName and levelRequirement then
@@ -1636,6 +1671,10 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
         addRow(Objectives(id, quest, preview and preview.objective))
     end
     if objectiveNote then addRow(objectiveNote) end
+    if weekly then
+        addRow("Pickup & turn-in", "heading")
+        addRow("Pix Xizzix, Booty Bay")
+    end
     local pickupReminder = preview and preview.pickupReminder or addon.GetDungeonPickupReminder(id)
     if pickupReminder then addRow(pickupReminder) end
     if preview then
@@ -1841,6 +1880,11 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
                 or "Unverified Questie zone list")
         end
         if self.chain.access then Add(self.chain.access) end
+        if self.dungeon then
+            for _, weekly in ipairs(addon.GetDungeonWeeklyQuests(self.dungeon.id)) do
+                Add(weekly.text, "quest", symbols.weekly, weekly.id, nil, weekly, "Weekly  ·  Collect " .. weekly.objective)
+            end
+        end
         local beforeQuests = index
         if groups then
             local expandedQuest

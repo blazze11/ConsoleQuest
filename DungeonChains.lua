@@ -11,6 +11,7 @@ local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
 local catalogueQuests = addon.foreverDungeonQuests or {}
 local questOverrides = addon.foreverDungeonQuestOverrides or {}
 local catalogueObjectives = addon.foreverDungeonObjectives or {}
+local weeklyQuests = addon.foreverDungeonWeeklies or {}
 
 local drownedCityName = "The Drowned City"
 
@@ -629,6 +630,19 @@ function addon.GetDungeonPickupReminder(id)
     end
 end
 
+function addon.GetDungeonWeeklyQuests(dungeonId)
+    local entries = {}
+    for id, weekly in pairs(weeklyQuests) do
+        local objective = weekly.objectives[dungeonId]
+        if objective then
+            entries[#entries + 1] = {
+                id = id, text = QuestName(id) or weekly.name, status = "Weekly", objective = objective,
+            }
+        end
+    end
+    return entries
+end
+
 function addon.GetDungeonObjectiveIDs(dungeon)
     local ids = {}
     if dungeon.id == "drowned" then
@@ -639,6 +653,9 @@ function addon.GetDungeonObjectiveIDs(dungeon)
         for _, root in ipairs(GetCatalogueEntries(dungeon.id) or {}) do
             ids[GetCatalogueObjectiveId(root, dungeon.id) or root] = true
         end
+    end
+    for id, weekly in pairs(weeklyQuests) do
+        if weekly.objectives[dungeon.id] then ids[id] = true end
     end
     return ids
 end
@@ -845,7 +862,7 @@ end
 function addon.GetQuestMinimumLevel(id, route)
     if route and route[1] == id and route.minimum then return route.minimum end
     local override = questOverrides[id]
-    return override and override.level or questDB.QueryQuestSingle(id, "requiredLevel")
+    return override and override.level or questDB.QueryQuestSingle(id, "requiredLevel") or (weeklyQuests[id] and 60)
 end
 
 function addon.GetQuestListState(id)

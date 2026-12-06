@@ -2176,9 +2176,11 @@ local function OpenDetailsActions()
     end
     local id = DetailsActionQuestID()
     if not id then return end
+    local weekly = addon.foreverDungeonWeeklies[id]
     local name = id == details.questId and not details.chain and details.questName
         or (trackerData.GetQuest(id) and trackerData.GetQuest(id).name)
         or (questDB.QueryQuestSingle and questDB.QueryQuestSingle(id, "name"))
+        or (weekly and weekly.name)
     OpenQuestActions({id = id, text = name or ("Quest #" .. id)}, true)
 end
 

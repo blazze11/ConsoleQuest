@@ -1,5 +1,42 @@
 local _, addon = ...
 
+-- Pix Xizzix's rotating Forever weeklies. These are separate from the one-time dungeon catalogue.
+-- Wowhead Forever quests 96075, 96076, 96087, and 96088.
+addon.foreverDungeonWeeklies = {
+    [96075] = {
+        name = "In Demand - Blackrock Legal Records",
+        objectives = {
+            ubrs = "Nefarion's Remit from General Drakkisath",
+            lbrs = "Overseer's License from Overlord Wyrmthalak",
+            [1584] = "Bronzebeard Wedding Contract from Emperor Thaurissan",
+        },
+    },
+    [96076] = {
+        name = "In Demand - Ancient Elven Curiosities",
+        objectives = {
+            direMaulEast = "Felvine Seed from Alzzin the Wildshaper",
+            direMaulWest = "Ancient Memento from Prince Tortheldrin",
+            direMaulNorth = "Earthstone Diamond Pinky Ring from King Gordok",
+        },
+    },
+    [96087] = {
+        name = "In Demand - Plague Records",
+        objectives = {
+            [2057] = "Headmaster's Records from Darkmaster Gandling",
+            stratholmeUndead = "Grain Shipment Records from Baron Rivendare",
+            stratholmeLiving = "Dathrohan's Correspondence from Grand Crusader Saidan Dathrohan",
+        },
+    },
+    [96088] = {
+        name = "In Demand - Titan Relics",
+        objectives = {
+            [1477] = "Ysera's Tear from Shade of Eranikus",
+            [1216] = "Mark of Xavius from Varrox Bleakhoof",
+            [16985] = "Freya's Sigil from Nanaya",
+        },
+    },
+}
+
 -- Dungeon quest membership cross-checked against the Forever Dungeon Journal and QuestieDB Forever.
 -- List the final quest for a chain. QuestieDB supplies prerequisites and character requirements at runtime.
 addon.foreverDungeonQuests = {

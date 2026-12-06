@@ -3,6 +3,7 @@ local trackerData = QuestieLoader:ImportModule("TrackerData")
 local distanceUtils = QuestieLoader:ImportModule("DistanceUtils")
 local questieTracker = QuestieLoader:ImportModule("QuestieTracker")
 local colors = addon.JournalColors
+local weeklyQuests = addon.foreverDungeonWeeklies or {}
 local questLog = C_QuestLog
 local field = {}
 addon.FieldTracker = field
@@ -494,6 +495,7 @@ local function BuildQuests(sort)
                 isCollapsed = collapsed[id] == true or (autoCollapsible and not expandedCompletedQuests[id]) or false,
                 autoCollapsible = autoCollapsible, expandable = true,
                 state = completion == -1 and "locked" or ready and "ready" or "active",
+                weekly = weeklyQuests[id] ~= nil,
             }
             if completion ~= -1 then
                 entry.itemID, entry.itemLink, entry.itemTexture, entry.itemCharges = questItems.GetQuestItem(id, ready)
@@ -973,7 +975,7 @@ local function DrawRow(row, entry, width, size, bodySize, focusId)
             addon.SnapJournalTexture(icon)
             row.statusIcon = icon
         end
-        addon.SetJournalIconTexture(row.statusIcon, addon.GetJournalIcon(entry.state))
+        addon.SetJournalIconTexture(row.statusIcon, addon.GetJournalIcon(entry.weekly and "weekly" or entry.state))
         row.statusIcon:SetPoint("CENTER", row, "TOPLEFT", inset + 8, -titleTop - math.max(16, size) / 2)
         row.statusIcon:Show()
         inset = inset + 20
@@ -984,6 +986,7 @@ local function DrawRow(row, entry, width, size, bodySize, focusId)
     local itemReserve, itemHeight = questItems:LayoutIcon(row, entry, titleTop, reserve)
     local itemBottom = titleTop + itemHeight
     local title = entry.text
+    if entry.weekly then title = title .. "  " .. addon.JournalColorCodes.active .. "Weekly|r" end
     if entry.expandable and not entry.state then
         title = (entry.isCollapsed and expandIcon or collapseIcon) .. title
     end
