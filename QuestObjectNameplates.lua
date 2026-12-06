@@ -90,30 +90,20 @@ background:SetPoint("TOPLEFT", -24, 13)
 background:SetPoint("BOTTOMRIGHT", 24, -13)
 background:SetVertexColor(0, 0, 0, 0.94)
 
-local banner = label:CreateTexture(nil, "BACKGROUND", nil, 1)
-banner:SetPoint("TOPLEFT", -3, 0)
-banner:SetPoint("TOPRIGHT", 3, 0)
-banner:SetHeight(22)
-if not addon.FieldTracker:StyleHeaderArt(banner, true) then banner:Hide() end
-
-local glow = label:CreateTexture(nil, "ARTWORK")
-glow:SetTexture(texture)
-glow:SetTexCoord(0, 1, 0.5, 1)
-glow:SetPoint("TOPLEFT", -14, 4)
-glow:SetPoint("BOTTOMRIGHT", 14, -16)
-glow:SetVertexColor(1, 0.68, 0.30)
-glow:SetAlpha(0)
-
 local objectText = label:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+local objectFont, _, objectFlags = objectText:GetFont()
+objectText:SetFont(objectFont, 16, objectFlags)
 objectText:SetPoint("TOP", 0, -4)
 objectText:SetWordWrap(false)
 local questText = label:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-questText:SetPoint("TOP", objectText, "BOTTOM", 0, -4)
+local questFont, _, questFlags = questText:GetFont()
+questText:SetFont(questFont, 13, questFlags)
+questText:SetPoint("TOP", objectText, "BOTTOM", 0, -3)
 questText:SetWordWrap(false)
 
 local bar = CreateFrame("StatusBar", nil, label)
 bar:EnableMouse(false)
-bar:SetPoint("BOTTOM", 0, 4)
+bar:SetPoint("BOTTOM", 0, 17)
 bar:SetHeight(3)
 bar:SetMinMaxValues(0, 1)
 bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
@@ -122,12 +112,39 @@ bar:SetAlpha(0)
 local track = bar:CreateTexture(nil, "BACKGROUND")
 track:SetAllPoints()
 track:SetColorTexture(0.92, 0.78, 0.53, 0.23)
+local timer = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+timer:SetPoint("TOP", bar, "BOTTOM", 0, -3)
+timer:SetTextColor(1, 0.86, 0.61)
+
+-- The center of the feathered mask gives the line soft ends. Its upper quarter fades into the text.
+local underline = label:CreateTexture(nil, "ARTWORK")
+underline:SetTexture(texture)
+underline:SetTexCoord(0, 1, 0.2421875, 0.25)
+underline:SetPoint("LEFT", bar, "LEFT", -8, 0)
+underline:SetPoint("RIGHT", bar, "RIGHT", 8, 0)
+underline:SetHeight(1)
+
+local underlineGlow = label:CreateTexture(nil, "BACKGROUND", nil, 1)
+underlineGlow:SetTexture(texture)
+underlineGlow:SetTexCoord(0, 1, 0, 0.25)
+underlineGlow:SetPoint("BOTTOMLEFT", underline, "BOTTOMLEFT")
+underlineGlow:SetPoint("BOTTOMRIGHT", underline, "BOTTOMRIGHT")
+underlineGlow:SetHeight(17)
+
+local glow = label:CreateTexture(nil, "ARTWORK", nil, 1)
+glow:SetTexture(texture)
+glow:SetTexCoord(0, 1, 0.5, 1)
+glow:SetPoint("TOPLEFT", bar, "TOPLEFT", -16, 15)
+glow:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 16, -9)
+glow:SetVertexColor(1, 0.68, 0.30)
+glow:SetAlpha(0)
 
 local anchor, anchorToken, pendingGUID, removedPlate, removedToken
 local shownGUID, shownName, shownDetails, shownObjective, shownCount, shownOutOfRange
 local lastX, lastY, fadingPlate, fadingToken
 local enabled = true
 local alpha, barAlpha, glowAlpha = 0, 0, 0
+local shownTenths
 local interaction, sentCast, recentCast, activeCast, pulseAt
 local castWindow = 0.4
 
@@ -178,17 +195,19 @@ local function ShowLabel(plate, token, guid, name, details, record, count, outOf
             details and questText:GetUnboundedStringWidth() or 0)) + 2)
         objectText:SetWidth(width)
         questText:SetWidth(width)
-        label:SetSize(width + 20, details and 41 or 27)
-        bar:SetWidth(math.max(26, math.min(154, width)))
+        label:SetSize(math.max(148, width + 22), details and 56 or 40)
+        bar:SetWidth(math.max(128, math.min(232, width + 18)))
         shownName, shownDetails = name, details
     end
     if outOfRange ~= shownOutOfRange then
-        banner:SetDesaturated(outOfRange)
-        banner:SetAlpha(outOfRange and 0.55 or 1)
         if outOfRange then
+            underline:SetVertexColor(0.50, 0.50, 0.50, 0.48)
+            underlineGlow:SetVertexColor(0.32, 0.32, 0.32, 0.18)
             objectText:SetTextColor(0.62, 0.62, 0.62)
             questText:SetTextColor(0.70, 0.70, 0.70)
         else
+            underline:SetVertexColor(0.72, 0.40, 0.14, 0.85)
+            underlineGlow:SetVertexColor(0.62, 0.32, 0.10, 0.30)
             objectText:SetTextColor(1, 1, 0)
             questText:SetTextColor(0.933, 0.933, 0.933)
         end
@@ -393,6 +412,11 @@ local function Animate(now, delta)
     local casting = anchor and cast and cast.object == shownGUID and cast.endTime and now < cast.endTime
     if casting then
         bar:SetValue(math.max(0, math.min(1, (now - cast.startTime) / (cast.endTime - cast.startTime))))
+        local tenths = math.ceil((cast.endTime - now) * 10)
+        if tenths ~= shownTenths then
+            timer:SetText(("%.1fs"):format(tenths / 10))
+            shownTenths = tenths
+        end
     end
     barAlpha = Approach(barAlpha, casting and 1 or 0, delta / (casting and 0.10 or 0.16))
     bar:SetAlpha(barAlpha)

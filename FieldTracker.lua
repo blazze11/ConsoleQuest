@@ -718,27 +718,21 @@ function field:RevealAttunement(key)
     self:Refresh()
 end
 
-function field:StyleHeaderArt(art, primary)
-    local atlas = primary and primaryHeaderAtlas or sectionHeaderAtlas
-    local hasAtlas = HasTrackerAtlas(atlas)
-    if hasAtlas then
-        art:SetAtlas(atlas)
-        art:SetVertexColor(1, 0.88, 0.73)
-    else
-        art:SetColorTexture(1, 1, 1)
-        art:SetGradient("HORIZONTAL",
-            CreateColor(0.32, 0.21, 0.11, 0.94), CreateColor(0.09, 0.06, 0.035, 0.55))
-    end
-    addon.SnapJournalTexture(art)
-    return not not hasAtlas
-end
-
 local function DrawHeaderArt(row, shown, height)
     if shown and not row.headerArt then
         local art = row:CreateTexture(nil, "BACKGROUND", nil, 0)
         art:SetPoint("TOPLEFT")
         art:SetPoint("TOPRIGHT")
-        field:StyleHeaderArt(art, row == header)
+        local atlas = row == header and primaryHeaderAtlas or sectionHeaderAtlas
+        if HasTrackerAtlas(atlas) then
+            art:SetAtlas(atlas)
+            art:SetVertexColor(1, 0.88, 0.73)
+        else
+            art:SetColorTexture(1, 1, 1)
+            art:SetGradient("HORIZONTAL",
+                CreateColor(0.32, 0.21, 0.11, 0.94), CreateColor(0.09, 0.06, 0.035, 0.55))
+        end
+        addon.SnapJournalTexture(art)
         row.headerArt = art
     end
     if row.headerArt then
