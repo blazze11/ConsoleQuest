@@ -328,14 +328,20 @@ local function ClearResetRun(message)
     local saved = addon.GetDungeonTrackerSettings()
     local previous = saved.run
     if not previous or IsInInstance() then return end
+    message = GetPublicValue(message)
+    if type(message) ~= "string" then return end
+    message = message:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):match("^%s*(.-)%s*$")
+    -- On Forever, these two notices can accompany a reset for players who are already outside.
     local reset = NameFromCombatText(message, INSTANCE_RESET_SUCCESS or "%s has been reset.")
-    if not reset then return end
-    local _, areas = addon.GetDungeonCatalogue()
-    local dungeon = areas[previous.wing or previous.area]
+        or NameFromCombatText(message, INSTANCE_RESET_FAILED)
+        or NameFromCombatText(message, INSTANCE_RESET_FAILED_ZONING)
     local name = NormalizeNameForMatch(reset)
+    if not name or name == "" then return end
+    local _, areas = addon.GetDungeonCatalogue()
+    local wing, dungeon = areas[previous.wing], areas[previous.area]
     if name == NormalizeNameForMatch(previous.instanceName)
-        or dungeon and (name == NormalizeNameForMatch(dungeon.name)
-            or dungeon.parent and name == NormalizeNameForMatch(dungeon.parent.name)) then
+        or (wing and name == NormalizeNameForMatch(wing.name))
+        or (dungeon and name == NormalizeNameForMatch(dungeon.name)) then
         saved.run = nil
         if ghostRun then SyncDungeonRun() end
     end
