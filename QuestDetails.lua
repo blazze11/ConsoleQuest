@@ -683,6 +683,9 @@ end
 local scroll, scrollBar = CreateDetailScroll(card)
 scroll:SetPoint("TOPLEFT", 20, -detailTop)
 scroll:SetPoint("BOTTOMRIGHT", -33, detailBottom)
+local lootScrollSpeed, lootScrollTapDistance = 540, 80
+local lootScroll = CreateFrame("Frame", nil, card)
+lootScroll:Hide()
 local content = CreateFrame("Frame", nil, scroll)
 content:SetSize(detailContentWidth, 1)
 scroll:SetScrollChild(content)
@@ -1989,7 +1992,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
     if selected and (keepVisible or revealSelection or rewardGrew or resetScroll and self.boss) then
         local lastStep = revealSelection and lastExpandedStep
             and selected.key == ChainFocusKey(self.expandedQuest) and lastExpandedStep
-        self:ScrollToRow(selected, lastStep)
+        self:ScrollToRow(selected, lastStep, self.boss and revealSelection and not resetScroll)
     end
     self.refreshing = false
     if not resetScroll then
@@ -2072,8 +2075,44 @@ function card:SelectRow(row, revealSelection, restoredPosition)
     if revealSelection and row then self:ScrollToRow(row) end
 end
 
-function card:SetScroll(position)
-    scroll:SetVerticalScroll(math.max(0, math.min(position, scroll:GetVerticalScrollRange())))
+local function ClampDetailScroll(position)
+    return math.max(0, math.min(position, scroll:GetVerticalScrollRange()))
+end
+
+lootScroll:SetScript("OnUpdate", function(self, elapsed)
+    local top = scroll:GetVerticalScroll()
+    local distance = self.target - top
+    local remaining = math.abs(distance)
+    if remaining < 0.01 then
+        if self.held then
+            self.edgeWait = self.edgeWait - elapsed
+            if self.edgeWait <= 0 then card:BrowseBossLoot(self.step) end
+        else
+            self:Hide()
+        end
+        return
+    end
+    local amount = math.min(remaining, self.speed * elapsed)
+    if not self.held then amount = math.min(amount, self.tapRemaining) end
+    self.updating = true
+    scroll:SetVerticalScroll(amount == remaining and self.target
+        or top + (distance < 0 and -amount or amount))
+    self.updating = false
+    self.tapRemaining = math.max(0, self.tapRemaining - amount)
+    if not self.held and (amount == remaining or self.tapRemaining == 0) then self:Hide() end
+end)
+
+function card:SetScroll(position, smooth)
+    local target = ClampDetailScroll(position)
+    local distance = math.abs(target - scroll:GetVerticalScroll())
+    if smooth and distance > 0 then
+        lootScroll.target, lootScroll.tapRemaining = target, distance
+        lootScroll.speed, lootScroll.held = math.max(lootScrollSpeed, distance * 5), false
+        lootScroll:Show()
+    else
+        lootScroll:Hide()
+        scroll:SetVerticalScroll(target)
+    end
 end
 
 function card:ClearFocusOutsideView(top)
@@ -2104,6 +2143,7 @@ function card:ClearFocusOutsideView(top)
 end
 
 scroll:HookScript("OnVerticalScroll", function(_, offset)
+    if not lootScroll.updating then lootScroll:Hide() end
     if card:IsShown() and not card.refreshing then
         card:ClearFocusOutsideView(offset)
         card:UpdateVisibleArtwork()
@@ -2116,7 +2156,7 @@ function card:ScrollBy(step)
     return scroll:GetVerticalScroll() ~= position
 end
 
-function card:ScrollToRow(row, lastStep)
+function card:ScrollToRow(row, lastStep, smooth)
     local top, height = scroll:GetVerticalScroll(), scroll:GetHeight()
     local bottom = row.y + row:GetHeight()
     if lastStep then
@@ -2125,9 +2165,9 @@ function card:ScrollToRow(row, lastStep)
         local chainBottom = lastStep.y + lastStep:GetHeight()
         self:SetScroll(math.min(row.y, math.max(top, chainBottom - height)))
     elseif row:GetHeight() > height or row.y < top then
-        self:SetScroll(row.y)
+        self:SetScroll(row.y, smooth)
     elseif bottom > top + height then
-        self:SetScroll(bottom - height)
+        self:SetScroll(bottom - height, smooth)
     end
 end
 
@@ -2182,6 +2222,36 @@ function card:BrowseVertically(step)
         return false
     end
     return self:ScrollBy(step * 42)
+end
+
+function card:BrowseBossLoot(step)
+    lootScroll:Hide()
+    local row = self.focused
+    local top, height = scroll:GetVerticalScroll(), scroll:GetHeight()
+    if row and row:GetHeight() > height then
+        local edge = ClampDetailScroll(step < 0 and row.y or row.y + row:GetHeight() - height)
+        if (edge - top) * step > 0.5 then
+            -- A tap reveals more stats. Holding continues to the end of the item.
+            lootScroll.target, lootScroll.tapRemaining = edge, lootScrollTapDistance
+            lootScroll.speed, lootScroll.held = lootScrollSpeed, true
+            lootScroll.step, lootScroll.edgeWait = step, 0.25
+            lootScroll:Show()
+            return
+        end
+    end
+    local target = SelectionTarget(row, step)
+    if target then
+        local position
+        if step > 0 and row and row.expandedHeight then
+            -- Account for the expanded stats above the next row before the list reflows.
+            position = top - math.min(row.expandedHeight, math.max(0, top - row.y))
+        end
+        self:SelectRow(target, true, position)
+    end
+end
+
+function card:ReleaseBossLootScroll()
+    lootScroll.held = false
 end
 
 function card:LoadQuest(id, name, previous)
@@ -2671,6 +2741,7 @@ function card:Close()
 end
 
 card:SetScript("OnHide", function(self)
+    lootScroll:Hide()
     FinishDungeonDrag(self)
     self:UpdateVisibleArtwork()
     if self.suspended then

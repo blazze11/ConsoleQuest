@@ -2188,6 +2188,7 @@ local function StopDetailScroll()
     if detailScrollKey then
         detailScrollKey = nil
         panel:SetScript("OnUpdate", nil)
+        details:ReleaseBossLootScroll()
     end
 end
 
@@ -2195,6 +2196,11 @@ local function StartDetailScroll(key)
     if detailScrollKey == key then return end
     StopDetailScroll()
     local step = key == "PADDUP" and -1 or 1
+    if details.boss then
+        detailScrollKey = key
+        details:BrowseBossLoot(step)
+        return
+    end
     if not details:BrowseVertically(step) then return end
     detailScrollKey = key
     local wait = 0.28
