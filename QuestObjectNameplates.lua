@@ -83,23 +83,41 @@ label:EnableMouse(false)
 label:Hide()
 
 local texture = "Interface\\AddOns\\QuestieControllerDetails\\Media\\QuestObjectPlate.tga"
-local background = label:CreateTexture(nil, "BACKGROUND")
-background:SetTexture(texture)
-background:SetTexCoord(0, 1, 0, 0.5)
-background:SetPoint("TOPLEFT", -24, 13)
-background:SetPoint("BOTTOMRIGHT", 24, -13)
-background:SetVertexColor(0, 0, 0, 0.94)
-
 local objectText = label:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 local objectFont, _, objectFlags = objectText:GetFont()
 objectText:SetFont(objectFont, 16, objectFlags)
 objectText:SetPoint("TOP", 0, -4)
 objectText:SetWordWrap(false)
+objectText:SetTextColor(1, 1, 1)
+
+-- The center of the feathered mask gives the line soft ends. Its upper quarter fades into the text.
+local underline = label:CreateTexture(nil, "ARTWORK")
+underline:SetTexture(texture)
+underline:SetTexCoord(0, 1, 0.2421875, 0.25)
+underline:SetPoint("TOP", objectText, "BOTTOM", 0, -2)
+underline:SetHeight(1)
+
+local underlineGlow = label:CreateTexture(nil, "BACKGROUND")
+underlineGlow:SetTexture(texture)
+underlineGlow:SetTexCoord(0, 1, 0, 0.25)
+underlineGlow:SetPoint("BOTTOMLEFT", underline, "BOTTOMLEFT")
+underlineGlow:SetPoint("BOTTOMRIGHT", underline, "BOTTOMRIGHT")
+underlineGlow:SetHeight(17)
+
+local glow = label:CreateTexture(nil, "ARTWORK", nil, 1)
+glow:SetTexture(texture)
+glow:SetTexCoord(0, 1, 0.5, 1)
+glow:SetPoint("TOPLEFT", underline, "TOPLEFT", -8, 17)
+glow:SetPoint("BOTTOMRIGHT", underline, "BOTTOMRIGHT", 8, -8)
+glow:SetVertexColor(1, 0.68, 0.30)
+glow:SetAlpha(0)
+
 local questText = label:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 local questFont, _, questFlags = questText:GetFont()
 questText:SetFont(questFont, 13, questFlags)
-questText:SetPoint("TOP", objectText, "BOTTOM", 0, -3)
+questText:SetPoint("TOP", underline, "BOTTOM", 0, -3)
 questText:SetWordWrap(false)
+questText:SetTextColor(0.933, 0.933, 0.933)
 
 local bar = CreateFrame("StatusBar", nil, label)
 bar:EnableMouse(false)
@@ -115,29 +133,6 @@ track:SetColorTexture(0.92, 0.78, 0.53, 0.23)
 local timer = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 timer:SetPoint("TOP", bar, "BOTTOM", 0, -3)
 timer:SetTextColor(1, 0.86, 0.61)
-
--- The center of the feathered mask gives the line soft ends. Its upper quarter fades into the text.
-local underline = label:CreateTexture(nil, "ARTWORK")
-underline:SetTexture(texture)
-underline:SetTexCoord(0, 1, 0.2421875, 0.25)
-underline:SetPoint("LEFT", bar, "LEFT", -8, 0)
-underline:SetPoint("RIGHT", bar, "RIGHT", 8, 0)
-underline:SetHeight(1)
-
-local underlineGlow = label:CreateTexture(nil, "BACKGROUND", nil, 1)
-underlineGlow:SetTexture(texture)
-underlineGlow:SetTexCoord(0, 1, 0, 0.25)
-underlineGlow:SetPoint("BOTTOMLEFT", underline, "BOTTOMLEFT")
-underlineGlow:SetPoint("BOTTOMRIGHT", underline, "BOTTOMRIGHT")
-underlineGlow:SetHeight(17)
-
-local glow = label:CreateTexture(nil, "ARTWORK", nil, 1)
-glow:SetTexture(texture)
-glow:SetTexCoord(0, 1, 0.5, 1)
-glow:SetPoint("TOPLEFT", bar, "TOPLEFT", -16, 15)
-glow:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 16, -9)
-glow:SetVertexColor(1, 0.68, 0.30)
-glow:SetAlpha(0)
 
 local anchor, anchorToken, pendingGUID, removedPlate, removedToken
 local shownGUID, shownName, shownDetails, shownObjective, shownCount, shownOutOfRange
@@ -195,21 +190,19 @@ local function ShowLabel(plate, token, guid, name, details, record, count, outOf
             details and questText:GetUnboundedStringWidth() or 0)) + 2)
         objectText:SetWidth(width)
         questText:SetWidth(width)
-        label:SetSize(math.max(148, width + 22), details and 56 or 40)
-        bar:SetWidth(math.max(128, math.min(232, width + 18)))
+        label:SetSize(math.max(148, width + 22), details and 59 or 45)
+        local barWidth = math.max(128, math.min(232, width + 18))
+        bar:SetWidth(barWidth)
+        underline:SetWidth(barWidth + 16)
         shownName, shownDetails = name, details
     end
     if outOfRange ~= shownOutOfRange then
         if outOfRange then
             underline:SetVertexColor(0.50, 0.50, 0.50, 0.48)
             underlineGlow:SetVertexColor(0.32, 0.32, 0.32, 0.18)
-            objectText:SetTextColor(0.62, 0.62, 0.62)
-            questText:SetTextColor(0.70, 0.70, 0.70)
         else
             underline:SetVertexColor(0.72, 0.40, 0.14, 0.85)
             underlineGlow:SetVertexColor(0.62, 0.32, 0.10, 0.30)
-            objectText:SetTextColor(1, 1, 0)
-            questText:SetTextColor(0.933, 0.933, 0.933)
         end
         shownOutOfRange = outOfRange
     end
