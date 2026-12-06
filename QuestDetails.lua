@@ -489,7 +489,7 @@ local dungeonSummaryTop, dungeonFactsHeight, dungeonFactsSecondRow = 52, 78, 42
 local dungeonBannerHeight, dungeonBannerGap = 120, 6
 local dungeonThumbnailWidth, dungeonThumbnailHeight = 76, 40
 local bossRowHeight = 40
-local dungeonQuestHeight = 560
+local dungeonQuestHeight, dungeonOverviewHeight = 560, 680
 local sectionGap = 13
 addon.QuestDetails = card
 card:SetSize(addon.QuestPanelWidth, 368)
@@ -2259,6 +2259,7 @@ function card:FitToContent()
     local dungeon = self:GetSummaryDungeon()
     local dungeonRoute = self.chain and self.chain.area ~= "quest"
     local cap = self.dungeons and dungeonListHeight
+        or self.dungeon and dungeonOverviewHeight
         or (dungeon or self.boss or self.trackShelf or self.questList or dungeonRoute) and dungeonQuestHeight
     local summaryTop = dungeonSummaryTop
     if dungeon then
@@ -2284,11 +2285,15 @@ function card:FitToContent()
             + math.ceil(dungeonQuestCountHeading:GetStringHeight() + dungeonQuestCount:GetStringHeight()))
         summaryTop = math.max(summaryTop, 24 + math.ceil(nameText:GetStringHeight()))
         dungeonSummary:SetPoint("TOPLEFT", 20, -summaryTop)
-        -- Fit the banner inside the panel budget and leave room to browse quest rows.
         local available = math.min(self:GetAvailableHeight(), cap) - summaryTop - factsHeight
-            - detailBottom - 10 - 2 * dungeonBannerGap - 100
-        local bannerHeight = math.floor(math.min(dungeonBannerHeight, available))
-        if bannerHeight >= 48 then
+            - detailBottom - 10 - 2 * dungeonBannerGap
+        local bannerHeight = math.min(dungeonBannerHeight, available - 100)
+        if self.dungeon then
+            -- Keep some artwork when a small screen only has room for one full quest row.
+            bannerHeight = math.max(bannerHeight, math.min(48, available - 42))
+        end
+        bannerHeight = math.floor(bannerHeight)
+        if bannerHeight >= (self.dungeon and 24 or 48) then
             dungeonBanner:SetPoint("TOPLEFT", 0, -factsHeight - dungeonBannerGap)
             dungeonBanner:SetHeight(bannerHeight)
             if addon.SetDungeonArtwork(dungeonBanner, dungeon) then
