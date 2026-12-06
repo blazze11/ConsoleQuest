@@ -1,7 +1,7 @@
 local _, addon = ...
 
 local field = addon.FieldTracker
-local run, currentDungeon, isExactDungeonMatch, demoRun
+local run, currentDungeon, isExactDungeonMatch, ghostRun, demoRun
 local encounterRosters = {}
 local corpseRunTimeout = 90 * 60
 
@@ -68,15 +68,21 @@ local function GetEncounterRoster(area)
     return roster
 end
 
-local function GetRunAreas()
-    if isExactDungeonMatch or not currentDungeon.parent then return {currentDungeon} end
+local function GetRunAreas(view)
+    if currentDungeon and (isExactDungeonMatch or not currentDungeon.parent) then
+        return {currentDungeon}, currentDungeon
+    end
     local list, byID = addon.GetDungeonCatalogue()
-    if run.wing and byID[run.wing] then return {byID[run.wing]} end
+    local wing = view.wing and byID[view.wing]
+    if wing then return {wing}, wing end
+    local dungeon = currentDungeon and currentDungeon.parent or byID[view.area]
+    if not dungeon then return end
     local areas = {}
     for _, area in ipairs(list) do
-        if area.parent and area.parent.id == currentDungeon.parent.id then areas[#areas + 1] = area end
+        if area.parent and area.parent.id == dungeon.id then areas[#areas + 1] = area end
     end
-    return areas
+    if #areas == 0 then return {dungeon}, dungeon end
+    return areas, #areas == 1 and areas[1] or dungeon
 end
 
 local function IsDefeated(boss, kills)
@@ -106,9 +112,10 @@ end
 local function GetRunView()
     local settings = QuestieControllerDetailsSettings
     if demoRun then return demoRun, {demoRun.dungeon}, demoRun.dungeon end
-    if not (run and currentDungeon) or (type(settings) == "table" and settings.showDungeonRun == false) then return end
-    local areas = GetRunAreas()
-    return run, areas, #areas == 1 and areas[1] or currentDungeon.parent or currentDungeon
+    local view = run or ghostRun
+    if not view or (type(settings) == "table" and settings.showDungeonRun == false) then return end
+    local areas, dungeon = GetRunAreas(view)
+    if areas then return view, areas, dungeon end
 end
 
 local function RunStats(view)
@@ -199,14 +206,21 @@ end
 local function SyncDungeonRun(event)
     if not (Questie.IsForever and addon.IsQuestieReady()) then return end
     local saved = addon.GetDungeonTrackerSettings()
+    ghostRun = nil
     currentDungeon, isExactDungeonMatch = addon.GetCurrentDungeon()
     if not currentDungeon then
         if not IsInInstance() and saved.run then
             local now = GetServerTime()
-            if GetPublicValue(UnitIsDeadOrGhost("player")) == true and not saved.run.corpseRun then
+            local deadOrGhost = GetPublicValue(UnitIsDeadOrGhost("player")) == true
+            if deadOrGhost and run == saved.run and not saved.run.corpseRun then
                 saved.run.corpseRun = now
             end
-            if not saved.run.corpseRun or now - saved.run.corpseRun > corpseRunTimeout then saved.run = nil end
+            if (event == "PLAYER_DEAD" and not run) or not saved.run.corpseRun
+                or now - saved.run.corpseRun > corpseRunTimeout then
+                saved.run = nil
+            elseif deadOrGhost then
+                ghostRun = saved.run
+            end
         end
         run = nil
         field:QueueRefresh()
@@ -251,7 +265,7 @@ local function RecordKill(encounter, name, guid)
     name = NormalizeNameForMatch(GetPublicValue(name))
     local npc = CreatureID(guid)
     if not (encounter or npc or name) then return end
-    local scopes = GetRunAreas()
+    local scopes = {currentDungeon}
     if currentDungeon.parent then
         scopes = {}
         for _, wing in ipairs(addon.GetDungeonCatalogue()) do
@@ -323,6 +337,7 @@ local function ClearResetRun(message)
         or dungeon and (name == NormalizeNameForMatch(dungeon.name)
             or dungeon.parent and name == NormalizeNameForMatch(dungeon.parent.name)) then
         saved.run = nil
+        if ghostRun then SyncDungeonRun() end
     end
 end
 
@@ -371,7 +386,11 @@ events:SetScript("OnEvent", function(_, event, ...)
         local name = NameFromCombatText((...), COMBATLOG_XPGAIN_FIRSTPERSON, "suffix")
         if name then RecordKill(nil, name) end
     elseif event == "PLAYER_DEAD" then
-        if run and IsInInstance() then run.corpseRun = GetServerTime() end
+        if run and IsInInstance() then
+            run.corpseRun = GetServerTime()
+        elseif not IsInInstance() then
+            SyncDungeonRun(event)
+        end
     elseif event == "CHAT_MSG_SYSTEM" then
         ClearResetRun(...)
     elseif event == "PLAYER_REGEN_ENABLED" then
@@ -395,8 +414,11 @@ end)
 C_Timer.NewTicker(1, function()
     if demoRun then
         UpdateDemo()
-    elseif run and field:HasVisibleRunStats() then
-        field:UpdateRunStats(RunStats(run))
+    elseif ghostRun and GetServerTime() - ghostRun.corpseRun > corpseRunTimeout then
+        SyncDungeonRun()
+    else
+        local view = run or ghostRun
+        if view and field:HasVisibleRunStats() then field:UpdateRunStats(RunStats(view)) end
     end
 end)
 if Questie.API and Questie.API.RegisterOnReady then Questie.API.RegisterOnReady(SyncDungeonRun) end
