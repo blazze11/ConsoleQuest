@@ -86,11 +86,21 @@ local function AddMapMenuCancel(description, restoreCursor)
     return CloseMenu
 end
 
+local function GetOpenMapQuestPinKind(pin)
+    if not (OpenMapAPI and pin.data) then return end
+    if pin.questMark then return "log" end
+    if not (pin.u and pin.v) then return end
+    -- Available quests have no questMark. Other OpenMap layers also use numeric IDs.
+    local stitch = OpenMap and OpenMap.MapStitch
+    local offers = stitch and stitch.GetPinSet and stitch.GetPinSet("questoffers")
+    if offers and offers.frame and IsWithin(pin, offers.frame) then return "offer" end
+end
+
 local function GetPinQuest(node)
     if not node or not node:IsVisible() then return end
     local pin = node
     while pin and pin ~= map do
-        local id, name, questiePin
+        local id, name, questiePin, openMapKind
         if pin.pinTemplate == "QuestPinTemplate" and pin.GetQuestID and pin:GetMap() == map then
             id = pin:GetQuestID()
         elseif questiePinTemplate and pin.pinTemplate == questiePinTemplate and pin:GetMap() == map then
@@ -98,12 +108,12 @@ local function GetPinQuest(node)
             local info = icon and icon:IsVisible() and not icon.hidden and icon.data
             local quest = info and info.QuestData
             if quest then id, name, questiePin = info.Id, quest.name, true end
-        elseif OpenMapAPI and pin.questMark and pin.data and IsWithin(pin, map) then
-            -- OpenMap redraws Blizzard's active quest POIs outside the current zone.
-            id = pin.data.id
+        else
+            openMapKind = GetOpenMapQuestPinKind(pin)
+            if openMapKind and IsWithin(pin, map) then id, name = pin.data.id, pin.data.name end
         end
         if issecretvalue and issecretvalue(id) then return end
-        if type(id) == "number" and id > 0 then return id, name, questiePin, pin end
+        if type(id) == "number" and id > 0 then return id, name, questiePin, pin, openMapKind end
         pin = pin:GetParent()
     end
 end
@@ -378,7 +388,7 @@ panButton:SetScript("OnHide", HidePanButtonTooltip)
 UpdatePanButton()
 
 local function GetPanView()
-    if InCombatLockdown() or not (map:IsShown() and OpenMapAPI and OpenMapAPI.IsStitched and OpenMapAPI.IsStitched()
+    if InCombatLockdown() or not (addon.GetOpenMapDisplay(OpenMapAPI) == "stitched"
         and OpenMapAPI.GetView and OpenMap and OpenMap.GetModule)
         or (GameMenuFrame and GameMenuFrame:IsShown()) then return end
     local view = OpenMap:GetModule("worldmap")
@@ -392,7 +402,7 @@ local function IsWaypointPoint(mapID, mapX, mapY)
 end
 
 local function GetPinWaypoint(node)
-    local _, _, questiePin, pin = GetPinQuest(node)
+    local _, _, questiePin, pin, openMapKind = GetPinQuest(node)
     if not pin then return end
     local mapID, mapX, mapY
     local api = OpenMapAPI
@@ -400,14 +410,14 @@ local function GetPinWaypoint(node)
         local icon = pin.icon
         mapID = icon.UiMapID
         if IsMapValue(icon.x, "number") and IsMapValue(icon.y, "number") then mapX, mapY = icon.x / 100, icon.y / 100 end
-    elseif pin.questMark and api and api.MapFromWorld then
+    elseif openMapKind and api.MapFromWorld then
         mapID = pin.data.map
         if mapID and pin.u and pin.v then mapX, mapY = api.MapFromWorld(mapID, pin.u, pin.v) end
     elseif pin.GetPosition then
         mapID = map:GetMapID()
         mapX, mapY = pin:GetPosition()
         -- Pins on the continent canvas can be navigated to using their own zone coordinates.
-        if IsWaypointPoint(mapID, mapX, mapY) and api and api.IsStitched and api.IsStitched()
+        if IsWaypointPoint(mapID, mapX, mapY) and addon.GetOpenMapDisplay(api) == "stitched"
             and api.WorldFromMap and api.MapAt and api.MapFromWorld then
             local worldX, worldY = api.WorldFromMap(mapID, mapX, mapY)
             local zone = worldX and worldY and api.MapAt(worldX, worldY)
@@ -1180,11 +1190,11 @@ local function SetPanHover(node, mode)
             cursor:OnLeaveNode(panHoverNode)
         end
         panHoverNode, panHoverKind = node, nil
-        local id, _, questiePin = GetPinQuest(node)
+        local id, _, questiePin, _, openMapKind = GetPinQuest(node)
         if HasPanShiftTooltip(node) then
             panHoverKind = "questie"
             ShowPanQuestieTooltip(node)
-        elseif id and not questiePin and ShowPanQuestLogTooltip(node, id) then
+        elseif id and not questiePin and openMapKind ~= "offer" and ShowPanQuestLogTooltip(node, id) then
             panHoverKind = "questLog"
         elseif node and cursor and cursor.OnEnterNode then
             cursor:OnEnterNode(node)
@@ -1360,7 +1370,7 @@ function addon.FollowCenteredQuestPin(id, api, worldX, worldY, inPan)
     local stableSamples, attempts = 0, 0
     local function TrySelect()
         if centeredPinRequest ~= request then return end
-        if InCombatLockdown() or not (map:IsShown() and api.IsStitched()) or GetOpenMenu()
+        if InCombatLockdown() or addon.GetOpenMapDisplay(api) ~= "stitched" or GetOpenMenu()
             or (GameMenuFrame and GameMenuFrame:IsShown()) then
             addon.CancelCenteredQuestPin()
             return
@@ -1408,13 +1418,50 @@ function addon.ShowQuestInMapPan(id, api, worldX, worldY)
 end
 
 local hint = CreateFrame("Frame", nil, map, "BackdropTemplate")
-hint:SetClampedToScreen(true)
+hint:EnableMouse(false)
 hint:SetHeight(32)
 addon.StyleQuestPanel(hint, 28)
 local mapFooter = addon.CreatePromptFooter(hint, 14)
 hint:Hide()
 
 local mapPromptSignature
+local mapDragging = false
+local function UpdateHintPosition()
+    local gap = 6
+    local bottom, screenBottom = map:GetBottom(), UIParent:GetBottom()
+    local height = hint:GetHeight()
+    local scale = hint:GetEffectiveScale()
+    local room = bottom and screenBottom
+        and (bottom * map:GetEffectiveScale() - screenBottom * UIParent:GetEffectiveScale()) / scale
+    local maximized = map.IsMaximized and map:IsMaximized()
+    local inside = not mapDragging and (maximized or (room and room >= 0 and room < height + gap))
+    local side, offset, strata = "TOP", -gap, map:GetFrameStrata()
+    if inside then
+        -- Leave the map's bottom controls clear when the bar needs to sit inside the map.
+        side, offset, strata = "BOTTOM", math.max(0, math.min(68, map:GetHeight() - height - gap)), "DIALOG"
+    end
+    local point = side .. "LEFT"
+    local currentPoint, _, _, _, currentOffset = hint:GetPoint(1)
+    if currentPoint ~= point or currentOffset ~= offset then
+        hint:ClearAllPoints()
+        hint:SetPoint(point, map, "BOTTOMLEFT", 0, offset)
+        hint:SetPoint(side .. "RIGHT", map, "BOTTOMRIGHT", 0, offset)
+    end
+    if hint:GetFrameStrata() ~= strata then hint:SetFrameStrata(strata) end
+    local level = map:GetFrameLevel() + 5
+    if hint:GetFrameLevel() ~= level then hint:SetFrameLevel(level) end
+end
+
+local function SetMapDragging(dragging)
+    if mapDragging == dragging then return end
+    mapDragging = dragging
+    if hint:IsVisible() and not InCombatLockdown() then UpdateHintPosition() end
+end
+
+-- Keep the bar on the same map edge throughout the drag. Dock again after the map is dropped.
+hooksecurefunc(map, "StartMoving", function() SetMapDragging(true) end)
+hooksecurefunc(map, "StopMovingOrSizing", function() SetMapDragging(false) end)
+
 local function SetMapPrompts(prompts, grouped)
     local width = map:GetWidth()
     local fields = {width, grouped and "grouped" or "flat"}
@@ -1423,9 +1470,11 @@ local function SetMapPrompts(prompts, grouped)
             prompt.disabled and "1" or "0", prompt.reserve or "", prompt.order or ""}, "\031")
     end
     local signature = table.concat(fields, "\030")
-    if signature == mapPromptSignature then return end
-    mapPromptSignature = signature
-    hint:SetHeight(mapFooter:SetPrompts(prompts, width, nil, grouped, not grouped) + 7)
+    if signature ~= mapPromptSignature then
+        mapPromptSignature = signature
+        hint:SetHeight(mapFooter:SetPrompts(prompts, width, nil, grouped, not grouped) + 7)
+    end
+    UpdateHintPosition()
 end
 
 local function UpdatePanHints(view)
@@ -1451,25 +1500,6 @@ local function UpdatePanHints(view)
         {panCenterKey, "Y", "Center pin", disabled = not hasTarget},
         {mapBackKey, "B", "Back"},
     }, true)
-end
-
-local hintMaximized
-local function UpdateHintPosition()
-    local maximized = map.IsMaximized and map:IsMaximized() or false
-    if hintMaximized == maximized then return end
-    hintMaximized = maximized
-    hint:ClearAllPoints()
-    if maximized then
-        -- Full screen has no room below the map, so place the strip above its bottom controls.
-        hint:SetPoint("BOTTOMLEFT", map, "BOTTOMLEFT", 0, 68)
-        hint:SetPoint("BOTTOMRIGHT", map, "BOTTOMRIGHT", 0, 68)
-        hint:SetFrameStrata("DIALOG")
-    else
-        hint:SetPoint("TOPLEFT", map, "BOTTOMLEFT", 0, -6)
-        hint:SetPoint("TOPRIGHT", map, "BOTTOMRIGHT", 0, -6)
-        hint:SetFrameStrata(map:GetFrameStrata())
-    end
-    hint:SetFrameLevel(map:GetFrameLevel() + 5)
 end
 
 local function AddCursorPrompt(prompts, setting, defaultKey, fallback, label)
@@ -1575,8 +1605,7 @@ local function OpenPinDungeonQuests(node)
 end
 
 local function UpdateHint()
-    if InCombatLockdown() then return end
-    UpdateHintPosition()
+    if mapDragging or InCombatLockdown() then return end
     local view = GetPanView()
     if view then AnchorPanButton() end
     panButton:SetShown(view ~= nil and not panQuestPanel)
@@ -1626,6 +1655,7 @@ map:HookScript("OnUpdate", function(_, elapsed)
         emulatedStickDown = nil
         return
     end
+    if mapDragging then return end
     CheckEmulatedPanShortcut()
     hintElapsed = hintElapsed + elapsed
     if hintElapsed < 0.1 then return end
@@ -1641,6 +1671,7 @@ if InputDeviceIconSetManager and InputDeviceIconSetManager.RegisterActiveInputDe
     end)
 end
 map:HookScript("OnHide", function()
+    mapDragging = false
     SetMapCursorBindings(false)
     StopMapPan(false)
     panButton:Hide()

@@ -38,17 +38,22 @@ local function GetEncounterRoster(area)
     for _, name in ipairs(group or {}) do members[name] = true end
     local combinedEntry = group and {name = group.name, members = {}, any = group.any, encounter = group.encounter,
         requiredFor = group.requiredFor and area.id .. ":" .. group.requiredFor}
-    for _, boss in ipairs(addon.ForeverDungeonLoot[area.id] or {}) do
-        if boss.tag ~= "Optional" and (not boss.faction or boss.faction == faction)
+    for index, boss in ipairs(addon.ForeverDungeonLoot[area.id] or {}) do
+        if group and boss.name == group.name then
+            combinedEntry.bossIndex = index
+        elseif boss.tag ~= "Optional" and (not boss.faction or boss.faction == faction)
             and not (omitted[area.id] and omitted[area.id][boss.name]) then
             local key = area.id .. ":" .. boss.name
             local ids = metadata[boss.name] or {}
-            local record = {key = key, name = boss.name, ids = ids}
+            local record = {key = key, name = boss.name, ids = ids, bossIndex = index}
             if members[boss.name] then
-                if #combinedEntry.members == 0 then roster[#roster + 1] = combinedEntry end
+                if #combinedEntry.members == 0 then
+                    combinedEntry.firstBossIndex = index
+                    roster[#roster + 1] = combinedEntry
+                end
                 combinedEntry.members[#combinedEntry.members + 1] = record
-            elseif not group or boss.name ~= group.name then
-                local entry = {name = boss.name, members = {record}, rare = boss.tag == "Rare"}
+            else
+                local entry = {name = boss.name, members = {record}, rare = boss.tag == "Rare", bossIndex = index}
                 if ids.members then
                     entry.previousKey, entry.members = key, {}
                     for _, part in ipairs(ids.members) do
@@ -91,7 +96,8 @@ local function FormatCoin(value)
 end
 
 local function FormatTime(view)
-    local elapsed = view.elapsed or math.max(0, GetServerTime() - view.started)
+    if not (view.elapsed or view.combatStarted) then return "Waiting for combat" end
+    local elapsed = view.elapsed or math.max(0, GetServerTime() - view.combatStarted)
     local time = ("%d:%02d"):format(math.floor(elapsed / 60), elapsed % 60)
     if elapsed >= 3600 then time = ("%d:%02d:%02d"):format(math.floor(elapsed / 3600), math.floor(elapsed / 60) % 60, elapsed % 60) end
     return time
@@ -109,15 +115,9 @@ local function RunStats(view)
     return FormatTime(view) .. "  ·  " .. FormatCoin(addon.DungeonRunLootValue(view))
 end
 
-local function HideDefeatedEncounters()
-    local settings = QuestieControllerDetailsSettings
-    return type(settings) == "table" and settings.hideDefeatedDungeonRunEncounters == true
-end
-
 function addon.GetFieldDungeonRun(showRows)
     local view, areas, displayArea = GetRunView()
     if not view then return end
-    local hideDefeated = HideDefeatedEncounters()
     local bosses, defeated, count = showRows and {}, 0, 0
     for _, rare in ipairs(showRows and {false, true} or {false}) do
         for _, area in ipairs(areas) do
@@ -128,9 +128,13 @@ function addon.GetFieldDungeonRun(showRows)
                         count = count + 1
                         if done then defeated = defeated + 1 end
                     end
-                    if bosses and not (hideDefeated and done) then
+                    if bosses then
+                        local portrait = addon.ForeverDungeonLoot[area.id][entry.bossIndex or entry.firstBossIndex]
                         bosses[#bosses + 1] = {
                             key = area.id .. ":" .. entry.name, name = entry.name,
+                            dungeon = area, bossIndex = entry.bossIndex, firstBossIndex = entry.firstBossIndex,
+                            displayID = portrait and portrait.displayID,
+                            lootMembers = not entry.bossIndex and entry.members or nil,
                             state = done and "completed" or "active", rare = rare,
                         }
                     end
@@ -138,7 +142,8 @@ function addon.GetFieldDungeonRun(showRows)
             end
         end
     end
-    return {name = (demoRun and "Demo · " or "") .. displayArea.name, stats = showRows and RunStats(view), bosses = bosses,
+    return {name = (demoRun and "Demo · " or "") .. displayArea.name, areas = areas,
+        stats = showRows and RunStats(view), bosses = bosses,
         count = count > 0 and ("%d/%d defeated"):format(defeated, count) or nil}
 end
 
@@ -212,9 +217,20 @@ local function SyncDungeonRun(event)
     local now = GetServerTime()
     if not saved.run or saved.run.area ~= area
         or (not previous and saved.run.corpseRun and now - saved.run.corpseRun > corpseRunTimeout) then
-        saved.run = {area = area, started = now, lootedCoins = 0, kills = {}}
+        saved.run = {area = area, lootedCoins = 0, kills = {}}
     end
     run = saved.run
+    if run.started then
+        -- Keep the elapsed time for older runs with recorded activity. Idle runs can still wait for a pull.
+        if not run.combatStarted and (next(run.kills) or (run.lootedCoins or run.gold or 0) > 0 or #(run.items or {}) > 0) then
+            run.combatStarted = run.started
+        end
+        run.started = nil
+    end
+    if not run.combatStarted and (event == "PLAYER_REGEN_DISABLED" or event == "ENCOUNTER_START"
+        or event == "UNIT_FLAGS" or InCombatLockdown()) then
+        run.combatStarted = now
+    end
     local instanceName = GetPublicValue(GetInstanceInfo())
     if type(instanceName) == "string" then run.instanceName = instanceName end
     if (previous ~= run or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST")
@@ -312,9 +328,9 @@ end
 
 local events = CreateFrame("Frame")
 for _, event in ipairs({"PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED",
-    "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "CHAT_MSG_SYSTEM", "PLAYER_REGEN_ENABLED",
+    "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "CHAT_MSG_SYSTEM", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_FLAGS",
     "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "NAME_PLATE_UNIT_ADDED",
-    "ENCOUNTER_END", "BOSS_KILL", "PARTY_KILL", "UNIT_DIED",
+    "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PARTY_KILL", "UNIT_DIED",
     "CHAT_MSG_COMBAT_HOSTILE_DEATH", "CHAT_MSG_COMBAT_XP_GAIN"}) do
     pcall(events.RegisterEvent, events, event)
 end
@@ -324,6 +340,14 @@ events:SetScript("OnEvent", function(_, event, ...)
     if lootEvents[event] then
         if run and currentDungeon and IsInInstance() and addon.UpdateDungeonRunLoot(run, event, ...) and not demoRun then
             if field:HasVisibleRunStats() then field:UpdateRunStats(RunStats(run)) end
+        end
+    elseif event == "PLAYER_REGEN_DISABLED" or event == "ENCOUNTER_START" then
+        if not (run and run.combatStarted) then SyncDungeonRun(event) end
+    elseif event == "UNIT_FLAGS" then
+        local unit = ...
+        if run and not run.combatStarted and type(unit) == "string" and (unit:match("^party[1-4]$") or unit:match("^raid%d+$"))
+            and GetPublicValue(UnitIsVisible(unit)) and GetPublicValue(UnitAffectingCombat(unit)) then
+            SyncDungeonRun(event)
         end
     elseif event == "ENCOUNTER_END" then
         local id, name, _, _, success = ...

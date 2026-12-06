@@ -20,6 +20,7 @@ QuestWaypoints.lua
 QuestDetails.lua
 QuestXPForecast.lua
 ChainTracking.lua
+FieldTrackerQuestItems.lua
 FieldTracker.lua
 DungeonTracking.lua
 DungeonRunLoot.lua

@@ -50,7 +50,7 @@ local function DescribeItem(item)
     end
 end
 
-local function BossLootItem(id)
+function addon.GetBossLootItem(id)
     local name, _, quality = ReadAPIResult(itemInfo, id)
     local color = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
     if not name then RequestItem(id) end
@@ -138,9 +138,22 @@ local function Objectives(id, quest, fallback)
     return #list > 0 and table.concat(list, "\n") or fallback or missingObjectives
 end
 
-function addon.GetChainTrackerObjectives(id, includeUnlogged)
+local function PlainObjectiveText(text)
+    return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("%s+", " "):match("^ *(.-) *$"))
+end
+
+function addon.GetChainTrackerObjectives(id, includeUnlogged, stepName)
     local quest = trackerData.GetQuest(id)
-    if quest or includeUnlogged then return (Objectives(id, quest):gsub("\n%s*\n", "\n")) end
+    if not (quest or includeUnlogged) then return end
+
+    local objectives = ObjectiveLines(id, quest, ObjectiveText)
+    if #objectives == 0 then return missingObjectives end
+    local title = stepName and PlainObjectiveText(stepName)
+    local visible = {}
+    for _, text in ipairs(objectives) do
+        if not title or PlainObjectiveText(text) ~= title then visible[#visible + 1] = text end
+    end
+    if #visible > 0 then return (table.concat(visible, "\n"):gsub("\n%s*\n", "\n")) end
 end
 
 local function TrackerObjective(text, completed, objective)
@@ -445,7 +458,19 @@ addon.EnableJournalBack(dragHeader)
 dragHeader:RegisterForDrag("LeftButton")
 dragHeader:Hide()
 
-local function AnchorCard(self)
+local journalMargin = 12
+
+local function GetJournalScreenHeight(frame)
+    return UIParent:GetHeight() * UIParent:GetEffectiveScale() / frame:GetEffectiveScale()
+end
+
+function addon.GetJournalTopInset(frame, preferredInset)
+    local lastInset = GetJournalScreenHeight(frame) - frame:GetHeight() - journalMargin
+    return math.max(journalMargin, math.min(preferredInset, lastInset))
+end
+
+function card:UpdatePosition()
+    if not self.preview or self.draggingDungeon then return end
     local settings = QuestieControllerDetailsSettings
     local position = not self.anchorToPreview and not self.movePreview and self.dungeonBrowser
         and type(settings) == "table" and settings.dungeonPanelPosition
@@ -455,7 +480,14 @@ local function AnchorCard(self)
         self:SetPoint("TOPLEFT", UIParent, "TOPLEFT",
             position.x * UIParent:GetWidth(), -position.y * UIParent:GetHeight())
     else
-        self:SetPoint("TOPLEFT", self.preview, "TOPLEFT", 0, 0)
+        local top, screenTop = self.preview:GetTop(), UIParent:GetTop()
+        local offset = 0
+        if top and screenTop then
+            local inset = (screenTop * UIParent:GetEffectiveScale() - top * self.preview:GetEffectiveScale())
+                / self:GetEffectiveScale()
+            offset = inset - addon.GetJournalTopInset(self, inset)
+        end
+        self:SetPoint("TOPLEFT", self.preview, "TOPLEFT", 0, offset)
     end
 end
 
@@ -479,7 +511,7 @@ local function FinishDungeonDrag(self)
         if type(QuestieControllerDetailsSettings) ~= "table" then QuestieControllerDetailsSettings = {} end
         QuestieControllerDetailsSettings.dungeonPanelPosition = position
     end
-    AnchorCard(self)
+    self:UpdatePosition()
 end
 
 dragHeader:SetScript("OnDragStart", function()
@@ -495,7 +527,7 @@ function card:ResetPosition()
     FinishDungeonDrag(self)
     local settings = QuestieControllerDetailsSettings
     if type(settings) == "table" then settings.dungeonPanelPosition = nil end
-    if self.preview then AnchorCard(self) end
+    self:UpdatePosition()
 end
 
 local function CreateDetailScroll(parent)
@@ -605,17 +637,23 @@ local function ReleasePortrait(anchor, portrait)
     activePortraits[anchor] = nil
 end
 
+function addon.TrySetJournalBossPortrait(texture, displayID)
+    if not (SetPortraitTextureFromCreatureDisplayID and displayID) then return false end
+    texture:SetTexture(nil)
+    texture:SetTexCoord(0, 1, 0, 1)
+    local ok = pcall(SetPortraitTextureFromCreatureDisplayID, texture, displayID)
+    local rendered = ok and texture:GetTexture()
+    return rendered and rendered ~= 0 and rendered ~= ""
+end
+
 local function LoadBossPortrait(anchor, displayID)
     local parent = anchor:GetParent()
     local texture = table.remove(freePortraits) or parent:CreateTexture(nil, "ARTWORK", nil, 1)
     texture:SetParent(parent)
     texture:SetAllPoints(anchor)
     addon.SnapJournalTexture(texture)
-    texture:SetTexCoord(0, 1, 0, 1)
     activePortraits[anchor] = {texture = texture, displayID = displayID}
-    local ok = pcall(SetPortraitTextureFromCreatureDisplayID, texture, displayID)
-    local rendered = ok and texture:GetTexture()
-    if not rendered or rendered == 0 or rendered == "" then
+    if not addon.TrySetJournalBossPortrait(texture, displayID) then
         texture:Hide()
         return
     end
@@ -1374,7 +1412,7 @@ local function AddBossLootRows(boss, dungeon, addRow)
         if not items or #items == 0 then return end
         addRow(heading, "heading")
         for _, itemId in ipairs(items) do
-            local item, text = BossLootItem(itemId)
+            local item, text = addon.GetBossLootItem(itemId)
             addRow(text, "item", item.icon, "loot:" .. itemId, item, nil, item.typeText)
         end
     end
@@ -2005,7 +2043,7 @@ function card:LoadQuest(id, name, previous)
     self.questChainRoot = previous and previous.questChainRoot
     self.dungeonBrowser = self.dungeons or self.dungeon or self.lootDungeon or self.trackShelf or self.dungeonFilterMenu
         or self.chain and self.chain.faction or self.history[1] and self.history[1].dungeons
-    AnchorCard(self)
+    self:UpdatePosition()
     self.showQuestText = previous and previous.showQuestText
     if not previous then self.showQuestText = not self:GetQuestChain() end
     self.focusKey = previous and previous.focus
@@ -2046,21 +2084,14 @@ function card:LoadQuest(id, name, previous)
 end
 
 function card:GetAvailableHeight()
-    local scale, rootScale = self:GetEffectiveScale(), UIParent:GetEffectiveScale()
-    local room = UIParent:GetHeight() * rootScale / scale - 24
-    if self.movePreview then
-        local anchorTop, rootBottom = self.preview:GetTop(), UIParent:GetBottom()
-        if anchorTop and rootBottom then
-            room = math.min(room, (anchorTop * self.preview:GetEffectiveScale() - rootBottom * rootScale) / scale - 12)
-        end
-    end
-    return room
+    return GetJournalScreenHeight(self) - 2 * journalMargin
 end
 
 function card:FitToHeight(desired, top)
     local room = self:GetAvailableHeight()
     local minimum = top + detailBottom + 16
     self:SetHeight(math.min(desired, math.max(minimum, room)))
+    self:UpdatePosition()
 end
 
 function card:FitToContent()
@@ -2250,12 +2281,18 @@ function card:ChangeTrackedChain(change)
     if self.focused then self:ScrollToRow(self.focused) end
 end
 
-local function LoadBossLoot(self, index)
-    local roster = addon.ForeverDungeonLoot[self.lootDungeon.id]
-    local boss = roster[index]
+function addon.GetDungeonBossLootView(dungeon, index)
+    local roster = addon.ForeverDungeonLoot[dungeon.id]
+    local boss = roster and roster[index]
+    if not boss then return end
     local first = (boss.loot or boss.shared or {})[1]
-    self:LoadQuest(nil, boss.name, {lootDungeon = self.lootDungeon, boss = boss, bossIndex = index,
-        focus = first and "loot:" .. first, scroll = 0})
+    return {name = boss.name, lootDungeon = dungeon, boss = boss, bossIndex = index,
+        focus = first and "loot:" .. first, scroll = 0}
+end
+
+local function LoadBossLoot(self, index)
+    local view = addon.GetDungeonBossLootView(self.lootDungeon, index)
+    if view then self:LoadQuest(nil, view.name, view) end
 end
 
 local function AdjacentDungeon(dungeons, current, direction, filtered)
@@ -2279,15 +2316,15 @@ function card:BrowseBossPages(direction)
     if self.boss then
         local index = self.bossIndex + direction
         if addon.ForeverDungeonLoot[dungeon.id][index] then
-            parent.focus = "boss:" .. index
+            if parent then parent.focus = "boss:" .. index end
             HideReward()
             LoadBossLoot(self, index)
         end
         return
     end
-    local nextDungeon = AdjacentDungeon(addon.GetDungeonCatalogue(), dungeon, direction, parent.filterDungeonList)
+    local nextDungeon = AdjacentDungeon(addon.GetDungeonCatalogue(), dungeon, direction, parent and parent.filterDungeonList)
     if nextDungeon and addon.ForeverDungeonLoot[nextDungeon.id] then
-        if parent.dungeons then parent.focus = "dungeon:" .. nextDungeon.id end
+        if parent and parent.dungeons then parent.focus = "dungeon:" .. nextDungeon.id end
         self:LoadQuest(nil, nextDungeon.name .. " · Bosses", {lootDungeon = nextDungeon, focus = "boss:1", scroll = 0})
     end
 end

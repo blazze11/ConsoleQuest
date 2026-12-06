@@ -9,10 +9,15 @@ addon.FieldTracker = field
 local questSnapshot
 local cachedQuestStates, trackedChains, trackedAttunements
 local collapsed = {["field:chains"] = true, ["field:attunements"] = true}
+local expandedCompletedQuests = {}
 local showCompleted = {}
 local stepObjectivesShown = {}
 local rows, entries, rowsByKey = {}, {}, {}
+local bossPortraits, bossPortraitCount = {}, 0
+local portraitSize, portraitGap, portraitInset = 34, 6, 16
+local portraitStep = portraitSize + portraitGap
 local selectedRowKey, isDragging, refreshQueued, runText, lastRender
+local combatScroll
 local appearanceOutline
 
 function addon.GetTrackerQuestSnapshot()
@@ -29,7 +34,26 @@ local positionNames = {TOPRIGHT = "Top right", TOPLEFT = "Top left", BOTTOMLEFT 
 local defaults = {width = 375, height = 470, font = 14, backgroundOpacity = 96, position = "TOPRIGHT", sort = "byZone"}
 local cornerMargin = 8
 local offsetStep = 8
-local numericSettings = {width = {220, 550, 15}, height = {200, 720, 20}, font = {12, 22, 1}, backgroundOpacity = {0, 100, 5}}
+local fontRange = {8, 24, 1}
+local numericSettings = {
+    width = {220, 550, 15}, height = {200, 720, 20}, backgroundOpacity = {0, 100, 5},
+    headerFont = fontRange, categoryFont = fontRange, objectiveFont = fontRange,
+}
+local legacyFontOffsets = {headerFont = 2, categoryFont = 0, objectiveFont = -2}
+local combatOptions = {
+    combatMode = {{"keep", "Keep visible"}, {"minimize", "Minimize"}, {"hide", "Hide"}},
+    combatSection = {
+        {"field:all", "All objectives"}, {"field:quests", "Quests"}, {"field:chains", "Tracked Chains"},
+        {"field:attunements", "Raid Attunements"}, {"field:run", "Dungeon Run"},
+    },
+}
+
+local function GetCombatOptionIndex(key, value)
+    for index, option in ipairs(combatOptions[key]) do
+        if option[1] == value then return index end
+    end
+    return 1
+end
 
 local function HasTrackerAtlas(atlas)
     return C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas)
@@ -76,9 +100,18 @@ function field:IsAvailable()
 end
 
 local function GetNumericLayoutSetting(key)
-    local value = GetLayoutSettings()[key]
+    local layout = GetLayoutSettings()
+    local value = layout[key]
     local bounds = numericSettings[key]
-    if type(value) ~= "number" then return defaults[key] end
+    if type(value) ~= "number" then
+        local offset = legacyFontOffsets[key]
+        if not offset then return defaults[key] end
+        -- Preserve the old title and body sizes until each size is adjusted separately.
+        local legacy = type(layout.font) == "number" and layout.font or defaults.font
+        legacy = math.max(12, math.min(22, math.floor(legacy + 0.5)))
+        value = legacy + offset
+        if key == "objectiveFont" then value = math.max(11, value) end
+    end
     return math.max(bounds[1], math.min(bounds[2], math.floor(value + 0.5)))
 end
 
@@ -100,6 +133,15 @@ local scroll = CreateFrame("ScrollFrame", nil, frame)
 scroll:EnableMouseWheel(true)
 local content = CreateFrame("Frame", nil, scroll)
 scroll:SetScrollChild(content)
+
+local function ScrollBy(value)
+    scroll:SetVerticalScroll(math.max(0, math.min(scroll:GetVerticalScroll() + value, scroll:GetVerticalScrollRange())))
+end
+local function OnMouseWheel(_, delta)
+    ScrollBy(-delta * 30)
+end
+local questItems = addon.CreateFieldTrackerQuestItems(frame, scroll, OnMouseWheel)
+scroll:SetScript("OnMouseWheel", OnMouseWheel)
 
 local function LayoutAppearanceOutline()
     if not (appearanceOutline and appearanceOutline:IsShown()) then return end
@@ -210,6 +252,7 @@ local function AnchorFrame()
     if from == point and relative == UIParent and to == point and oldX == anchorOffsetX and oldY == anchorOffsetY then return end
     frame:ClearAllPoints()
     frame:SetPoint(point, UIParent, point, anchorOffsetX, anchorOffsetY)
+    questItems:SyncButtons()
 end
 
 local function FinishDrag()
@@ -226,12 +269,17 @@ local function FinishDrag()
         settings.offsetY = LimitOffset("offsetY", anchorOffsetY)
     end
     AnchorFrame()
+    questItems:SetMoving(false)
     if field.OnPositionChanged then field.OnPositionChanged() end
 end
 
 function field:GetSetting(key)
     if numericSettings[key] then return GetNumericLayoutSetting(key) .. (key == "backgroundOpacity" and "%" or " px") end
     local settings = GetLayoutSettings()
+    if combatOptions[key] then
+        if key == "combatSection" and settings.combatMode ~= "minimize" then return end
+        return combatOptions[key][GetCombatOptionIndex(key, settings[key])][2]
+    end
     if key == "background" then return settings.background == true end
     if key == "border" then return settings.border ~= false end
     if key == "position" then return positionNames[AnchorCorner(settings)] end
@@ -244,6 +292,10 @@ function field:AdjustSetting(key, direction)
     if limits then
         settings[key] = math.max(limits[1], math.min(limits[2], GetNumericLayoutSetting(key) + limits[3] * direction))
         self:Refresh()
+    elseif combatOptions[key] then
+        local options = combatOptions[key]
+        local index = (GetCombatOptionIndex(key, settings[key]) - 1 + direction) % #options + 1
+        settings[key] = options[index][1]
     elseif key == "position" then
         local index = 1
         local corner = AnchorCorner(settings)
@@ -329,7 +381,7 @@ local function HookTextHover(button, label)
 end
 
 local function SetRowMouseEnabled(row, combat)
-    local enabled = not combat or IsDisclosure(row.entry)
+    local enabled = not combat or (IsDisclosure(row.entry) and not row.entry.combatCollapsed)
     row:EnableMouse(enabled)
     if not enabled then ClearTextHover(row) end
     for _, line in ipairs(row.chainSteps or {}) do
@@ -352,6 +404,8 @@ local function NewRow(parent)
     row:SetScript("OnClick", function(self, button)
         if self.entry and self.entry.id then
             if field.OnQuestClick then field.OnQuestClick(self.entry, button) end
+        elseif self.entry and self.entry.heading and field.OnHeaderClick then
+            field.OnHeaderClick(self.entry, button)
         elseif IsDisclosure(self.entry) then
             if button == "LeftButton" then field:Toggle(self.entry) end
         else
@@ -368,18 +422,14 @@ local header = NewRow(frame)
 header:SetPoint("TOPLEFT", 6, -4)
 header:RegisterForDrag("LeftButton")
 header:SetScript("OnDragStart", function()
-    if not InCombatLockdown() then isDragging = true; frame:StartMoving() end
+    if InCombatLockdown() then return end
+    isDragging = true
+    questItems:SetMoving(true)
+    frame:StartMoving()
 end)
 header:SetScript("OnDragStop", FinishDrag)
 frame:SetScript("OnHide", FinishDrag)
 
-local function ScrollBy(value)
-    scroll:SetVerticalScroll(math.max(0, math.min(scroll:GetVerticalScroll() + value, scroll:GetVerticalScrollRange())))
-end
-local function OnMouseWheel(_, delta)
-    ScrollBy(-delta * 30)
-end
-scroll:SetScript("OnMouseWheel", OnMouseWheel)
 header:EnableMouseWheel(true)
 header:SetScript("OnMouseWheel", OnMouseWheel)
 
@@ -420,17 +470,34 @@ end
 
 local function BuildQuests(sort)
     local watched = {}
+    local autoCollapse = QuestieControllerDetailsSettings.autoCollapseCompletedQuests == true
+    local timedQuests
+    if autoCollapse and questLog.GetQuestTimers then
+        timedQuests = {}
+        for _, timer in ipairs(questLog.GetQuestTimers() or {}) do
+            local id = timer.questID
+            if type(id) == "number" and not (issecretvalue and issecretvalue(id)) then timedQuests[id] = true end
+        end
+    end
     for id, quest in pairs(addon.GetTrackerQuestSnapshot()) do
         if field:IsWatched(id) then
             local completion = quest:IsComplete()
-            local ready = completion == 1 or quest.isComplete
+            local ready = completion ~= -1 and (completion == 1 or quest.isComplete
+                or (autoCollapse and questLog.ReadyForTurnIn and questLog.ReadyForTurnIn(id)))
+            if not ready then expandedCompletedQuests[id] = nil end
+            local timed = timedQuests and timedQuests[id] or (not timedQuests and quest.trackTimedQuest)
+            local autoCollapsible = autoCollapse and ready and not timed
             local entry = {
                 id = id, key = id, name = quest.name,
                 text = trackerData.GetColoredQuestName(quest, Questie.db.profile.trackerShowQuestLevel, true),
                 level = quest.level, groupName = QuestZone(quest),
-                isCollapsed = collapsed[id] == true, expandable = true,
+                isCollapsed = collapsed[id] == true or (autoCollapsible and not expandedCompletedQuests[id]) or false,
+                autoCollapsible = autoCollapsible, expandable = true,
                 state = completion == -1 and "locked" or ready and "ready" or "active",
             }
+            if completion ~= -1 then
+                entry.itemID, entry.itemLink, entry.itemTexture, entry.itemCharges = questItems.GetQuestItem(id, ready)
+            end
             if sort == "byComplete" then entry.progress = GetQuestProgress(quest) end
             if sort == "byProximity" and distanceUtils.GetNearestSpawnForQuest then
                 local _, _, _, range = distanceUtils.GetNearestSpawnForQuest(quest)
@@ -461,10 +528,11 @@ local function BuildQuests(sort)
     return watched
 end
 
-local function AddTrackerBranch(list, key, title, depth, count)
+local function AddTrackerBranch(list, key, title, depth, count, combatSection)
+    local combatCollapsed = key == combatSection
     local entry = {
         key = key, text = title, depth = depth, count = count, heading = true,
-        expandable = true, isCollapsed = collapsed[key] == true,
+        expandable = true, isCollapsed = combatCollapsed or collapsed[key] == true, combatCollapsed = combatCollapsed,
     }
     list[#list + 1] = entry
     return entry
@@ -499,7 +567,7 @@ local function SetChainRow(entry, chain)
         if show == false or (show ~= true and step ~= chain.current) then return end
         local text
         if step.id and (show or step.state == "active") then
-            text = addon.GetChainTrackerObjectives(step.id, show)
+            text = addon.GetChainTrackerObjectives(step.id, show, step.name)
         end
         if text then
             entry.stepObjectives = entry.stepObjectives or {}
@@ -510,7 +578,7 @@ local function SetChainRow(entry, chain)
     AddObjectives(group)
 end
 
-local function AddChains(list)
+local function AddChains(list, combatSection)
     local states, changed = {}, trackedChains == nil
     for id, quest in pairs(addon.GetTrackerQuestSnapshot()) do
         local state = quest:IsComplete() or 0
@@ -534,7 +602,7 @@ local function AddChains(list)
 
     local function Section(key, label, items)
         if #items == 0 then return end
-        local section = AddTrackerBranch(list, key, label, 0, #items)
+        local section = AddTrackerBranch(list, key, label, 0, #items, combatSection)
         if key == "field:attunements" then section.destination = "attunements" end
         if section.isCollapsed then return end
         for _, chain in ipairs(items) do
@@ -548,10 +616,10 @@ local function AddChains(list)
     Section("field:attunements", "Raid Attunements", trackedAttunements)
 end
 
-local function AddWatchedQuestRows(list, sort)
+local function AddWatchedQuestRows(list, sort, combatSection)
     local watched = BuildQuests(sort)
     if #watched == 0 then return end
-    local section = AddTrackerBranch(list, "field:quests", "Quests", 0, #watched)
+    local section = AddTrackerBranch(list, "field:quests", "Quests", 0, #watched, combatSection)
     section.sortable, section.destination = true, "dungeon"
     if addon.GetDungeonTrackingScope then section.body = addon.GetDungeonTrackingScope() end
     if section.isCollapsed then return end
@@ -569,33 +637,37 @@ local function AddWatchedQuestRows(list, sort)
     end
 end
 
-local function AddDungeonRunRows(list)
-    local run = addon.GetFieldDungeonRun and addon.GetFieldDungeonRun(not collapsed["field:run"])
+local function AddDungeonRunRows(list, combatSection, portraitColumns)
+    local key = "field:run"
+    local run = addon.GetFieldDungeonRun and addon.GetFieldDungeonRun(not (collapsed[key] or key == combatSection))
     if not run then return end
-    local section = AddTrackerBranch(list, "field:run", "Dungeon Run", 0, run.count)
+    local section = AddTrackerBranch(list, key, "Dungeon Run", 0, run.count, combatSection)
     section.destination = "dungeon"
     if section.isCollapsed then return end
-    list[#list + 1] = {key = "field:run:stats", text = run.name, body = run.stats, depth = 1, destination = "dungeon"}
-    local hasRares
+    list[#list + 1] = {key = "field:run:stats", text = run.name, body = run.stats, depth = 1,
+        destination = "dungeon", runAreas = run.areas}
+    local portraitRow
     for _, boss in ipairs(run.bosses) do
-        if boss.rare and not hasRares then
-            hasRares = true
-            list[#list + 1] = {key = "field:run:rares", text = "Rares", heading = true, depth = 1}
-        end
-        list[#list + 1] = {
-            key = "field:run:boss:" .. boss.key, text = boss.name, state = boss.state, depth = 1, compact = true,
+        local index = #list + 1
+        portraitRow = portraitRow or {first = index}
+        portraitRow.last = index
+        list[index] = {
+            key = "field:run:boss:" .. boss.key, text = boss.name, state = boss.state,
+            bossDungeon = boss.dungeon, bossIndex = boss.bossIndex, firstBossIndex = boss.firstBossIndex,
+            portraitRow = portraitRow, displayID = boss.displayID, lootMembers = boss.lootMembers, rare = boss.rare,
         }
+        if index - portraitRow.first + 1 == portraitColumns then portraitRow = nil end
     end
 end
 
-local function BuildEntries()
+local function BuildEntries(combatSection, portraitColumns)
     local list = {}
-    local root = AddTrackerBranch(list, "field:all", "All objectives", 0)
+    local root = AddTrackerBranch(list, "field:all", "All objectives", 0, nil, combatSection)
     local sort = field:GetSort()
     if not root.isCollapsed then
-        AddWatchedQuestRows(list, sort)
-        AddChains(list)
-        AddDungeonRunRows(list)
+        AddWatchedQuestRows(list, sort, combatSection)
+        AddChains(list, combatSection)
+        AddDungeonRunRows(list, combatSection, portraitColumns)
     end
     return list
 end
@@ -605,8 +677,9 @@ function field:GetEntries()
 end
 
 function field:Toggle(entry)
-    if not (entry and entry.expandable) or (entry.id and InCombatLockdown()) then return end
-    collapsed[entry.key] = not collapsed[entry.key]
+    if not (entry and entry.expandable) or entry.combatCollapsed or (entry.id and InCombatLockdown()) then return end
+    if entry.autoCollapsible then expandedCompletedQuests[entry.id] = entry.isCollapsed or nil end
+    collapsed[entry.key] = not entry.isCollapsed
     self:Refresh()
     if self.OnExpansionChanged then self.OnExpansionChanged(entry.key) end
 end
@@ -685,7 +758,7 @@ local function DrawRowCount(row, entry, font, size, flags, top, maxWidth)
     local label = button.label
     local icon = entry.hasCompleted and (entry.showCompleted and collapseIcon or expandIcon) or ""
     local text = entry.stepProgress and (entry.stepProgress .. " complete") or tostring(entry.count)
-    label:SetFont(font, math.max(11, size - 2), flags)
+    label:SetFont(font, math.min(size, math.max(11, size - 2)), flags)
     SetHoverLabel(button, icon .. text, colors.secondary)
     if label:GetUnboundedStringWidth() > maxWidth then
         SetHoverLabel(button, icon .. (text:match("^%d+/%d+") or text), colors.secondary)
@@ -709,7 +782,6 @@ local function NewChainStep(row)
         end
     end)
     line.icon = line:CreateTexture(nil, "ARTWORK")
-    line.icon:SetSize(16, 16)
     addon.SnapJournalTexture(line.icon)
     for _, key in ipairs({"number", "name", "status", "objectives"}) do
         local text = line:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
@@ -730,10 +802,12 @@ local function DrawChainStep(line, step, number, status, objectives, width, font
         text:SetFont(font, size, flags)
     end
     addon.SetJournalIconTexture(line.icon, addon.GetJournalIcon(step.state or "available"))
+    local iconSize = math.min(16, size + 4)
+    line.icon:SetSize(iconSize, iconSize)
     line.number:SetPoint("TOPLEFT", line, "TOPLEFT", 18, 0)
     line.number:SetWidth(numberWidth)
     line.number:SetText(number and (number .. ".") or "")
-    local lineHeight = math.max(size, math.ceil(line.number:GetStringHeight()))
+    local lineHeight = math.max(iconSize, size, math.ceil(line.number:GetStringHeight()))
     line.icon:SetPoint("CENTER", line, "TOPLEFT", 8, -lineHeight / 2)
     line.number:SetTextColor(unpack(colors.muted))
     line.name:SetPoint("TOPLEFT", line, "TOPLEFT", nameLeft, 0)
@@ -820,7 +894,7 @@ local function DrawChainSteps(row, entry, width, headingHeight, font, size, flag
     return index > 0 and height + 2 or headingHeight
 end
 
-local function DrawQuestObjectives(row, objectives, inset, width, height, font, size, flags)
+local function DrawQuestObjectives(row, objectives, inset, width, height, font, size, flags, itemReserve, itemBottom)
     local lines = row.objectiveLines
     if not lines then
         if not objectives then return height end
@@ -846,18 +920,21 @@ local function DrawQuestObjectives(row, objectives, inset, width, height, font, 
         end
         local icon, label = line.icon, line.label
         local marker = objective.completed
+        local lineHeight = size
         if marker ~= nil then
+            lineHeight = math.max(lineHeight, 12)
             icon:SetFont(font, 12, flags)
             icon:SetText(marker and completedObjectiveIcon or pendingObjectiveIcon)
-            icon:SetPoint("CENTER", row, "TOPLEFT", inset + iconColumnWidth / 2, -height - size / 2)
+            icon:SetPoint("CENTER", row, "TOPLEFT", inset + iconColumnWidth / 2, -height - lineHeight / 2)
         end
         icon:SetShown(marker ~= nil)
         label:SetFont(font, size, flags)
         label:SetPoint("TOPLEFT", row, "TOPLEFT", inset + iconColumnWidth, -height)
-        label:SetWidth(math.max(1, width - iconColumnWidth))
+        local rightInset = height < itemBottom and itemReserve or 0
+        label:SetWidth(math.max(1, width - iconColumnWidth - rightInset))
         label:SetText(objective.text)
         label:Show()
-        height = height + math.max(size, math.ceil(label:GetStringHeight())) + 2
+        height = height + math.max(lineHeight, math.ceil(label:GetStringHeight())) + 2
     end
     for i = (objectives and #objectives or 0) + 1, #lines do
         lines[i].icon:Hide()
@@ -867,8 +944,8 @@ local function DrawQuestObjectives(row, objectives, inset, width, height, font, 
 end
 
 local whiteText = {1, 1, 1}
-local function DrawRow(row, entry, width, size, focusId)
-    if entry.id then
+local function DrawRow(row, entry, width, size, bodySize, focusId)
+    if entry.id or entry.heading then
         row:RegisterForClicks("LeftButtonUp", "RightButtonUp", "MiddleButtonUp")
     else
         row:RegisterForClicks("LeftButtonUp")
@@ -878,7 +955,7 @@ local function DrawRow(row, entry, width, size, focusId)
     local depth = entry.depth or 0
     local isBanner = entry.heading == true and depth == 0
     local inset = depth * 11 + (isBanner and 9 or 5)
-    local padding = isBanner and 6 or entry.compact and 1 or 3
+    local padding = isBanner and 6 or 3
     local titleTop = padding + (row == header and 2 or 0)
     local font, _, flags = GameFontHighlight:GetFont()
     local reserve = 0
@@ -897,19 +974,21 @@ local function DrawRow(row, entry, width, size, focusId)
             row.statusIcon = icon
         end
         addon.SetJournalIconTexture(row.statusIcon, addon.GetJournalIcon(entry.state))
-        row.statusIcon:SetPoint("CENTER", row, "TOPLEFT", inset + 8, -titleTop - size / 2)
+        row.statusIcon:SetPoint("CENTER", row, "TOPLEFT", inset + 8, -titleTop - math.max(16, size) / 2)
         row.statusIcon:Show()
         inset = inset + 20
     elseif row.statusIcon then
         row.statusIcon:Hide()
     end
     local textWidth = math.max(20, width - inset - 6 - reserve)
+    local itemReserve, itemHeight = questItems:LayoutIcon(row, entry, titleTop, reserve)
+    local itemBottom = titleTop + itemHeight
     local title = entry.text
     if entry.expandable and not entry.state then
         title = (entry.isCollapsed and expandIcon or collapseIcon) .. title
     end
     row.title:SetFont(font, size, flags)
-    row.title:SetWidth(textWidth)
+    row.title:SetWidth(math.max(20, textWidth - itemReserve))
     row.title:SetPoint("TOPLEFT", inset, -titleTop)
     local titleColor = entry.heading and colors.heading or (entry.id or entry.chain) and colors.questTitle or whiteText
     if entry.id and entry.id == focusId then
@@ -917,11 +996,13 @@ local function DrawRow(row, entry, width, size, focusId)
         title = title:gsub("^|c%x%x%x%x%x%x%x%x", addon.JournalColorCodes.active, 1)
     end
     SetHoverLabel(row, title, titleColor)
-    local height = math.ceil(row.title:GetStringHeight()) + (isBanner and padding * 2 or entry.compact and 2 or 7)
+    local titleHeight = math.ceil(row.title:GetStringHeight())
+    if entry.state then titleHeight = math.max(titleHeight, 16) end
+    if reserve > 0 then titleHeight = math.max(titleHeight, row.progress:GetHeight()) end
+    local height = titleHeight + (isBanner and padding * 2 or 7)
     local headingHeight = height
     DrawHeaderArt(row, isBanner, height)
     row.selectionFill:SetAlpha(isBanner and 0.65 or 1)
-    local bodySize = math.max(11, size - 2)
     row.body:SetShown(entry.body ~= nil)
     if entry.body then
         local bodyInset = entry.state and 0 or 10
@@ -932,14 +1013,16 @@ local function DrawRow(row, entry, width, size, focusId)
         if entry.key == "field:run:stats" then
             runText = row.body
             row.body:SetMaxLines(2)
-            height = height + math.max(math.ceil(row.body:GetStringHeight()), (size - 2) * 2) + 2
+            height = height + math.max(math.ceil(row.body:GetStringHeight()), bodySize * 2) + 2
         else
             row.body:SetMaxLines(0)
             height = height + math.ceil(row.body:GetStringHeight()) + (isBanner and 5 or 2)
         end
     end
-    height = DrawQuestObjectives(row, entry.objectives, inset, textWidth, height, font, bodySize, flags)
+    height = DrawQuestObjectives(row, entry.objectives, inset, textWidth, height, font, bodySize, flags,
+        itemReserve, itemBottom)
     height = DrawChainSteps(row, entry, width, height, font, bodySize, flags)
+    if itemHeight > 0 then height = math.max(height, itemBottom + 2) end
     row:SetHitRectInsets(0, 0, 0, entry.chain and height - headingHeight or 0)
     SetRowMouseEnabled(row, InCombatLockdown())
     row:SetHeight(height)
@@ -947,6 +1030,112 @@ local function DrawRow(row, entry, width, size, focusId)
     rowsByKey[entry.key] = row
     addon.SetJournalSelected(row, entry.key == selectedRowKey)
     return height
+end
+
+local function NewBossPortrait()
+    local button = CreateFrame("Button", nil, content)
+    button:SetSize(portraitSize, portraitSize)
+    button:RegisterForClicks("LeftButtonUp")
+    local maskPath = "Interface\\Masks\\CircleMaskScalable"
+    local rimMask = button:CreateMaskTexture()
+    rimMask:SetTexture(maskPath, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    rimMask:SetAllPoints(button)
+    local border = button:CreateTexture(nil, "BACKGROUND")
+    border:SetAllPoints()
+    border:SetColorTexture(1, 1, 1, 1)
+    border:AddMaskTexture(rimMask)
+    button.rim = border
+    local portrait = button:CreateTexture(nil, "ARTWORK")
+    portrait:SetPoint("TOPLEFT", 2, -2)
+    portrait:SetPoint("BOTTOMRIGHT", -2, 2)
+    local portraitMask = button:CreateMaskTexture()
+    portraitMask:SetTexture(maskPath, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    portraitMask:SetAllPoints(portrait)
+    local backing = button:CreateTexture(nil, "BACKGROUND", nil, 2)
+    backing:SetAllPoints(portrait)
+    backing:SetColorTexture(0.08, 0.055, 0.034, 1)
+    backing:AddMaskTexture(portraitMask)
+    portrait:AddMaskTexture(portraitMask)
+    addon.SnapJournalTexture(portrait)
+    button.portrait = portrait
+    local selected = button:CreateTexture(nil, "BACKGROUND", nil, 1)
+    selected:SetAllPoints()
+    selected:SetColorTexture(1, 1, 1, 1)
+    selected:AddMaskTexture(rimMask)
+    selected:Hide()
+    button.selectionFill = selected
+    local badge = CreateFrame("Frame", nil, button)
+    badge:SetSize(18, 18)
+    badge:SetPoint("BOTTOMRIGHT", 0, 0)
+    local badgeMask = badge:CreateMaskTexture()
+    badgeMask:SetTexture(maskPath, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    badgeMask:SetAllPoints(badge)
+    local badgeBacking = badge:CreateTexture(nil, "BACKGROUND")
+    badgeBacking:SetAllPoints()
+    badgeBacking:SetColorTexture(0.06, 0.045, 0.03, 0.95)
+    badgeBacking:AddMaskTexture(badgeMask)
+    local check = badge:CreateTexture(nil, "ARTWORK")
+    check:SetAllPoints()
+    addon.SetJournalIconTexture(check, addon.GetJournalIcon("completed"))
+    button.check = badge
+    button:SetScript("OnClick", OpenRowDetails)
+    button:SetScript("OnEnter", function(self)
+        if not GameTooltip or GameTooltip:IsForbidden() then return end
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:SetText(self.entry.text)
+        local status = self.entry.state == "completed" and "Defeated" or "Not defeated"
+        GameTooltip:AddLine(self.entry.rare and ("Rare · " .. status) or status, unpack(colors.secondary))
+        if not InCombatLockdown() then
+            GameTooltip:AddLine(self.entry.bossIndex and "Click for loot" or "Click for bosses", 1, 1, 1)
+        end
+        GameTooltip:Show()
+    end)
+    local function HideTooltip(self)
+        if GameTooltip and not GameTooltip:IsForbidden() and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end
+    button:SetScript("OnLeave", HideTooltip)
+    button:SetScript("OnHide", HideTooltip)
+    addon.HookJournalRowHover(button, function(self)
+        if field.OnHoverRow then field.OnHoverRow(self.entry) end
+    end)
+    return button
+end
+
+local function UpdateBossPortraits()
+    if bossPortraitCount == 0 then return end
+    local top = scroll:GetVerticalScroll()
+    local bottom = top + scroll:GetHeight()
+    for i = 1, bossPortraitCount do
+        local button = bossPortraits[i]
+        local displayID = button.entry.displayID or false
+        if button.y < bottom and button.y + portraitSize > top and button.displayID ~= displayID then
+            if not addon.TrySetJournalBossPortrait(button.portrait, displayID) then
+                addon.SetJournalIconTexture(button.portrait, addon.GetJournalIcon("boss"))
+            end
+            button.displayID = displayID
+        end
+    end
+end
+scroll:HookScript("OnVerticalScroll", UpdateBossPortraits)
+
+local function DrawBossPortrait(button, entry, column, y, combat)
+    button.entry, button.y = entry, y
+    button:SetPoint("TOPLEFT", portraitInset + column * portraitStep, -y)
+    local defeated = entry.state == "completed"
+    if entry.rare then
+        button.rim:SetVertexColor(0.66, 0.47, 0.85)
+        button.selectionFill:SetVertexColor(0.90, 0.74, 1)
+    else
+        button.rim:SetVertexColor(0.56, 0.39, 0.22)
+        button.selectionFill:SetVertexColor(1, 0.79, 0.37)
+    end
+    button.portrait:SetDesaturated(defeated)
+    button.portrait:SetAlpha(defeated and 0.80 or 1)
+    button.check:SetShown(defeated)
+    button:EnableMouse(not combat)
+    button:Show()
+    rowsByKey[entry.key] = button
+    addon.SetJournalSelected(button, entry.key == selectedRowKey)
 end
 
 function field:UpdateRunStats(text)
@@ -985,8 +1174,9 @@ local function SuppressOtherTrackers()
     SuppressTracker(ObjectiveTrackerFrame)
 end
 
-local visibleFields = {"key", "text", "depth", "count", "heading", "expandable", "isCollapsed", "state", "compact",
-    "chain", "stepProgress", "hasCompleted", "showCompleted"}
+local visibleFields = {"key", "text", "depth", "count", "heading", "expandable", "isCollapsed", "state",
+    "chain", "stepProgress", "hasCompleted", "showCompleted", "combatCollapsed",
+    "itemID", "itemLink", "itemTexture", "itemCharges", "displayID", "rare"}
 local function SameObjectives(currentObjectives, previousObjectives)
     if currentObjectives == previousObjectives then return true end
     if not (currentObjectives and previousObjectives) or #currentObjectives ~= #previousObjectives then return false end
@@ -1024,16 +1214,30 @@ function field:Refresh()
     if not self:IsAvailable() then return end
     SuppressOtherTrackers()
     if not addon.IsQuestieReady() then return end
-    local previous = entries
-    entries = BuildEntries()
-    local width, maxHeight = TrackerDimensions()
-    local size = GetNumericLayoutSetting("font")
-    local focusId = addon.GetDisplayedTrackerFocusID()
     local settings = GetLayoutSettings()
+    local scale, combat = frame:GetEffectiveScale(), InCombatLockdown()
+    if combat and settings.combatMode == "hide" then
+        frame:Hide()
+        lastRender = nil
+        return
+    end
+    local combatSection = combat and settings.combatMode == "minimize"
+        and combatOptions.combatSection[GetCombatOptionIndex("combatSection", settings.combatSection)][1] or nil
+    if combatSection and combatScroll == nil then combatScroll = scroll:GetVerticalScroll() end
+    local previous = entries
+    local width, maxHeight = TrackerDimensions()
+    local portraitWidth = width - 12 - 2 * portraitInset
+    local portraitColumns = math.max(1, math.floor((portraitWidth + portraitGap) / portraitStep))
+    entries = BuildEntries(combatSection, portraitColumns)
+    local headerSize = GetNumericLayoutSetting("headerFont")
+    local categorySize = GetNumericLayoutSetting("categoryFont")
+    local objectiveSize = GetNumericLayoutSetting("objectiveFont")
+    local focusId = addon.GetDisplayedTrackerFocusID()
     local backgroundOpacity = settings.background == true and GetNumericLayoutSetting("backgroundOpacity") / 100 or 0
     local borderOpacity = settings.border ~= false and backgroundOpacity or 0
-    local scale, combat = frame:GetEffectiveScale(), InCombatLockdown()
-    if lastRender and lastRender.width == width and lastRender.maxHeight == maxHeight and lastRender.size == size
+    if lastRender and lastRender.width == width and lastRender.maxHeight == maxHeight
+        and lastRender.headerSize == headerSize and lastRender.categorySize == categorySize
+        and lastRender.objectiveSize == objectiveSize
         and lastRender.scale == scale and lastRender.focusId == focusId and lastRender.backgroundOpacity == backgroundOpacity
         and lastRender.borderOpacity == borderOpacity and lastRender.combat == combat and SameVisibleEntries(previous) then
         for _, entry in ipairs(entries) do
@@ -1043,33 +1247,52 @@ function field:Refresh()
         AnchorFrame()
         return
     end
-    lastRender = {width = width, maxHeight = maxHeight, size = size, scale = scale,
+    lastRender = {width = width, maxHeight = maxHeight, scale = scale,
+        headerSize = headerSize, categorySize = categorySize, objectiveSize = objectiveSize,
         focusId = focusId, backgroundOpacity = backgroundOpacity, borderOpacity = borderOpacity, combat = combat}
     wipe(rowsByKey)
+    questItems:ResetIcons()
     runText = nil
     frame:SetBackdropColor(0.065, 0.047, 0.03, backgroundOpacity)
     frame:SetBackdropBorderColor(0.62, 0.43, 0.24, borderOpacity)
     frame:SetWidth(width)
-    local headerHeight = DrawRow(header, entries[1], width - 12, size + 2, focusId)
-    local contentHeight = 0
+    local headerHeight = DrawRow(header, entries[1], width - 12, headerSize, objectiveSize, focusId)
+    local contentHeight, rowCount, portraitCount = 0, 0, 0
     for index = 2, #entries do
-        local slot, entry = index - 1, entries[index]
-        local row = rows[slot] or NewRow(content)
-        rows[slot] = row
-        row:SetPoint("TOPLEFT", 0, -contentHeight)
-        contentHeight = contentHeight + DrawRow(row, entry, width - 12, size, focusId) + (entry.heading and 2 or 0)
+        local entry = entries[index]
+        local row = entry.portraitRow
+        if row then
+            portraitCount = portraitCount + 1
+            local button = bossPortraits[portraitCount] or NewBossPortrait()
+            bossPortraits[portraitCount] = button
+            DrawBossPortrait(button, entry, index - row.first, contentHeight, combat)
+            if index == row.last then contentHeight = contentHeight + portraitStep end
+        else
+            rowCount = rowCount + 1
+            local button = rows[rowCount] or NewRow(content)
+            rows[rowCount] = button
+            button:SetPoint("TOPLEFT", 0, -contentHeight)
+            contentHeight = contentHeight + DrawRow(button, entry, width - 12, categorySize, objectiveSize, focusId)
+                + (entry.heading and 2 or 0)
+        end
     end
-    for index = #entries, #rows do rows[index]:Hide() end
+    for index = rowCount + 1, #rows do rows[index]:Hide() end
+    for index = portraitCount + 1, bossPortraitCount do bossPortraits[index]:Hide() end
+    bossPortraitCount = portraitCount
     content:SetSize(width - 12, math.max(1, contentHeight))
     scroll:SetPoint("TOPLEFT", 6, -headerHeight - 5)
     local visibleHeight = math.max(1, math.min(contentHeight, maxHeight - headerHeight - 10))
     scroll:SetSize(width - 12, visibleHeight)
     scroll:UpdateScrollChildRect()
-    scroll:SetVerticalScroll(math.min(scroll:GetVerticalScroll(), scroll:GetVerticalScrollRange()))
+    local scrollOffset = (not combat and combatScroll) or scroll:GetVerticalScroll()
+    scroll:SetVerticalScroll(math.min(scrollOffset, scroll:GetVerticalScrollRange()))
+    if not combat then combatScroll = nil end
     scroll:SetShown(contentHeight > 0)
     frame:SetHeight(headerHeight + visibleHeight + 10)
     AnchorFrame()
     frame:Show()
+    UpdateBossPortraits()
+    questItems:SyncButtons()
 end
 
 function field:QueueRefresh()
@@ -1095,7 +1318,7 @@ local questDataEvents = {
 }
 for _, event in ipairs({"ADDON_LOADED", "PLAYER_ENTERING_WORLD", "QUEST_ACCEPTED", "QUEST_LOG_UPDATE",
     "QUEST_WATCH_LIST_CHANGED", "QUEST_REMOVED", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP", "UPDATE_FACTION",
-    "ZONE_CHANGED_NEW_AREA", "SUPER_TRACKING_CHANGED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "PLAYER_REGEN_DISABLED",
+    "BAG_UPDATE_DELAYED", "ZONE_CHANGED_NEW_AREA", "SUPER_TRACKING_CHANGED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "PLAYER_REGEN_DISABLED",
     "PLAYER_REGEN_ENABLED"}) do
     pcall(events.RegisterEvent, events, event)
 end
@@ -1105,6 +1328,9 @@ events:SetScript("OnEvent", function(_, event, name)
         return
     end
     if questDataEvents[event] then questSnapshot = nil end
+    if (event == "QUEST_REMOVED" or event == "QUEST_TURNED_IN") and type(name) == "number" then
+        expandedCompletedQuests[name] = nil
+    end
     if event == "QUEST_TURNED_IN" or event == "UPDATE_FACTION" or event == "PLAYER_LEVEL_UP"
         or event == "PLAYER_ENTERING_WORLD" then field:InvalidateChains() end
     if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_REGEN_ENABLED" then SuppressOtherTrackers() end
@@ -1112,6 +1338,7 @@ events:SetScript("OnEvent", function(_, event, name)
         FinishDrag()
         field:Select(nil)
         for _, row in ipairs(rows) do SetRowMouseEnabled(row, true) end
+        for i = 1, bossPortraitCount do bossPortraits[i]:EnableMouse(false) end
     end
     field:QueueRefresh()
 end)

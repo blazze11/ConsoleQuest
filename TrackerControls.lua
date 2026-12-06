@@ -65,6 +65,134 @@ selection:SetMaxLines(2)
 selection:SetSpacing(3)
 local selectionLineHeight = select(2, GameFontHighlight:GetFont()) + 4
 
+local Render
+local lootPreview = CreateFrame("Frame", nil, chrome)
+do
+    local pageSize, rowHeight, headingHeight, gap = 4, 22, 19, 8
+    local width = panelWidth - 2 * headerInset
+    lootPreview:SetPoint("TOPLEFT", selection, "BOTTOMLEFT", 0, -gap)
+    lootPreview:SetWidth(width)
+    lootPreview:Hide()
+    addon.EnableJournalBack(lootPreview)
+
+    local heading = lootPreview:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+    heading:SetPoint("TOPLEFT")
+    heading:SetTextColor(unpack(colors.heading))
+    local rows = {}
+
+    local function HideItemTooltip(row)
+        if GameTooltip and not GameTooltip:IsForbidden() and GameTooltip:IsOwned(row) then GameTooltip:Hide() end
+    end
+
+    local function OnLootMouseWheel(_, delta)
+        if delta ~= 0 and lootPreview:ChangePage(delta > 0 and -1 or 1) then Render(false) end
+    end
+
+    lootPreview:EnableMouseWheel(true)
+    lootPreview:SetScript("OnMouseWheel", OnLootMouseWheel)
+    for i = 1, pageSize do
+        local row = CreateFrame("Frame", nil, lootPreview)
+        row:SetPoint("TOPLEFT", 0, -headingHeight - (i - 1) * rowHeight)
+        row:SetSize(width, rowHeight)
+        addon.EnableJournalBack(row)
+        row.icon = row:CreateTexture(nil, "ARTWORK")
+        row.icon:SetPoint("LEFT")
+        row.icon:SetSize(18, 18)
+        addon.SnapJournalTexture(row.icon)
+        row.label = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        row.label:SetPoint("LEFT", 24, 0)
+        row.label:SetPoint("RIGHT")
+        row.label:SetJustifyH("LEFT")
+        row.label:SetWordWrap(false)
+        row.label:SetMaxLines(1)
+        row:SetScript("OnEnter", function(self)
+            if not (self.itemID and GameTooltip and not GameTooltip:IsForbidden()) then return end
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            GameTooltip:SetHyperlink("item:" .. self.itemID)
+            GameTooltip:Show()
+        end)
+        row:SetScript("OnLeave", HideItemTooltip)
+        row:SetScript("OnHide", HideItemTooltip)
+        row:EnableMouseWheel(true)
+        row:SetScript("OnMouseWheel", OnLootMouseWheel)
+        rows[i] = row
+    end
+
+    local function CollectDrops(entry)
+        local roster = addon.ForeverDungeonLoot[entry.bossDungeon.id]
+        local items, seen, unavailable = {}, {}
+        local function AddBoss(index)
+            local boss = roster and roster[index]
+            if not boss then return end
+            unavailable = unavailable or boss.lootUnavailable
+            for _, drops in ipairs({boss.loot or {}, boss.shared or {}}) do
+                for _, id in ipairs(drops) do
+                    if not seen[id] then
+                        seen[id] = true
+                        items[#items + 1] = id
+                    end
+                end
+            end
+        end
+        if entry.bossIndex then
+            AddBoss(entry.bossIndex)
+        else
+            for _, member in ipairs(entry.lootMembers or {}) do AddBoss(member.bossIndex) end
+        end
+        return items, unavailable and "Loot temporarily unavailable" or "No drops listed"
+    end
+
+    local function SetItem(row, id)
+        if row.itemID ~= id then HideItemTooltip(row) end
+        row.itemID = id
+        row:SetShown(id ~= nil)
+        if not id then return end
+        local item, name = addon.GetBossLootItem(id)
+        row.icon:SetTexture(item.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+        row.label:SetText(name)
+    end
+
+    function lootPreview:Update(entry)
+        if not (entry and entry.bossDungeon) then
+            self.entryKey = nil
+            self:Hide()
+            return 0
+        end
+        if entry.key ~= self.entryKey then
+            self.entryKey, self.page = entry.key, 1
+            self.items, self.emptyText = CollectDrops(entry)
+        end
+        local total = #self.items
+        local offset = math.min((self.page - 1) * pageSize, math.max(0, total - pageSize))
+        heading:SetText(total == 0 and self.emptyText or total > pageSize
+            and ("Loot %d–%d of %d"):format(offset + 1, math.min(total, offset + pageSize), total) or "Loot")
+        for i, row in ipairs(rows) do SetItem(row, self.items[offset + i]) end
+        local height = headingHeight + math.min(pageSize, total - offset) * rowHeight
+        self:SetHeight(height)
+        self:Show()
+        return height + gap
+    end
+
+    function lootPreview:CanPage(direction)
+        return self:IsShown() and (direction < 0 and self.page > 1
+            or direction > 0 and self.page * pageSize < #self.items)
+    end
+
+    function lootPreview:ChangePage(direction)
+        if not self:CanPage(direction) then return end
+        self.page = self.page + direction
+        return true
+    end
+
+    lootPreview:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+    lootPreview:SetScript("OnEvent", function(self, _, id, success)
+        if not (success and self:IsVisible()) then return end
+        for _, row in ipairs(rows) do
+            if row.itemID == id then SetItem(row, id) end
+        end
+    end)
+end
+
 addon.CreateQuestPanelCloseButton(chrome, function() panel:Hide() end)
 local dragHeader = CreateFrame("Frame", nil, chrome)
 dragHeader:SetPoint("TOPLEFT", 4, -4)
@@ -131,11 +259,23 @@ local xpCommands, xpDefaultsOn = {}, {}
 for _, choice in ipairs(xpOptions) do
     xpCommands[choice[2]], xpDefaultsOn[choice[3]] = choice, true
 end
+
+local function FieldSettingChoice(title, key, group, previewBackdrop)
+    return {title, icon = "tools", action = "Adjust", group = group, previewBackdrop = previewBackdrop,
+        value = function() return field:GetSetting(key) end,
+        adjust = function(direction) field:AdjustSetting(key, direction) end}
+end
+
+local minimizeChoice = FieldSettingChoice("Minimize section", "combatSection")
+minimizeChoice.hideWhenEmpty = true
 local categories = {
     {title = "Tracker", icon = "journal", choices = {
         {"Sort quests by", icon = "tools", action = "Next sort", value = function() return TrackerSort() end,
             adjust = function(direction) TrackerSort(direction) end},
         {"Auto-focus on quest progress", "autofocus", "autoFocusOnProgress", icon = "focus"},
+        {"Auto-collapse completed quests", "autocollapse", "autoCollapseCompletedQuests", icon = "journal"},
+        FieldSettingChoice("In combat", "combatMode", "Combat"),
+        minimizeChoice,
     }},
     {title = "Appearance & Layout", icon = "tools"},
     {title = "Mouse Bindings", icon = "focus"},
@@ -144,7 +284,6 @@ local categories = {
         {"Track current dungeon quests", "trackdungeon", "trackCurrentDungeonQuests", icon = "journal"},
         {"Hide completed dungeon quests", "hidecompleted", "hideCompletedDungeonQuests", icon = "spent"},
         {"Show dungeon run tracker", "runtracker", "showDungeonRun", icon = "watch", group = "Dungeon Run"},
-        {"Hide defeated bosses and rares", "hidedefeated", "hideDefeatedDungeonRunEncounters", icon = "spent"},
     }},
     {title = "Journal & Map", icon = "note", choices = {
         {"Reopen journal after combat", "resume", "resumeAfterCombat", icon = "restore", group = "Journal"},
@@ -158,14 +297,18 @@ local categories = {
 }
 
 local mouse = {
-    actions = {
+    quests = {title = "Quest Rows", icon = "journal", settingsKey = "trackerMouseBindings", actions = {
         {"details", "Open Quest Details", "LeftButton", icon = "journal", group = "Quest Windows"},
         {"actions", "Open Quest Actions", "RightButton", icon = "tools"},
         {"objectives", "Toggle objectives", icon = "watch", group = "Tracker Actions"},
         {"map", "Show on map", icon = "waypoint"},
         {"focus", "Toggle quest focus", icon = "focus"},
         {"hide", "Hide quest", icon = "conceal"},
-    },
+    }},
+    headers = {title = "Tracker Headers", icon = "tools", settingsKey = "trackerHeaderMouseBindings", actions = {
+        {"toggle", "Expand / collapse", "LeftButton", icon = "watch"},
+        {"journal", "Open QCT menu", "RightButton", icon = "journal"},
+    }},
     bindings = {{"none", "Unassigned"}},
     labels = {none = "Unassigned"},
 }
@@ -180,25 +323,26 @@ do
     end
 end
 
-function mouse.GetActionBinding(action)
-    local bindings = GetJournalSettings().trackerMouseBindings
+function mouse.GetActionBinding(scope, action)
+    local bindings = GetJournalSettings()[scope.settingsKey]
     local value = type(bindings) == "table" and bindings[action[1]]
     return value and mouse.labels[value] and value or action[3] or "none"
 end
 
-function mouse.FindBoundAction(binding)
+function mouse.FindBoundAction(scope, binding)
     if not binding or binding == "none" then return end
-    for _, action in ipairs(mouse.actions) do
-        if mouse.GetActionBinding(action) == binding then return action end
+    for _, action in ipairs(scope.actions) do
+        if mouse.GetActionBinding(scope, action) == binding then return action end
     end
 end
 
-function mouse.SetActionBinding(action, binding)
+function mouse.SetActionBinding(scope, action, binding)
     local settings = GetJournalSettings()
-    if type(settings.trackerMouseBindings) ~= "table" then settings.trackerMouseBindings = {} end
-    local other = mouse.FindBoundAction(binding)
-    if other and other ~= action then settings.trackerMouseBindings[other[1]] = "none" end
-    settings.trackerMouseBindings[action[1]] = binding
+    local key = scope.settingsKey
+    if type(settings[key]) ~= "table" then settings[key] = {} end
+    local other = mouse.FindBoundAction(scope, binding)
+    if other and other ~= action then settings[key][other[1]] = "none" end
+    settings[key][action[1]] = binding
 end
 
 function mouse.GetClickBinding(button)
@@ -250,7 +394,7 @@ local function GetCurrentDungeonName()
 end
 
 do
-    local function CreatePanelMenu(title, choices, onChoose, close, backLabel, compact)
+    local function CreatePanelMenu(title, choices, onChoose, close, backLabel, layout)
         local menu = CreateFrame("Frame", nil, panel, "BackdropTemplate")
         menu:SetAllPoints()
         menu:Hide()
@@ -264,7 +408,8 @@ do
         menu.heading, menu.back = heading, close
         local rows, visibleRows = {}, {}
         local selected = 1
-        local rowStep = compact and 26 or 36
+        local rowStep = layout == "compact" and 26 or 36
+        local singleLineLabels = layout == "singleLine"
         local hintAction, hintAdjust, hintRestore, hintHeight
 
         function menu:UpdateHint(fromHover)
@@ -348,7 +493,25 @@ do
                         local enabled = self:GetValue(choice[3])
                         value = enabled == nil and "Unavailable" or (enabled and colorCodes.completed .. "On|r" or "Off")
                     end
-                    if row.value then row.value:SetText(value or "") end
+                    if row.value then
+                        row.value:SetText(value or "")
+                        if choice.value then
+                            local labelSpace = row:GetWidth() - row.labelInset - 14
+                            local valueWidth = value and value ~= "" and math.floor(math.min(
+                                math.ceil(row.value:GetUnboundedStringWidth()),
+                                (panelWidth - 62) * 0.50,
+                                labelSpace - math.ceil(row.label:GetUnboundedStringWidth()) - 8)) or 0
+                            row.value:SetShown(valueWidth > 0)
+                            row.label:ClearAllPoints()
+                            row.label:SetPoint("LEFT", row.labelInset, 0)
+                            if valueWidth > 0 then
+                                row.value:SetWidth(valueWidth)
+                                row.label:SetPoint("RIGHT", row.value, "LEFT", -8, 0)
+                            else
+                                row.label:SetPoint("RIGHT", -14, 0)
+                            end
+                        end
+                    end
                 end
             end
             if self.note then
@@ -376,9 +539,11 @@ do
                 row.groupLabel:SetTextColor(unpack(colors.heading))
             end
             local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-            label:SetPoint("LEFT", choice.icon and 44 or 10, 0)
+            row.labelInset = choice.icon and 44 or 10
+            label:SetPoint("LEFT", row.labelInset, 0)
             label:SetJustifyH("LEFT")
-            label:SetMaxLines(2)
+            label:SetMaxLines(singleLineLabels and 1 or 2)
+            if singleLineLabels then label:SetWordWrap(false) end
             label:SetText(choice[1])
             row.label = label
             if choice[3] or choice.value then
@@ -428,83 +593,104 @@ do
         else
             OpenTracker(nil, choice, true)
         end
-    end, function() panel:Hide() end, "Close")
+    end, function() panel:Hide() end, "Close", "singleLine")
     mainMenu.xpForecast = addon.CreateQuestXPForecast(mainMenu, panelWidth - 34, function() return GetJournalSettings() end)
 
-    local function AppearanceChoice(title, key, previewBackdrop, group)
-        return {title, icon = "tools", action = "Adjust", previewBackdrop = previewBackdrop, group = group,
-            value = function() return field:GetSetting(key) end,
-            adjust = function(direction) field:AdjustSetting(key, direction) end}
+    local function SettingsPageChoice(page)
+        return {page.title, page, icon = page.icon,
+            value = function() return "|TInterface\\ChatFrame\\ChatFrameExpandArrow:12:12|t" end}
     end
-    categories[2].choices = {
-        AppearanceChoice("Width", "width", nil, "Size"),
-        AppearanceChoice("Max height", "height"),
-        AppearanceChoice("Text size", "font"),
-        AppearanceChoice("Anchor corner", "position", nil, "Position"),
-        AppearanceChoice("Horizontal offset", "offsetX"),
-        AppearanceChoice("Vertical offset", "offsetY"),
-        {"Show background", "trackerbackground", "background", icon = "journal", previewBackdrop = true,
-            group = "Background & Border"},
-        AppearanceChoice("Background opacity", "backgroundOpacity", true),
-        {"Show border", "trackerborder", "border", icon = "journal", previewBackdrop = true},
-        {"Reset window positions", "reset", icon = "restore", action = "Reset positions", gapBefore = true},
-    }
 
-    local bindingAction, bindingMenu
+    local appearance = categories[2]
+    local function BackToAppearance() ShowPanelMenu(appearance.menu) end
+    local appearancePages = {
+        {title = "Size & Text", icon = "tools", choices = {
+            FieldSettingChoice("Width", "width", "Size"),
+            FieldSettingChoice("Max height", "height"),
+            FieldSettingChoice("Header", "headerFont", "Text size"),
+            FieldSettingChoice("Categories & quest names", "categoryFont"),
+            FieldSettingChoice("Objectives", "objectiveFont"),
+        }},
+        {title = "Position", icon = "focus", choices = {
+            FieldSettingChoice("Anchor corner", "position"),
+            FieldSettingChoice("Horizontal offset", "offsetX"),
+            FieldSettingChoice("Vertical offset", "offsetY"),
+            {"Reset window positions", "reset", icon = "restore", action = "Reset positions", gapBefore = true},
+        }},
+        {title = "Background & Border", icon = "journal", choices = {
+            {"Show background", "trackerbackground", "background", icon = "journal", previewBackdrop = true},
+            FieldSettingChoice("Background opacity", "backgroundOpacity", nil, true),
+            {"Show border", "trackerborder", "border", icon = "journal", previewBackdrop = true},
+        }},
+    }
+    appearance.choices = {}
+    for _, page in ipairs(appearancePages) do
+        page.menu = CreatePanelMenu(page.title, page.choices, function(choice) ApplyTrackerSetting(choice) end,
+            BackToAppearance, "Back")
+        page.menu.previewAppearance = true
+        page.menu.GetValue = function(_, key) return field:GetSetting(key) end
+        page.menu:HookScript("OnHide", function() field:SetAppearanceOutlineShown(false) end)
+        appearance.choices[#appearance.choices + 1] = SettingsPageChoice(page)
+    end
+
+    local bindingScope, bindingAction, bindingMenu
     local function BackToSettings() ShowPanelMenu(settingsMenu) end
     local function BackToMouse() ShowPanelMenu(categories[3].menu) end
+    local function BackToBindingScope() ShowPanelMenu(bindingScope.menu) end
     local bindingChoices = {}
     for _, binding in ipairs(mouse.bindings) do
         bindingChoices[#bindingChoices + 1] = {binding[2], binding[1], action = "Assign", value = function()
-            if mouse.GetActionBinding(bindingAction) == binding[1] then return "Assigned" end
-            local other = mouse.FindBoundAction(binding[1])
+            if mouse.GetActionBinding(bindingScope, bindingAction) == binding[1] then return "Assigned" end
+            local other = mouse.FindBoundAction(bindingScope, binding[1])
             if other then return "Replaces " .. other[2]:gsub("^Open ", ""):gsub("^Toggle quest focus$", "Quest focus") end
         end}
     end
     bindingMenu = CreatePanelMenu("Mouse Bindings", bindingChoices, function(binding)
-        mouse.SetActionBinding(bindingAction, binding)
-        BackToMouse()
-    end, BackToMouse, "Back", true)
+        mouse.SetActionBinding(bindingScope, bindingAction, binding)
+        BackToBindingScope()
+    end, BackToBindingScope, "Back", "compact")
 
     local dropdownAtlas = "common-dropdown-c-button-hover-arrow"
     local dropdownArrow = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(dropdownAtlas)
         and ("|A:%s:12:12|a"):format(dropdownAtlas) or "|TInterface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up:12:12|t"
-    local mouseChoices = {}
-    for _, action in ipairs(mouse.actions) do
-        mouseChoices[#mouseChoices + 1] = {action[2], action, action = "Choose binding", icon = action.icon, group = action.group,
-            value = function() return mouse.labels[mouse.GetActionBinding(action)] .. "  " .. dropdownArrow end}
+    local mouseCategory = categories[3]
+    mouseCategory.choices = {}
+    for _, scope in ipairs({mouse.quests, mouse.headers}) do
+        local choices = {}
+        for _, action in ipairs(scope.actions) do
+            choices[#choices + 1] = {action[2], action, action = "Choose binding", icon = action.icon, group = action.group,
+                value = function() return mouse.labels[mouse.GetActionBinding(scope, action)] .. "  " .. dropdownArrow end}
+        end
+        choices[#choices + 1] = {"Reset bindings", "reset", icon = "restore", action = "Reset bindings", gapBefore = true}
+        scope.menu = CreatePanelMenu(scope.title, choices, function(choice)
+            if choice == "reset" then
+                GetJournalSettings()[scope.settingsKey] = nil
+                scope.menu:UpdateValues()
+            else
+                bindingScope, bindingAction = scope, choice
+                bindingMenu.heading:SetText(choice[2])
+                ShowPanelMenu(bindingMenu)
+            end
+        end, BackToMouse, "Back")
+        mouseCategory.choices[#mouseCategory.choices + 1] = SettingsPageChoice(scope)
     end
-    mouseChoices[#mouseChoices + 1] = {"Reset bindings", "reset", icon = "restore", action = "Reset bindings", gapBefore = true}
-    categories[3].choices = mouseChoices
 
     local categoryChoices = {}
     for _, category in ipairs(categories) do
         local function OnChoose(choice)
-            if category == categories[3] then
-                if choice == "reset" then
-                    GetJournalSettings().trackerMouseBindings = nil
-                    category.menu:UpdateValues()
-                else
-                    bindingAction = choice
-                    bindingMenu.heading:SetText(choice[2])
-                    ShowPanelMenu(bindingMenu)
-                end
+            if category == appearance or category == mouseCategory then
+                ShowPanelMenu(choice.menu)
             else
                 ApplyTrackerSetting(choice)
             end
         end
         category.menu = CreatePanelMenu(category.title, category.choices, OnChoose, BackToSettings, "Back")
         category.menu.GetValue = function(_, key) return GetSettingValue(key) end
-        categoryChoices[#categoryChoices + 1] = {category.title, category, icon = category.icon,
-            value = function() return "|TInterface\\ChatFrame\\ChatFrameExpandArrow:12:12|t" end}
+        categoryChoices[#categoryChoices + 1] = SettingsPageChoice(category)
     end
     settingsMenu = CreatePanelMenu(journalTitles.settings, categoryChoices,
         function(category) ShowPanelMenu(category.menu) end, ShowMainMenu, "Back")
-    local appearance = categories[2].menu
-    appearance.previewAppearance = true
-    appearance.GetValue = function(_, key) return field:GetSetting(key) end
-    appearance:HookScript("OnHide", function() field:SetAppearanceOutlineShown(false) end)
-    local mouseMenu = categories[3].menu
+    local mouseMenu = mouse.quests.menu
     local note = mouseMenu:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     note:SetWidth(panelWidth - 40)
     note:SetJustifyH("LEFT")
@@ -581,7 +767,12 @@ local function RefreshLegend(entry)
     end
 
     if #entries > 1 then Add("DIRPADVERTICAL", "↑↓", "Select") end
-    Add("PADDLEFT", "←", "All Quests")
+    local portraitRow = entry and entry.portraitRow
+    if portraitRow then
+        if portraitRow.first < portraitRow.last then Add("DIRPADHORIZONTAL", "←→", "Across row") end
+    else
+        Add("PADDLEFT", "←", "All Quests")
+    end
     Add("PADLTRIGGER", "LT", journalTitles.trackedChains)
     if GetTrackedFocusId() then Add("PADRTRIGGER", "RT", "Jump to focus") end
 
@@ -595,7 +786,12 @@ local function RefreshLegend(entry)
         local focusTarget, focused = GetFocusTarget(entry.id)
         if focusTarget then Add("PAD3", "X", focused and "Unfocus" or "Focus") end
     elseif entry then
-        if entry.chain then Add("PAD1", "A", "Details")
+        if entry.bossDungeon then
+            Add("PAD1", "A", entry.bossIndex and "Loot details" or "Bosses")
+            if lootPreview:CanPage(-1) then Add("PADLSHOULDER", "LB", "Previous drops") end
+            if lootPreview:CanPage(1) then Add("PADRSHOULDER", "RB", "More drops") end
+        elseif entry.runAreas then Add("PAD1", "A", "Dungeon overview")
+        elseif entry.chain then Add("PAD1", "A", "Details")
         elseif entry.expandable then Add("PAD1", "A", entry.isCollapsed and "Expand" or "Collapse") end
         if entry.destination == "dungeon" then
             Add("PAD3", "X", journalTitles.dungeons)
@@ -627,49 +823,51 @@ GetJournalSettings = function()
 end
 
 local function AnchorTrackerPanel()
+    if dragging then return end
     local settings = GetJournalSettings()
     local position = settings.trackerPanelPosition
-    panel:ClearAllPoints()
+    local screenWidth, screenHeight = UIParent:GetSize()
+    local point, relative, relativePoint, oldX, oldY = panel:GetPoint(1)
+    local x, topInset = screenWidth - panelWidth - 48, math.min(140, screenHeight / 4)
     if type(position) == "table" and type(position.x) == "number" and type(position.y) == "number"
         and position.x >= 0 and position.x <= 1 and position.y >= 0 and position.y <= 1 then
-        panel:SetPoint("TOPLEFT", UIParent, "TOPLEFT", position.x * UIParent:GetWidth(), -position.y * UIParent:GetHeight())
-        return
-    end
-
-    local frame = field:GetAnchor()
-    if not frame then
-        panel:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -48, -140)
-        return
-    end
-    local alignLeft = IsOnLeft(frame)
-    if not settings.trackerPanelBelow then
-        local frameScale, screenScale = frame:GetEffectiveScale(), UIParent:GetEffectiveScale()
-        local left, right = frame:GetLeft(), frame:GetRight()
-        local screenLeft, screenRight = UIParent:GetLeft(), UIParent:GetRight()
-        local need = (panelWidth + 12) * panel:GetEffectiveScale()
-        if left and right and screenLeft and screenRight then
-            local roomLeft = left * frameScale - screenLeft * screenScale >= need
-            local roomRight = screenRight * screenScale - right * frameScale >= need
-            if roomLeft or roomRight then
-                alignLeft = roomRight and (alignLeft or not roomLeft)
-            else
-                -- Keep the controls reachable when a handheld layout cannot fit both panels side by side.
-                panel:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 20)
-                return
+        x, topInset = position.x * screenWidth, position.y * screenHeight
+    else
+        local frame = field:GetAnchor()
+        if frame then
+            local scale = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
+            local screenLeft, screenTop = UIParent:GetLeft(), UIParent:GetTop()
+            local left, right = frame:GetLeft(), frame:GetRight()
+            local top, bottom = frame:GetTop(), frame:GetBottom()
+            if left and right and top and bottom and screenLeft and screenTop then
+                left, right = left * scale - screenLeft, right * scale - screenLeft
+                local onLeft = (left + right) / 2 < screenWidth / 2
+                if settings.trackerPanelBelow then
+                    x = onLeft and left or right - panelWidth
+                    topInset = screenTop - bottom * scale + 8
+                else
+                    local roomLeft = left >= panelWidth + 24
+                    local roomRight = screenWidth - right >= panelWidth + 24
+                    if roomRight and (onLeft or not roomLeft) then
+                        x = right + 12
+                    elseif roomLeft then
+                        x = left - panelWidth - 12
+                    else
+                        x = (screenWidth - panelWidth) / 2
+                    end
+                    topInset = math.min(screenTop - top * scale, screenHeight / 4)
+                end
             end
         end
+        x = math.max(12, math.min(x, screenWidth - panelWidth - 12))
+        topInset = addon.GetJournalTopInset(panel, topInset)
     end
-    if settings.trackerPanelBelow then
-        if alignLeft then
-            panel:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 0, -8)
-        else
-            panel:SetPoint("TOPRIGHT", frame, "BOTTOMRIGHT", 0, -8)
-        end
-    elseif alignLeft then
-        panel:SetPoint("TOPLEFT", frame, "TOPRIGHT", 12, 0)
-    else
-        panel:SetPoint("TOPRIGHT", frame, "TOPLEFT", -12, 0)
+    local anchored = point == "TOPLEFT" and relative == UIParent and relativePoint == "TOPLEFT" and panel:GetNumPoints() == 1
+    if not anchored then panel:ClearAllPoints() end
+    if not anchored or oldX ~= x or oldY ~= -topInset then
+        panel:SetPoint("TOPLEFT", UIParent, "TOPLEFT", x, -topInset)
     end
+    if details:IsShown() then details:UpdatePosition() end
 end
 
 local function SetTrackerPanelPosition(position)
@@ -918,14 +1116,17 @@ end
 chrome:HookScript("OnHide", function() field:Select(nil) end)
 chrome:HookScript("OnShow", function() UpdateTrackerHighlight() end)
 
-local function Render(reveal)
+Render = function(reveal)
     local sort = sorts[GetSortIndex()]
     sortLabel:SetText("Sort: " .. (sort and sort[2] or "Custom"))
 
     local entry = entries[index]
+    local lootHeight = lootPreview:Update(entry)
     RefreshLegend(entry)
     if not entry then
         selection:SetText("No tracked quests")
+    elseif entry.portraitRow and entry.state == "completed" then
+        selection:SetText(entry.text .. " · Defeated")
     else
         selection:SetText(entry.questPosition and questCount > 1 and ("%d / %d    %s"):format(entry.questPosition, questCount, entry.text)
             or entry.text)
@@ -935,7 +1136,7 @@ local function Render(reveal)
     local selectionHeight = math.min(2 * selectionLineHeight, math.ceil(selection:GetStringHeight()))
     selection:SetHeight(selectionHeight)
     local height = titleTop + math.ceil(title:GetStringHeight()) + titleGap + selectionHeight
-        + controlsFooter:GetHeight() + 17
+        + lootHeight + controlsFooter:GetHeight() + 17
     panel:SetHeight(height)
     UpdateTrackerHighlight(reveal ~= false)
 end
@@ -996,6 +1197,7 @@ local function QueueControlsRefresh()
     end
 end
 field.OnChanged = function()
+    if field.OnPositionChanged then field.OnPositionChanged() end
     if details.questList and details:IsShown() then
         if panel.fieldTracking then Refresh() end
         details:Refresh()
@@ -1165,6 +1367,28 @@ local function ChangeExpansion(entry)
     if panel.fieldTracking then field:Toggle(entry) end
 end
 
+local function OpenDungeonRunDetails(entry)
+    if InCombatLockdown() then return end
+    local view
+    local dungeon = entry.bossDungeon
+    if dungeon then
+        if entry.bossIndex then
+            view = addon.GetDungeonBossLootView(dungeon, entry.bossIndex)
+        else
+            view = {name = dungeon.name .. " · Bosses", lootDungeon = dungeon,
+                focus = "boss:" .. (entry.firstBossIndex or 1), scroll = 0}
+        end
+    else
+        local areas = entry.runAreas
+        if #areas == 1 then
+            view = addon.GetDungeonQuestView(areas[1])
+        elseif areas[1] then
+            view = {name = entry.text, dungeons = areas, focus = "dungeon:" .. areas[1].id, scroll = 0}
+        end
+    end
+    if view then OpenDetails({id = view.id, text = view.name}, view) end
+end
+
 local function ActivateTrackerEntry(entry)
     if not entry then return end
     if entry.id then
@@ -1182,6 +1406,8 @@ local function ActivateTrackerEntry(entry)
                 questRoute = chain.route, questChainRoot = chain.root or chain.group.id, scroll = 0,
             })
         end
+    elseif entry.bossDungeon or entry.runAreas then
+        OpenDungeonRunDetails(entry)
     else
         ChangeExpansion(entry)
     end
@@ -1202,7 +1428,9 @@ field.OnHoverRow = function(row)
 end
 
 field.OnClickRow = function(entry)
-    if not (entry and (entry.id or entry.chain)) or InCombatLockdown() then return end
+    if not (entry and (entry.id or entry.chain or entry.bossDungeon or entry.runAreas)) or InCombatLockdown() then return end
+    if (entry.bossDungeon or entry.runAreas) and panel:IsShown()
+        and (not panel.fieldTracking or (questActions and questActions:IsShown())) then panel:Hide() end
     local openedFromField = not panel:IsShown()
     if openedFromField then
         OpenTracker({key = entry.key}, nil, true)
@@ -1332,6 +1560,12 @@ function addon.IsQuestMapCenterPending()
     return mapCenterRequest ~= nil
 end
 
+function addon.GetOpenMapDisplay(api)
+    if not api then return false end
+    if api.Showing then return api.Showing() end
+    return WorldMapFrame and WorldMapFrame:IsShown() and api.IsStitched and api.IsStitched() and "stitched" or false
+end
+
 local function CenterOpenedMap(request)
     if request.centering then return end
     request.centering = true
@@ -1340,12 +1574,13 @@ local function CenterOpenedMap(request)
         if mapCenterRequest ~= request then return end
         local map = WorldMapFrame
         local api = request.api
-        if InCombatLockdown() or (GameMenuFrame and GameMenuFrame:IsShown()) then
+        local display = addon.GetOpenMapDisplay(api)
+        if display == "pad" or InCombatLockdown() or (GameMenuFrame and GameMenuFrame:IsShown()) then
             mapCenterRequest = nil
             return
         end
         local currentMapId = map and map:IsShown() and map:GetMapID()
-        if not (currentMapId and (request.opened or currentMapId == request.mapId) and api.IsStitched()) then
+        if not (currentMapId and (request.opened or currentMapId == request.mapId) and display == "stitched") then
             readyMapId = nil
             return C_Timer.After(0.08, CenterWhenReady)
         end
@@ -1823,7 +2058,7 @@ function field.OnQuestClick(entry, button)
         if link then ChatEdit_InsertLink(link) end
         return
     end
-    local action = mouse.FindBoundAction(binding)
+    local action = mouse.FindBoundAction(mouse.quests, binding)
     if not action then return end
     local key = action[1]
     if key == "details" then
@@ -1838,6 +2073,17 @@ function field.OnQuestClick(entry, button)
         ChangeFocus(entry.id)
     elseif key == "hide" and CanHideTrackerQuest(entry.id) then
         ChangeVisibility(entry.id)
+    end
+end
+
+function field.OnHeaderClick(entry, button)
+    local action = mouse.FindBoundAction(mouse.headers, mouse.GetClickBinding(button))
+    if not action then return end
+    if action[1] == "toggle" then
+        field:Toggle(entry)
+    elseif not InCombatLockdown() and GetActiveMenu() ~= mainMenu then
+        if panel:IsShown() then panel:Hide() end
+        QuestieControllerDetails_ToggleJournal()
     end
 end
 
@@ -1930,15 +2176,33 @@ local function HandleDetailsButton(button)
     end
 end
 
-local function HandleTrackerButton(button)
-    if button == "PADDUP" or button == "PADDDOWN" then
-        if #entries > 0 then
-            local step = button == "PADDUP" and -1 or 1
-            index = (index - 1 + step) % #entries + 1
-            Render()
+local function MoveTrackerSelection(step, acrossRow)
+    if #entries == 0 then return end
+    local portraitRow = entries[index].portraitRow
+    local target = index + step
+    if acrossRow then
+        if target < portraitRow.first or target > portraitRow.last then return end
+    elseif portraitRow then
+        target = step < 0 and portraitRow.first - 1 or portraitRow.last + 1
+        local adjacent = entries[target]
+        local adjacentRow = adjacent and adjacent.portraitRow
+        if adjacentRow then
+            target = math.min(adjacentRow.last, adjacentRow.first + index - portraitRow.first)
         end
+    end
+    index = (target - 1) % #entries + 1
+    Render()
+end
+
+local function HandleTrackerButton(button)
+    local entry = entries[index]
+    if button == "PADDUP" or button == "PADDDOWN" then
+        MoveTrackerSelection(button == "PADDUP" and -1 or 1)
+    elseif entry and entry.portraitRow and (button == "PADDLEFT" or button == "PADDRIGHT") then
+        MoveTrackerSelection(button == "PADDLEFT" and -1 or 1, true)
+    elseif entry and entry.bossDungeon and (button == "PADLSHOULDER" or button == "PADRSHOULDER") then
+        if lootPreview:ChangePage(button == "PADLSHOULDER" and -1 or 1) then Render(false) end
     elseif button == "PADDLEFT" then
-        local entry = entries[index]
         OpenAllQuests(entry and entry.id)
     elseif button == "PADRSHOULDER" then
         OpenQuestActions(entries[index])
@@ -2171,6 +2435,9 @@ local function AnchorMapPanel(map)
 end
 
 local panelMap
+panel:SetScript("OnSizeChanged", function()
+    if panel:IsShown() and not panelMap then AnchorTrackerPanel() end
+end)
 field.OnPositionChanged = function()
     if panel:IsShown() and not panelMap then AnchorTrackerPanel() end
 end
@@ -2314,6 +2581,8 @@ panel:RegisterEvent("PLAYER_REGEN_DISABLED")
 panel:RegisterEvent("PLAYER_REGEN_ENABLED")
 panel:RegisterEvent("SUPER_TRACKING_CHANGED")
 panel:RegisterEvent("WORLD_MAP_OPEN")
+panel:RegisterEvent("UI_SCALE_CHANGED")
+panel:RegisterEvent("DISPLAY_SIZE_CHANGED")
 panel:SetScript("OnEvent", function(self, event, id)
     if event == "PLAYER_REGEN_ENABLED" then ScheduleAutoFocus() end
     if event == "PLAYER_REGEN_DISABLED" then
@@ -2330,6 +2599,8 @@ panel:SetScript("OnEvent", function(self, event, id)
         end)
     elseif event == "SUPER_TRACKING_CHANGED" then
         OnQuestFocusChanged()
+    elseif (event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED") and self:IsShown() then
+        if panelMap then AnchorMapPanel(panelMap) else AnchorTrackerPanel() end
     elseif event == "WORLD_MAP_OPEN" and mapCenterRequest and mapCenterRequest.mapId == id then
         mapCenterRequest.opened = true
     end
@@ -2366,10 +2637,11 @@ end
 
 ApplyTrackerSetting = function(command, report)
     local xpOption = xpCommands[command]
-    if not xpOption and command ~= "autofocus" and command ~= "autodungeon" and command ~= "hidecompleted"
+    if not xpOption and command ~= "autofocus" and command ~= "autocollapse"
+        and command ~= "autodungeon" and command ~= "hidecompleted"
         and command ~= "trackdungeon" and command ~= "runtracker" and command ~= "skipobjectives"
         and command ~= "resume" and command ~= "reset"
-        and command ~= "trackerbackground" and command ~= "trackerborder" and command ~= "hidedefeated" then return end
+        and command ~= "trackerbackground" and command ~= "trackerborder" then return end
     if InCombatLockdown() then return true end
     local settings = GetJournalSettings()
     local message
@@ -2397,6 +2669,10 @@ ApplyTrackerSetting = function(command, report)
             progressSnapshots = {}
         end
         message = "Auto-focus on progress " .. (settings.autoFocusOnProgress and "enabled." or "disabled.")
+    elseif command == "autocollapse" then
+        settings.autoCollapseCompletedQuests = not settings.autoCollapseCompletedQuests
+        field:QueueRefresh()
+        message = "Auto-collapse completed quests " .. (settings.autoCollapseCompletedQuests and "enabled." or "disabled.")
     elseif command == "autodungeon" then
         settings.autoSelectDungeon = not settings.autoSelectDungeon
         if details:IsShown() and details.dungeons then
@@ -2413,10 +2689,6 @@ ApplyTrackerSetting = function(command, report)
         settings.showDungeonRun = settings.showDungeonRun == false
         field:QueueRefresh()
         message = "Dungeon run tracker " .. (settings.showDungeonRun and "enabled." or "disabled.")
-    elseif command == "hidedefeated" then
-        settings.hideDefeatedDungeonRunEncounters = not settings.hideDefeatedDungeonRunEncounters
-        field:QueueRefresh()
-        message = "Hide defeated bosses and rares " .. (settings.hideDefeatedDungeonRunEncounters and "enabled." or "disabled.")
     elseif command == "hidecompleted" then
         settings.hideCompletedDungeonQuests = not settings.hideCompletedDungeonQuests
         if details:IsShown() and details.dungeon then details:Refresh() end
