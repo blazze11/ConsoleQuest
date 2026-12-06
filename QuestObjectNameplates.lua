@@ -197,7 +197,7 @@ local function ShowLabel(plate, token, guid, name, details, record, count, outOf
         shownName, shownDetails = name, details
     end
     if outOfRange ~= shownOutOfRange then
-        local textAlpha = outOfRange and 0.8 or 1
+        local textAlpha = outOfRange and 0.55 or 1
         objectText:SetAlpha(textAlpha)
         questText:SetAlpha(textAlpha)
         if outOfRange then
