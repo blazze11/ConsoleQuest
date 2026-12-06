@@ -117,12 +117,13 @@ local function CreateProgressBar(parent)
     tick:SetVertexColor(0.96, 0.85, 1)
     if mask then tick:AddMaskTexture(mask) end
     tick:Hide()
-    local rested = bar:CreateTexture(nil, "ARTWORK", nil, 4)
-    rested:SetHeight(3)
-    rested:SetTexture("Interface\\Buttons\\WHITE8X8")
-    rested:SetVertexColor(unpack(restedColor))
-    if mask then rested:AddMaskTexture(mask) end
-    rested:Hide()
+    local markerHalfWidth = 1
+    local restedMarker = bar:CreateTexture(nil, "OVERLAY", nil, 1)
+    restedMarker:SetSize(2 * markerHalfWidth, 6)
+    restedMarker:SetTexture("Interface\\Buttons\\WHITE8X8")
+    restedMarker:SetVertexColor(unpack(restedColor))
+    if mask then restedMarker:AddMaskTexture(mask) end
+    restedMarker:Hide()
 
     local current = {0, 0, 0, 0}
     local start, target, elapsed
@@ -138,13 +139,15 @@ local function CreateProgressBar(parent)
                 if mask then fill:SetTexCoord(left, right, 1, 0) end
             end
         end
+        local earnedX = width * current[3]
         tick:SetShown(width > 0 and current[3] > 0 and current[3] < 1)
-        tick:SetPoint("CENTER", area, "LEFT", width * current[3], 0)
-        local restedWidth = width * (current[4] - current[3])
-        rested:SetShown(restedWidth > 0)
-        if restedWidth > 0 then
-            rested:SetPoint("LEFT", area, "LEFT", width * current[3], -5)
-            rested:SetWidth(restedWidth)
+        tick:SetPoint("CENTER", area, "LEFT", earnedX, 0)
+        local markerX = math.min(width - markerHalfWidth, width * current[4])
+        -- Skip markers that would overlap the current-XP tick.
+        local showRestedMarker = current[4] > current[3] and markerX >= earnedX + markerHalfWidth + 0.5
+        restedMarker:SetShown(showRestedMarker)
+        if showRestedMarker then
+            restedMarker:SetPoint("CENTER", area, "LEFT", markerX, 3.5)
         end
     end
     area:HookScript("OnSizeChanged", Draw)
@@ -260,6 +263,7 @@ function addon.CreateQuestXPForecast(menu, width, getSettings)
     local totalRow, totalLabel = CreateForecastRow(frame, "All logged quests", incompleteColor)
     local allReadyKey = CreateLegendSwatch(totalRow, 3, readyColor)
     local restedRow, restedLabel = CreateForecastRow(frame, "Rested XP", restedColor)
+    restedLabel:SetTextColor(unpack(restedColor))
 
     local session
     local tickElapsed = 0
