@@ -8,8 +8,12 @@ if not (Questie.IsForever and getPlate and questLog) then return end
 local tooltips = QuestieLoader:ImportModule("QuestieTooltips")
 local questDB = QuestieLoader:ImportModule("QuestieDB")
 
+local function IsSecret(value)
+    return issecretvalue and issecretvalue(value)
+end
+
 local function PublicValue(value)
-    if not (issecretvalue and issecretvalue(value)) then return value end
+    if not IsSecret(value) then return value end
 end
 
 local function ReadValue(reader, ...)
@@ -116,11 +120,13 @@ local function ShowLabel(plate, token, name, details)
         label:SetSize(width + 14, details and 34 or 20)
         shownName, shownDetails = name, details
     end
-    label:Show()
+    if not label:IsShown() then label:Show() end
     return true
 end
 
 local function UpdateLabel()
+    -- A reported loss can arrive while the unit token still resolves to the previous target.
+    if pendingGUID == false then return end
     local guid = PublicText(ReadValue(UnitGUID, unit))
     if guid and not guid:match("^GameObject%-") then return end
 
@@ -181,16 +187,29 @@ end
 local watchedCVars = {
     softtargetinteract = true,
     softtargetnameplateinteract = true,
+    softtargeticoninteract = true,
     softtargeticongameobject = true,
 }
 driver:SetScript("OnEvent", function(_, event, token, newTarget)
-    if event == "CVAR_UPDATE" and not watchedCVars[(PublicText(PublicValue(token)) or ""):lower()] then return end
-    if event == "PLAYER_SOFT_INTERACT_CHANGED" then
+    if event == "CVAR_UPDATE" then
+        local cvar = (PublicText(PublicValue(token)) or ""):lower()
+        if not watchedCVars[cvar] then return end
+        if cvar == "softtargeticoninteract" or cvar == "softtargeticongameobject" then pendingGUID = nil end
+        elapsed = interval
+    elseif event == "PLAYER_SOFT_INTERACT_CHANGED" then
+        -- Several notifications can arrive before the plate settles. Refresh once on the next
+        -- frame and keep the current label if it still belongs to the same plate and target.
         pendingGUID = PublicText(PublicValue(newTarget))
+        if not pendingGUID and not IsSecret(newTarget) and PublicText(PublicValue(token)) then
+            pendingGUID = false
+        end
+        elapsed = interval
+    elseif event == "NAME_PLATE_UNIT_ADDED" and not anchor then
+        elapsed = interval
     elseif event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_REGEN_DISABLED" then
         pendingGUID = nil
     end
-    if event == "PLAYER_SOFT_INTERACT_CHANGED" or event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_REGEN_DISABLED"
+    if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_REGEN_DISABLED"
         or (event == "NAME_PLATE_UNIT_REMOVED" and anchorToken and PublicValue(token) == anchorToken) then
         HideLabel()
     end
