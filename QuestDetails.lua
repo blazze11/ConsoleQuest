@@ -353,8 +353,9 @@ addon.JournalTitles = journalTitles
 
 local symbolSheet = "Interface\\AddOns\\QuestieControllerDetails\\Media\\JournalSymbols.tga"
 local symbolSize, sheetWidth, sheetHeight = 64, 256, 512
+local questBang = {x = 0, y = 0}
 local symbols = {
-    available = {x = 0, y = 0}, ready = {x = 64, y = 0},
+    available = questBang, ready = {x = 64, y = 0},
     active = {x = 128, y = 0}, completed = {x = 192, y = 0},
     locked = {x = 0, y = 64}, dungeon = {x = 64, y = 64},
     chain = {x = 128, y = 64}, boss = {x = 192, y = 64},
@@ -367,18 +368,10 @@ local symbols = {
     share = {x = 0, y = 320}, abandon = {x = 64, y = 320},
     spent = {x = 128, y = 320}, torch = {x = 192, y = 320},
     empty = {x = 0, y = 384},
-    weekly = {atlas = "Recurringavailablequesticon", texture = "Interface\\AddOns\\Questie\\Icons\\repeatable.blp"},
+    weekly = {x = questBang.x, y = questBang.y, tint = colors.active},
 }
 
-local function HasJournalAtlas(icon)
-    return icon.atlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(icon.atlas)
-end
-
 local function SymbolMarkup(symbol, size)
-    if symbol.atlas then
-        if HasJournalAtlas(symbol) then return ("|A:%s:%d:%d|a"):format(symbol.atlas, size, size) end
-        return ("|T%s:%d:%d|t"):format(symbol.texture, size, size)
-    end
     return ("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d|t"):format(symbolSheet, size, size, sheetWidth, sheetHeight,
         symbol.x, symbol.x + symbolSize, symbol.y, symbol.y + symbolSize)
 end
@@ -398,14 +391,8 @@ function addon.CreateQuestSectionDivider(parent, width)
 end
 
 function addon.SetJournalIconTexture(texture, icon)
-    if type(icon) == "table" and icon.atlas then
-        if HasJournalAtlas(icon) then
-            texture:SetAtlas(icon.atlas, false)
-        else
-            texture:SetTexture(icon.texture)
-            texture:SetTexCoord(0, 1, 0, 1)
-        end
-    elseif type(icon) == "table" then
+    local tint = type(icon) == "table" and icon.tint
+    if type(icon) == "table" then
         texture:SetTexture(symbolSheet)
         texture:SetTexCoord(icon.x / sheetWidth, (icon.x + symbolSize) / sheetWidth,
             icon.y / sheetHeight, (icon.y + symbolSize) / sheetHeight)
@@ -413,6 +400,9 @@ function addon.SetJournalIconTexture(texture, icon)
         texture:SetTexture(icon or 134400)
         texture:SetTexCoord(0.06, 0.94, 0.06, 0.94)
     end
+    -- Row textures are reused for ordinary quests and item icons.
+    texture:SetDesaturated(not not tint)
+    if tint then texture:SetVertexColor(unpack(tint)) else texture:SetVertexColor(1, 1, 1) end
 end
 
 function addon.GetJournalIcon(key)
@@ -529,6 +519,13 @@ zone:SetWidth(238)
 zone:SetJustifyH("LEFT")
 zone:SetMaxLines(1)
 zone:SetTextColor(unpack(colors.secondary))
+local weeklyIconInset = 18
+local weeklyHeaderIcon = card:CreateTexture(nil, "OVERLAY")
+weeklyHeaderIcon:SetPoint("TOPLEFT", nameText, "BOTTOMLEFT", 0, -9)
+weeklyHeaderIcon:SetSize(14, 14)
+addon.SnapJournalTexture(weeklyHeaderIcon)
+addon.SetJournalIconTexture(weeklyHeaderIcon, symbols.weekly)
+weeklyHeaderIcon:Hide()
 local bossMeta = card:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 bossMeta:SetPoint("TOPLEFT", 20, -64)
 bossMeta:SetPoint("TOPRIGHT", -103, -64)
@@ -1639,12 +1636,13 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     local levelRequirement = minimumLevel and minimumLevel > 0 and ("Requires level " .. minimumLevel)
     local zoneName = ZoneName(id, quest)
     local weekly = weeklyQuests[id]
-    if weekly then zoneName = (zoneName or "Booty Bay") .. "  ·  " .. SymbolMarkup(symbols.weekly, 14) .. " Weekly" end
-    zone:SetWidth(detailContentWidth)
+    if weekly then zoneName = (zoneName or "Booty Bay") .. "  ·  " .. colorCodes.active .. "Weekly|r" end
+    local zoneWidth = detailContentWidth - (weekly and weeklyIconInset or 0)
+    zone:SetWidth(zoneWidth)
     zone:SetMaxLines(0)
     if zoneName and levelRequirement then
         zone:SetText(zoneName .. "  ·  " .. levelRequirement)
-        if zone:GetUnboundedStringWidth() > detailContentWidth then
+        if zone:GetUnboundedStringWidth() > zoneWidth then
             zone:SetText(zoneName .. "\n" .. levelRequirement)
         end
     else
@@ -1985,13 +1983,16 @@ end
 function card:UpdateKeyHint()
     local dungeon = self:GetSummaryDungeon()
     local reading = self:IsQuestPage()
+    local showWeeklyIcon = not not (reading and weeklyQuests[self.questId])
+    local iconInset = showWeeklyIcon and weeklyIconInset or 0
+    weeklyHeaderIcon:SetShown(showWeeklyIcon)
     zone:SetShown(not (self.dungeons or dungeon or self:UsesCompactHeader()))
     if reading then
-        zone:SetPoint("TOPLEFT", nameText, "BOTTOMLEFT", 0, -9)
+        zone:SetPoint("TOPLEFT", nameText, "BOTTOMLEFT", iconInset, -9)
     else
         zone:SetPoint("TOPLEFT", 20, self.lootDungeon and -49 or -58)
     end
-    zone:SetWidth(self.boss and 270 or (reading or self.lootDungeon) and detailContentWidth or 238)
+    zone:SetWidth(self.boss and 270 or (reading or self.lootDungeon) and detailContentWidth - iconInset or 238)
     local showBoss = self.boss ~= nil
     bossMeta:SetShown(showBoss)
     bossRule:SetShown(showBoss)
