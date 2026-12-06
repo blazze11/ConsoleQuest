@@ -580,7 +580,7 @@ do
         {"Restore quest tracker", "restore", icon = "restore", value = addon.GetDungeonTrackingScope,
             hideWhenEmpty = true, action = "Restore tracker"},
         {"Interact with Tracker", icon = "journal", xpForecastAbove = true},
-        {"All Quests", "quests", icon = "note"},
+        {journalTitles.questLog, "quests", icon = "note"},
         {journalTitles.dungeons, "dungeon", icon = "dungeon", value = GetCurrentDungeonName},
         {journalTitles.trackedChains, "chains", icon = "chain"},
         {journalTitles.inProgressChains, "currentchains", icon = "chain"},
@@ -772,7 +772,7 @@ local function RefreshLegend(entry)
     if portraitRow then
         if portraitRow.first < portraitRow.last then Add("DIRPADHORIZONTAL", "←→", "Across row") end
     else
-        Add("PADDLEFT", "←", "All Quests")
+        Add("PADDLEFT", "←", journalTitles.questLog)
     end
     Add("PADLTRIGGER", "LT", journalTitles.trackedChains)
     if GetTrackedFocusId() then Add("PADRTRIGGER", "RT", "Jump to focus") end
@@ -1099,8 +1099,8 @@ local function OpenDetails(entry, state)
     end
 end
 
-local function OpenAllQuests(id)
-    OpenDetails({text = "All Quests"}, {questList = true, focus = id, scroll = 0})
+local function OpenQuestLog(id)
+    OpenDetails({text = journalTitles.questLog}, {questList = true, focus = id, scroll = 0})
 end
 
 local function OpenDungeonCatalogue(skipAuto)
@@ -2291,7 +2291,7 @@ local function HandleTrackerButton(button)
     elseif entry and entry.bossDungeon and (button == "PADLSHOULDER" or button == "PADRSHOULDER") then
         if lootPreview:ChangePage(button == "PADLSHOULDER" and -1 or 1) then Render(false) end
     elseif button == "PADDLEFT" then
-        OpenAllQuests(entry and entry.id)
+        OpenQuestLog(entry and entry.id)
     elseif button == "PADRSHOULDER" then
         OpenQuestActions(entries[index])
     elseif button == "PADLTRIGGER" then
@@ -2659,7 +2659,7 @@ OpenTracker = function(state, journal, returnToMenu)
         elseif journal == "dungeon" then
             OpenDungeonCatalogue(true)
         elseif journal == "quests" then
-            OpenAllQuests()
+            OpenQuestLog()
         elseif journal == "chains" then
             OpenDetails({text = journalTitles.trackedChains}, {trackShelf = "tracked", scroll = 0})
         elseif journal == "currentchains" then

@@ -986,7 +986,7 @@ local function DrawRow(row, entry, width, size, bodySize, focusId)
     local itemReserve, itemHeight = questItems:LayoutIcon(row, entry, titleTop, reserve)
     local itemBottom = titleTop + itemHeight
     local title = entry.text
-    if entry.weekly then title = title .. "  " .. addon.JournalColorCodes.active .. "Weekly|r" end
+    if entry.weekly then title = title .. " " .. addon.JournalColorCodes.active .. "(Weekly)|r" end
     if entry.expandable and not entry.state then
         title = (entry.isCollapsed and expandIcon or collapseIcon) .. title
     end

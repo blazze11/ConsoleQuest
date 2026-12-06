@@ -344,6 +344,7 @@ addon.QuestPanelWidth = 404
 addon.JournalTitleFont = QuestFont_Huge and "QuestFont_Huge" or "GameFontNormalLarge"
 
 local journalTitles = {
+    questLog = "Quest Log",
     dungeons = "Dungeon Overview",
     trackedChains = "Manually Tracked Chains",
     inProgressChains = "Quest Chains in Progress",
@@ -1255,7 +1256,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     end
     if row.badges then row.badges:SetShown(badges ~= nil) end
     row.text:ClearAllPoints()
-    if prerequisite or (boss and not bossDescription) then
+    if prerequisite or (boss and not bossDescription) or (style == "quest" and card.questList == true) then
         row.text:SetPoint("LEFT", row, "LEFT", inset, 0)
     else
         row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset, tile and -7 or -headingInset)
@@ -1569,7 +1570,7 @@ local function AddQuestLogRows(addRow)
         end
         local text = addon.ColorJournalQuestPrefix(trackerData.GetColoredQuestName(quest, true, true))
         local weekly = weeklyQuests[quest.Id]
-        local label = weekly and (text .. "  " .. colorCodes.active .. "Weekly|r") or text
+        local label = weekly and (text .. " " .. colorCodes.active .. "(Weekly)|r") or text
         addRow(label, "quest", weekly and symbols.weekly or QuestStatusIcon(state), quest.Id, nil,
             {id = quest.Id, text = text}, nil, status)
     end
