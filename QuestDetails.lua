@@ -1763,6 +1763,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
     if reputationBlock then reputationBlock:Hide() end
     local position = resetScroll and 0 or restoredPosition or scroll:GetVerticalScroll()
     local focused = self.focused
+    local oldRewardHeight = self.boss and focused and focused.reward and focused:GetHeight()
     local keepVisible = not resetScroll and focused and (focused.reward or focused.quest)
         and (restoredPosition ~= nil
             or (focused.y >= position and focused.y + focused:GetHeight() <= position + scroll:GetHeight()))
@@ -1984,7 +1985,8 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         return self:Refresh(resetScroll, restoredPosition, true)
     end
     self:SelectRow(selected)
-    if selected and (keepVisible or revealSelection or resetScroll and self.boss) then
+    local rewardGrew = oldRewardHeight and selected == focused and selected:GetHeight() > oldRewardHeight
+    if selected and (keepVisible or revealSelection or rewardGrew or resetScroll and self.boss) then
         local lastStep = revealSelection and lastExpandedStep
             and selected.key == ChainFocusKey(self.expandedQuest) and lastExpandedStep
         self:ScrollToRow(selected, lastStep)
@@ -2317,6 +2319,15 @@ function card:FitToContent()
     scroll:SetPoint("TOPLEFT", 20, -top)
     local desired = content:GetHeight() + top + detailBottom + 4
     if not self.dungeons and (not self.dungeon or #focusRows > 0) then desired = math.max(368, desired) end
+    if self.boss and self.focusKey then
+        for _, row in ipairs(focusRows) do
+            if row.key == self.focusKey and row.reward and row.expandedHeight then
+                -- Fit the expanded item itself, then let the remaining drops scroll.
+                cap = math.max(cap, row:GetHeight() + top + detailBottom + 4)
+                break
+            end
+        end
+    end
     self:FitToHeight(cap and math.min(cap, desired) or desired, top)
 end
 
