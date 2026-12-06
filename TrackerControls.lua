@@ -222,7 +222,7 @@ local dragging
 local detailScrollKey
 local pendingAutoFocus, autoFocusScheduled
 
-local mainMenu, settingsMenu, activeMenu, ApplyTrackerSetting, GetJournalSettings, GetSettingValue, TrackerSort
+local mainMenu, settingsMenu, dungeonRunMenu, activeMenu, ApplyTrackerSetting, GetJournalSettings, GetSettingValue, TrackerSort
 local panStartModes = {
     {"player", "Player"},
     {"current", "Current view"},
@@ -381,6 +381,18 @@ end
 
 local function ShowMainMenu()
     ShowPanelMenu(mainMenu)
+end
+
+local function OpenDungeonRunMenu(entry)
+    local _, _, target = addon.GetDungeonRunStatus()
+    if not target then return end
+    dungeonRunMenu.target = target
+    dungeonRunMenu.returnState = entry and {key = entry.key, index = index, returnToMenu = panel.returnToMenu}
+    ShowPanelMenu(dungeonRunMenu)
+end
+
+local function HasDungeonRunActions(entry)
+    return entry and (entry.runAreas or entry.key == "field:run") and addon.GetDungeonRunStatus() ~= nil
 end
 
 local function RestoreDungeonTracker()
@@ -576,12 +588,51 @@ do
         return menu
     end
 
+    local function BackFromDungeonRun()
+        local state = dungeonRunMenu.returnState
+        dungeonRunMenu.returnState, dungeonRunMenu.target = nil, nil
+        if state then OpenTracker(state) else ShowMainMenu() end
+    end
+
+    local function BackFromRunReset()
+        ShowPanelMenu(dungeonRunMenu)
+    end
+
+    local resetRunMenu = CreatePanelMenu("Reset tracked run?", {
+        {"Keep current run", "keep", icon = "journal"},
+        {"Reset timer, loot, and bosses", "reset", icon = "restore"},
+    }, function(choice)
+        if choice == "reset" then
+            addon.ApplyDungeonRunAction("reset", dungeonRunMenu.target)
+            BackFromDungeonRun()
+        else
+            BackFromRunReset()
+        end
+    end, BackFromRunReset, "Back", "singleLine")
+
+    dungeonRunMenu = CreatePanelMenu("Dungeon Run", {
+        {"Reset tracked run", "reset", icon = "restore"},
+        {"Close run", "close", icon = "conceal", hideWhenEmpty = true, value = function()
+            local _, open = addon.GetDungeonRunStatus()
+            if open then return "" end
+        end},
+    }, function(choice)
+        if choice == "reset" then
+            ShowPanelMenu(resetRunMenu)
+            resetRunMenu:UpdateValues(true)
+        else
+            addon.ApplyDungeonRunAction("close", dungeonRunMenu.target)
+            BackFromDungeonRun()
+        end
+    end, BackFromDungeonRun, "Back", "singleLine")
+
     mainMenu = CreatePanelMenu("Questie Field Journal", {
         {"Restore quest tracker", "restore", icon = "restore", value = addon.GetDungeonTrackingScope,
             hideWhenEmpty = true, action = "Restore tracker"},
         {"Interact with Tracker", icon = "journal", xpForecastAbove = true},
         {journalTitles.questLog, "quests", icon = "note"},
         {journalTitles.dungeons, "dungeon", icon = "dungeon", value = GetCurrentDungeonName},
+        {"Dungeon Run", "run", icon = "watch", value = addon.GetDungeonRunStatus, hideWhenEmpty = true},
         {journalTitles.trackedChains, "chains", icon = "chain"},
         {journalTitles.inProgressChains, "currentchains", icon = "chain"},
         {"Raid Attunements", "attunements", icon = "key"},
@@ -589,6 +640,8 @@ do
     }, function(choice)
         if choice == "restore" then
             RestoreDungeonTracker()
+        elseif choice == "run" then
+            OpenDungeonRunMenu()
         elseif choice == "settings" then
             ShowPanelMenu(settingsMenu)
         else
@@ -794,6 +847,7 @@ local function RefreshLegend(entry)
         elseif entry.runAreas then Add("PAD1", "A", "Dungeon overview")
         elseif entry.chain then Add("PAD1", "A", "Details")
         elseif entry.expandable then Add("PAD1", "A", entry.isCollapsed and "Expand" or "Collapse") end
+        if HasDungeonRunActions(entry) then Add("PADRSHOULDER", "RB", "Run actions") end
         if entry.destination == "dungeon" then
             Add("PAD3", "X", journalTitles.dungeons)
         elseif entry.destination == "attunements" then
@@ -2299,7 +2353,7 @@ local function HandleTrackerButton(button)
     elseif button == "PADDLEFT" then
         OpenQuestLog(entry and entry.id)
     elseif button == "PADRSHOULDER" then
-        OpenQuestActions(entries[index])
+        if HasDungeonRunActions(entry) then OpenDungeonRunMenu(entry) else OpenQuestActions(entry) end
     elseif button == "PADLTRIGGER" then
         OpenDetails({text = journalTitles.trackedChains}, {trackShelf = "tracked", scroll = 0})
     elseif button == "PADRTRIGGER" then

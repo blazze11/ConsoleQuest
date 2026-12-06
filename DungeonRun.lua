@@ -109,13 +109,25 @@ local function FormatTime(view)
     return time
 end
 
-local function GetRunView()
+local function GetTrackedRun()
     local settings = QuestieControllerDetailsSettings
+    if type(settings) ~= "table" or settings.showDungeonRun ~= false then return run or ghostRun end
+end
+
+local function GetRunView()
     if demoRun then return demoRun, {demoRun.dungeon}, demoRun.dungeon end
-    local view = run or ghostRun
-    if not view or (type(settings) == "table" and settings.showDungeonRun == false) then return end
+    local view = GetTrackedRun()
+    if not view or view.closed then return end
     local areas, dungeon = GetRunAreas(view)
     if areas then return view, areas, dungeon end
+end
+
+function addon.GetDungeonRunStatus()
+    local view = GetTrackedRun()
+    if view and not demoRun then
+        local _, dungeon = GetRunAreas(view)
+        if dungeon then return dungeon.name, not view.closed, view end
+    end
 end
 
 local function RunStats(view)
@@ -203,6 +215,10 @@ local function UpdateDemo()
     field:QueueRefresh()
 end
 
+local function NewRun(area)
+    return {area = area, lootedCoins = 0, kills = {}}
+end
+
 local function SyncDungeonRun(event)
     if not (Questie.IsForever and addon.IsQuestieReady()) then return end
     local saved = addon.GetDungeonTrackerSettings()
@@ -231,7 +247,7 @@ local function SyncDungeonRun(event)
     local now = GetServerTime()
     if not saved.run or saved.run.area ~= area
         or (not previous and saved.run.corpseRun and now - saved.run.corpseRun > corpseRunTimeout) then
-        saved.run = {area = area, lootedCoins = 0, kills = {}}
+        saved.run = NewRun(area)
     end
     run = saved.run
     if run.started then
@@ -241,7 +257,7 @@ local function SyncDungeonRun(event)
         end
         run.started = nil
     end
-    if not run.combatStarted and (event == "PLAYER_REGEN_DISABLED" or event == "ENCOUNTER_START"
+    if not run.closed and not run.combatStarted and (event == "PLAYER_REGEN_DISABLED" or event == "ENCOUNTER_START"
         or event == "UNIT_FLAGS" or InCombatLockdown()) then
         run.combatStarted = now
     end
@@ -253,6 +269,24 @@ local function SyncDungeonRun(event)
     field:QueueRefresh()
 end
 
+function addon.ApplyDungeonRunAction(action, target)
+    if InCombatLockdown() or demoRun then return end
+    local view = GetTrackedRun()
+    local saved = addon.GetDungeonTrackerSettings()
+    if not view or view ~= target or view ~= saved.run then return end
+    if action == "reset" then
+        local fresh = NewRun(view.area)
+        fresh.wing, fresh.instanceName, fresh.corpseRun = view.wing, view.instanceName, view.corpseRun
+        saved.run = fresh
+    elseif action == "close" and not view.closed then
+        view.closed = true
+    else
+        return
+    end
+    SyncDungeonRun()
+    return true
+end
+
 local function CreatureID(guid)
     guid = GetPublicValue(guid)
     if type(guid) ~= "string" then return end
@@ -261,7 +295,7 @@ local function CreatureID(guid)
 end
 
 local function RecordKill(encounter, name, guid)
-    if not run or not currentDungeon or not IsInInstance() then return end
+    if not run or run.closed or not currentDungeon or not IsInInstance() then return end
     name = NormalizeNameForMatch(GetPublicValue(name))
     local npc = CreatureID(guid)
     if not (encounter or npc or name) then return end
@@ -359,14 +393,16 @@ local lootEvents = {CHAT_MSG_LOOT = true, CHAT_MSG_MONEY = true, GET_ITEM_INFO_R
 for event in pairs(lootEvents) do pcall(events.RegisterEvent, events, event) end
 events:SetScript("OnEvent", function(_, event, ...)
     if lootEvents[event] then
-        if run and currentDungeon and IsInInstance() and addon.UpdateDungeonRunLoot(run, event, ...) and not demoRun then
+        if run and not run.closed and currentDungeon and IsInInstance()
+            and addon.UpdateDungeonRunLoot(run, event, ...) and not demoRun then
             if field:HasVisibleRunStats() then field:UpdateRunStats(RunStats(run)) end
         end
     elseif event == "PLAYER_REGEN_DISABLED" or event == "ENCOUNTER_START" then
         if not (run and run.combatStarted) then SyncDungeonRun(event) end
     elseif event == "UNIT_FLAGS" then
         local unit = ...
-        if run and not run.combatStarted and type(unit) == "string" and (unit:match("^party[1-4]$") or unit:match("^raid%d+$"))
+        if run and not run.closed and not run.combatStarted and type(unit) == "string"
+            and (unit:match("^party[1-4]$") or unit:match("^raid%d+$"))
             and GetPublicValue(UnitIsVisible(unit)) and GetPublicValue(UnitAffectingCombat(unit)) then
             SyncDungeonRun(event)
         end
@@ -424,7 +460,7 @@ C_Timer.NewTicker(1, function()
         SyncDungeonRun()
     else
         local view = run or ghostRun
-        if view and field:HasVisibleRunStats() then field:UpdateRunStats(RunStats(view)) end
+        if view and not view.closed and field:HasVisibleRunStats() then field:UpdateRunStats(RunStats(view)) end
     end
 end)
 if Questie.API and Questie.API.RegisterOnReady then Questie.API.RegisterOnReady(SyncDungeonRun) end
