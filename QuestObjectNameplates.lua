@@ -8,6 +8,50 @@ if not (Questie.IsForever and getPlate and questLog) then return end
 local tooltips = QuestieLoader:ImportModule("QuestieTooltips")
 local questDB = QuestieLoader:ImportModule("QuestieDB")
 
+local textSettings = {}
+addon.QuestObjectNameplateText = textSettings
+
+local numericTextSettings = {
+    nameSize = {default = 14, min = 8, max = 24, step = 1, unit = " px"},
+    detailsSize = {default = 11, min = 8, max = 24, step = 1, unit = " px"},
+    outOfRangeOpacity = {default = 55, min = 20, max = 100, step = 5, unit = "%"},
+}
+local detailModes = {
+    {"titleAndProgress", "Title + progress"},
+    {"title", "Title only"},
+    {"progress", "Progress only"},
+    {"off", "Off"},
+}
+
+local function GetSavedTextSettings()
+    local settings = QuestieControllerDetailsSettings
+    local saved = type(settings) == "table" and settings.questObjectNameplateText
+    if type(saved) == "table" then return saved end
+end
+
+local function ReadTextNumber(settings, key)
+    local option = numericTextSettings[key]
+    local value = settings and settings[key]
+    if type(value) ~= "number" or value ~= value then return option.default end
+    return math.max(option.min, math.min(option.max, math.floor(value + 0.5)))
+end
+
+local function GetDetailModeIndex(settings)
+    local value = settings and settings.details
+    for i, mode in ipairs(detailModes) do
+        if mode[1] == value then return i end
+    end
+    return 1
+end
+
+function textSettings:GetSetting(key)
+    local saved = GetSavedTextSettings()
+    local numeric = numericTextSettings[key]
+    if numeric then return ReadTextNumber(saved, key) .. numeric.unit end
+    if key == "showName" then return saved and saved.showName == false and "Off" or "On" end
+    if key == "details" then return detailModes[GetDetailModeIndex(saved)][2] end
+end
+
 local function IsSecret(value)
     return issecretvalue and issecretvalue(value)
 end
@@ -85,7 +129,8 @@ label:Hide()
 local texture = "Interface\\AddOns\\QuestieControllerDetails\\Media\\QuestObjectPlate.tga"
 local objectText = label:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 local objectFont, _, objectFlags = objectText:GetFont()
-objectText:SetFont(objectFont, 14, objectFlags)
+local nameSize = numericTextSettings.nameSize.default
+objectText:SetFont(objectFont, nameSize, objectFlags)
 objectText:SetPoint("TOP", 0, -4)
 objectText:SetWordWrap(false)
 objectText:SetTextColor(1, 1, 1)
@@ -124,7 +169,8 @@ pickupGlow:SetAlpha(0)
 
 local questText = label:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 local questFont, _, questFlags = questText:GetFont()
-questText:SetFont(questFont, 11, questFlags)
+local detailsSize = numericTextSettings.detailsSize.default
+questText:SetFont(questFont, detailsSize, questFlags)
 questText:SetPoint("TOP", underline, "BOTTOM", 0, -3)
 questText:SetWordWrap(false)
 questText:SetTextColor(0.933, 0.933, 0.933)
@@ -136,6 +182,7 @@ timer:SetAlpha(0)
 
 local anchor, anchorToken, pendingGUID, removedPlate, removedToken
 local shownGUID, shownName, shownDetails, shownObjective, shownCount, shownInRange
+local nameVisible = true
 local lastX, lastY, leavingRange
 local enabled = true
 local alpha, castAlpha, pickupAlpha = 0, 0, 0
@@ -188,7 +235,8 @@ end
 
 local function SetRangeBlend(blend)
     rangeBlend = blend
-    local textAlpha = Mix(1, 0.55, blend)
+    local outOfRangeOpacity = ReadTextNumber(GetSavedTextSettings(), "outOfRangeOpacity") / 100
+    local textAlpha = Mix(1, outOfRangeOpacity, blend)
     objectText:SetAlpha(textAlpha)
     questText:SetAlpha(textAlpha)
 
@@ -228,7 +276,9 @@ local function HideLabel(fade)
     lastX, lastY = nil, nil
 end
 
-local function ShowLabel(plate, token, guid, name, details, record, count, inRange)
+local function ShowLabel(plate, token, guid, name, details, record, count, inRange, saved)
+    local showName = not saved or saved.showName ~= false
+    if not (showName or details) then return end
     if (anchor or label:IsShown()) and (shownGUID ~= guid or (not guid and (anchor ~= plate or name ~= shownName))) then
         HideLabel(false)
     end
@@ -242,15 +292,42 @@ local function ShowLabel(plate, token, guid, name, details, record, count, inRan
         lastX, lastY = nil, nil
     end
     anchorToken, shownGUID, shownObjective, shownCount = token, guid, record, count
-    if name ~= shownName or details ~= shownDetails then
+    local newNameSize = ReadTextNumber(saved, "nameSize")
+    local newDetailsSize = ReadTextNumber(saved, "detailsSize")
+    if name ~= shownName or details ~= shownDetails or showName ~= nameVisible
+        or newNameSize ~= nameSize or newDetailsSize ~= detailsSize then
+        if newNameSize ~= nameSize then
+            nameSize = newNameSize
+            objectText:SetFont(objectFont, nameSize, objectFlags)
+        end
+        if newDetailsSize ~= detailsSize then
+            detailsSize = newDetailsSize
+            questText:SetFont(questFont, detailsSize, questFlags)
+        end
+        if showName ~= nameVisible then
+            nameVisible = showName
+            objectText:SetShown(showName)
+            questText:ClearAllPoints()
+            underline:ClearAllPoints()
+            local firstRow = showName and objectText or questText
+            underline:SetPoint("TOP", firstRow, "BOTTOM", 0, -2)
+            if showName then
+                questText:SetPoint("TOP", underline, "BOTTOM", 0, -3)
+            else
+                questText:SetPoint("TOP", 0, -4)
+            end
+        end
         objectText:SetText(name)
         questText:SetText(details)
         questText:SetShown(details ~= nil)
-        local width = math.min(286, math.ceil(math.max(objectText:GetUnboundedStringWidth(),
+        local width = math.min(286, math.ceil(math.max(showName and objectText:GetUnboundedStringWidth() or 0,
             details and questText:GetUnboundedStringWidth() or 0)) + 2)
         objectText:SetWidth(width)
         questText:SetWidth(width)
-        label:SetSize(math.max(148, width + 22), details and 61 or 47)
+        -- Leave room for the underline and the countdown in both layouts.
+        local height = 33 + (showName and nameSize or detailsSize)
+        if showName and details then height = height + 3 + detailsSize end
+        label:SetSize(math.max(148, width + 22), height)
         underlineWidth = math.max(144, math.min(248, width + 34))
         underline:SetWidth(underlineWidth)
         shownName, shownDetails = name, details
@@ -297,9 +374,18 @@ local function UpdateLabel()
         or (objectID and addon.IsQuestieReady() and PublicText(ReadValue(questDB.QueryObjectSingle, objectID, "name")))
     if not name then return end
 
-    local details = title and (count and ("%s  ·  %d/%d"):format(title, count, total) or title)
+    local saved = GetSavedTextSettings()
+    local mode = detailModes[GetDetailModeIndex(saved)][1]
+    local details
+    if mode == "progress" then
+        if count then details = ("%d/%d"):format(count, total) end
+    elseif mode == "title" then
+        details = title
+    elseif mode == "titleAndProgress" and title then
+        details = count and ("%s  ·  %d/%d"):format(title, count, total) or title
+    end
     local inRange = ReadValue(UnitIsInInteractRange, unit)
-    return ShowLabel(plate, token, guid, name, details, record, count, inRange)
+    return ShowLabel(plate, token, guid, name, details, record, count, inRange, saved)
 end
 
 local function HasCurrentObject()
@@ -617,6 +703,29 @@ function addon.RefreshQuestObjectNameplate()
     if not driver:IsShown() then elapsed = interval end
     retries = 8
     driver:Show()
+end
+
+function textSettings:AdjustSetting(key, direction)
+    if InCombatLockdown() then return end
+    if type(QuestieControllerDetailsSettings) ~= "table" then QuestieControllerDetailsSettings = {} end
+    local saved = GetSavedTextSettings()
+    if not saved then
+        saved = {}
+        QuestieControllerDetailsSettings.questObjectNameplateText = saved
+    end
+    local numeric = numericTextSettings[key]
+    if numeric then
+        local value = ReadTextNumber(saved, key) + numeric.step * direction
+        saved[key] = math.max(numeric.min, math.min(numeric.max, value))
+        if key == "outOfRangeOpacity" and rangeBlend then SetRangeBlend(rangeBlend) end
+    elseif key == "showName" then
+        saved.showName = saved.showName == false
+    elseif key == "details" then
+        local index = (GetDetailModeIndex(saved) - 1 + direction) % #detailModes + 1
+        saved.details = detailModes[index][1]
+    end
+    elapsed = interval
+    addon.RefreshQuestObjectNameplate()
 end
 
 local watchedCVars = {

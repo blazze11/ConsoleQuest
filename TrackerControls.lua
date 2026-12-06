@@ -269,6 +269,24 @@ end
 
 local minimizeChoice = FieldSettingChoice("Minimize section", "combatSection")
 minimizeChoice.hideWhenEmpty = true
+
+local nameplateChoices = {
+    {"Show nameplates", "objectplates", "showQuestObjectNameplates", icon = "focus"},
+}
+local nameplateText = addon.QuestObjectNameplateText
+if nameplateText then
+    local function AddTextChoice(title, key, action, group)
+        nameplateChoices[#nameplateChoices + 1] = {title, icon = "tools", action = action, group = group,
+            value = function() return nameplateText:GetSetting(key) end,
+            adjust = function(direction) nameplateText:AdjustSetting(key, direction) end}
+    end
+    AddTextChoice("Object name", "showName", "Toggle", "Text")
+    AddTextChoice("Object name size", "nameSize", "Adjust")
+    AddTextChoice("Quest details", "details", "Next format")
+    AddTextChoice("Quest details size", "detailsSize", "Adjust")
+    AddTextChoice("Out-of-range opacity", "outOfRangeOpacity", "Adjust")
+end
+
 local categories = {
     {title = "Tracker", icon = "journal", choices = {
         {"Sort quests by", icon = "tools", action = "Next sort", value = function() return TrackerSort() end,
@@ -294,9 +312,7 @@ local categories = {
             value = function() return addon.AdjustWaypointProvider() end,
             adjust = function(direction) addon.AdjustWaypointProvider(direction) end},
     }},
-    {title = "Quest Object Nameplates", icon = "focus", choices = {
-        {"Show nameplates", "objectplates", "showQuestObjectNameplates", icon = "focus"},
-    }},
+    {title = "Quest Object Nameplates", icon = "focus", choices = nameplateChoices},
     {title = "XP Tracker", icon = "watch", choices = xpOptions},
 }
 
