@@ -333,6 +333,10 @@ addon.foreverDungeonQuestOverrides = {
     [4363] = {pickupDungeon = 1584},
     [5002] = {outsideDungeon = true, pickupDungeon = "lbrs"},
 
+    -- Dungeon Journal 3.0.3 dungeon quest notes.
+    [4121] = {objectiveNote = "If you lose the shackles, ask Lexlort in Kargath for a replacement."},
+    [4867] = {objectiveNote = "Take the Roughshod Pike from the wall by the two sleeping orcs near the start of Lower Blackrock Spire."},
+
     -- NeedRoll 1.8.1 / Forever Dungeon Journal 2.0.10 audit (2026-11-17).
     -- Both Forever catalogues agree on these levels; retain disputed values.
     [914] = {level = 10},
