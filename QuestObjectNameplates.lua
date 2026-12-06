@@ -135,8 +135,8 @@ timer:SetTextColor(0.91, 0.82, 0.71)
 timer:SetAlpha(0)
 
 local anchor, anchorToken, pendingGUID, removedPlate, removedToken
-local shownGUID, shownName, shownDetails, shownObjective, shownCount, shownOutOfRange
-local lastX, lastY
+local shownGUID, shownName, shownDetails, shownObjective, shownCount, shownInRange
+local lastX, lastY, leavingRange
 local enabled = true
 local alpha, castAlpha, pickupAlpha = 0, 0, 0
 local shownTenths, underlineWidth, rangeBlend, completionUntil
@@ -222,13 +222,13 @@ local function HideLabel(fade)
         label:SetAlpha(0)
         ClearCastDisplay()
         pickupGlow:SetAlpha(0)
-        shownGUID, pulseAt = nil, nil
+        shownGUID, pulseAt, shownInRange, leavingRange = nil, nil, nil, nil
     end
     anchor, anchorToken, sentCast, recentCast = nil, nil, nil, nil
     lastX, lastY = nil, nil
 end
 
-local function ShowLabel(plate, token, guid, name, details, record, count, outOfRange)
+local function ShowLabel(plate, token, guid, name, details, record, count, inRange)
     if (anchor or label:IsShown()) and (shownGUID ~= guid or (not guid and (anchor ~= plate or name ~= shownName))) then
         HideLabel(false)
     end
@@ -255,9 +255,12 @@ local function ShowLabel(plate, token, guid, name, details, record, count, outOf
         underline:SetWidth(underlineWidth)
         shownName, shownDetails = name, details
     end
-    shownOutOfRange = outOfRange
+    if inRange ~= shownInRange then
+        leavingRange = inRange == false and shownInRange == true
+        shownInRange = inRange
+    end
     if not label:IsShown() then
-        SetRangeBlend(outOfRange and 1 or 0)
+        SetRangeBlend(shownInRange == false and 1 or 0)
         label:SetAlpha(0)
         label:Show()
     end
@@ -295,8 +298,8 @@ local function UpdateLabel()
     if not name then return end
 
     local details = title and (count and ("%s  ·  %d/%d"):format(title, count, total) or title)
-    local outOfRange = ReadValue(UnitIsInInteractRange, unit) == false
-    return ShowLabel(plate, token, guid, name, details, record, count, outOfRange)
+    local inRange = ReadValue(UnitIsInInteractRange, unit)
+    return ShowLabel(plate, token, guid, name, details, record, count, inRange)
 end
 
 local function HasCurrentObject()
@@ -543,14 +546,28 @@ local function Animate(now, delta)
         end
     end
 
-    alpha = Approach(alpha, anchor and 1 or 0, delta / (anchor and 0.18 or 0.36))
+    -- Check for the range boundary before a restricted plate is removed between refreshes.
+    if anchor and not lastX and shownInRange == true and ReadValue(UnitIsInInteractRange, unit) == false then
+        shownInRange, leavingRange = false, true
+    end
+    local walkingOutOfRange
+    if anchor and leavingRange then
+        local speed = ReadValue(GetUnitSpeed, "player")
+        leavingRange = type(speed) == "number" and speed > 0
+        -- Begin fading while the restricted anchor still exists. Its screen position cannot be frozen after removal.
+        walkingOutOfRange = leavingRange and not lastX and not completionUntil
+            and not (activeCast and activeCast.object == shownGUID)
+    end
+    local visible = anchor and not walkingOutOfRange
+    local duration = visible and 0.18 or (walkingOutOfRange and 0.24 or 0.36)
+    alpha = Approach(alpha, visible and 1 or 0, delta / duration)
     label:SetAlpha(alpha)
     if alpha == 0 and not anchor then
         HideLabel(false)
         return
     end
 
-    local blend = Approach(rangeBlend, shownOutOfRange and 1 or 0, delta / 0.18)
+    local blend = Approach(rangeBlend, shownInRange == false and 1 or 0, delta / 0.18)
     if blend ~= rangeBlend then SetRangeBlend(blend) end
 
     AnimateCast(now, delta)
