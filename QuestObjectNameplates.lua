@@ -42,8 +42,7 @@ local function GetProgress(id, objective)
     local hasCount = type(count) == "number" and type(total) == "number" and count >= 0 and total > 0
     -- Match Questie's correction for Forever objectives that report 1/1 before they are finished.
     if finished == false and count == 1 and total == 1 then count = 0 end
-    if finished == true or (hasCount and count >= total) then return true end
-    if hasCount then return false, ("%d/%d"):format(count, total) end
+    if hasCount then return finished == true or count >= total, count, total end
     return finished
 end
 
@@ -52,7 +51,7 @@ local function MatchObjective(objectID)
         and tooltips.lookupByKey["o_" .. objectID]
     if not records then return end
 
-    local known, matched, title, progress
+    local known, matched, title, matchedRecord, count, total
     for _, record in pairs(records) do
         local objective, id = record.objective, record.questId
         -- Questie also registers quest givers and synthetic objectives under object keys.
@@ -61,19 +60,19 @@ local function MatchObjective(objectID)
             known = true
             if ReadValue(questLog.IsOnQuest, id) == true
                 and ReadValue(questLog.IsFailed, id) ~= true and ReadValue(questLog.ReadyForTurnIn, id) ~= true then
-                local finished, count = GetProgress(id, objective)
+                local finished, fulfilled, required = GetProgress(id, objective)
                 if finished ~= true then
                     if matched then return true, true end
                     matched = true
                     if finished == false then
                         title = PublicText(ReadValue(questLog.GetTitleForQuestID, id))
-                        progress = title and count
+                        matchedRecord, count, total = record, fulfilled, required
                     end
                 end
             end
         end
     end
-    return known, matched, title, progress
+    return known, matched, title, matchedRecord, count, total
 end
 
 local driver = CreateFrame("Frame")
@@ -83,9 +82,21 @@ label:SetFrameStrata("MEDIUM")
 label:EnableMouse(false)
 label:Hide()
 
+local texture = "Interface\\AddOns\\QuestieControllerDetails\\Media\\QuestObjectPlate.tga"
 local background = label:CreateTexture(nil, "BACKGROUND")
-background:SetAllPoints()
-background:SetColorTexture(0.06, 0.045, 0.025, 0.88)
+background:SetTexture(texture)
+background:SetTexCoord(0, 1, 0, 0.5)
+background:SetPoint("TOPLEFT", -24, 13)
+background:SetPoint("BOTTOMRIGHT", 24, -13)
+background:SetVertexColor(0.07, 0.055, 0.035, 0.94)
+
+local glow = label:CreateTexture(nil, "ARTWORK")
+glow:SetTexture(texture)
+glow:SetTexCoord(0, 1, 0.5, 1)
+glow:SetPoint("TOPLEFT", -22, 10)
+glow:SetPoint("BOTTOMRIGHT", 22, -24)
+glow:SetVertexColor(1, 0.68, 0.30)
+glow:SetAlpha(0)
 
 local objectText = label:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 objectText:SetPoint("TOP", 0, -4)
@@ -94,21 +105,54 @@ local questText = label:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall
 questText:SetPoint("TOP", objectText, "BOTTOM", 0, -2)
 questText:SetWordWrap(false)
 
-local anchor, anchorToken, shownName, shownDetails, pendingGUID
-local function HideLabel()
-    if not anchor then return end
-    label:Hide()
+local bar = CreateFrame("StatusBar", nil, label)
+bar:EnableMouse(false)
+bar:SetPoint("BOTTOM", 0, 4)
+bar:SetHeight(3)
+bar:SetMinMaxValues(0, 1)
+bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
+bar:GetStatusBarTexture():SetGradient("HORIZONTAL", CreateColor(0.68, 0.35, 0.10), CreateColor(1, 0.81, 0.45))
+bar:SetAlpha(0)
+local track = bar:CreateTexture(nil, "BACKGROUND")
+track:SetAllPoints()
+track:SetColorTexture(0.92, 0.78, 0.53, 0.23)
+
+local anchor, anchorToken, pendingGUID, removedPlate, removedToken
+local shownGUID, shownName, shownDetails, shownObjective, shownCount, shownOutOfRange
+local lastX, lastY
+local alpha, barAlpha, glowAlpha = 0, 0, 0
+local interaction, sentCast, recentCast, activeCast, pulseAt
+local castWindow = 0.4
+
+local function HideLabel(fade)
+    if fade and not anchor then return end
+    anchor, anchorToken, sentCast, recentCast, activeCast = nil, nil, nil, nil, nil
     label:ClearAllPoints()
-    anchor, anchorToken = nil, nil
+    if fade and alpha > 0 and lastX and lastY then
+        -- Nameplate frames can disappear or be recycled. Finish the fade at the last screen position.
+        label:SetPoint("CENTER", UIParent, "BOTTOMLEFT", lastX, lastY)
+    else
+        label:Hide()
+        alpha, barAlpha, glowAlpha = 0, 0, 0
+        label:SetAlpha(0)
+        bar:SetAlpha(0)
+        glow:SetAlpha(0)
+        shownGUID, interaction, pulseAt = nil, nil, nil
+    end
+    lastX, lastY = nil, nil
 end
 
-local function ShowLabel(plate, token, name, details)
+local function ShowLabel(plate, token, guid, name, details, record, count, outOfRange)
+    if (anchor or label:IsShown()) and (shownGUID ~= guid or (not guid and (anchor ~= plate or name ~= shownName))) then
+        HideLabel(false)
+    end
     if anchor ~= plate then
-        HideLabel()
+        label:ClearAllPoints()
         if not pcall(label.SetPoint, label, "BOTTOM", plate, "TOP", 0, 5) then return end
         anchor = plate
+        lastX, lastY = nil, nil
     end
-    anchorToken = token
+    anchorToken, shownGUID, shownObjective, shownCount = token, guid, record, count
     if name ~= shownName or details ~= shownDetails then
         objectText:SetText(name)
         questText:SetText(details)
@@ -117,14 +161,28 @@ local function ShowLabel(plate, token, name, details)
             details and questText:GetUnboundedStringWidth() or 0)) + 2)
         objectText:SetWidth(width)
         questText:SetWidth(width)
-        label:SetSize(width + 14, details and 34 or 20)
+        label:SetSize(width + 20, details and 41 or 27)
+        bar:SetWidth(math.max(26, math.min(154, width)))
         shownName, shownDetails = name, details
     end
-    if not label:IsShown() then label:Show() end
+    if outOfRange ~= shownOutOfRange then
+        if outOfRange then
+            objectText:SetTextColor(0.76, 0.77, 0.73)
+            questText:SetTextColor(0.84, 0.85, 0.80)
+        else
+            objectText:SetTextColor(1, 0.85, 0.52)
+            questText:SetTextColor(1, 0.95, 0.86)
+        end
+        shownOutOfRange = outOfRange
+    end
+    if not label:IsShown() then
+        label:SetAlpha(0)
+        label:Show()
+    end
     return true
 end
 
-local function UpdateLabel()
+local function GetObjectTarget()
     -- A reported loss can arrive while the unit token still resolves to the previous target.
     if pendingGUID == false then return end
     local guid = PublicText(ReadValue(UnitGUID, unit))
@@ -133,22 +191,185 @@ local function UpdateLabel()
     local plate = ReadValue(getPlate, unit)
     if not (IsPublicTable(plate) and not plate:IsForbidden() and ReadValue(plate.IsVisible, plate) == true) then return end
     local token = PublicText(PublicValue(plate.namePlateUnitToken))
+    if plate == removedPlate and (not token or token == removedToken) then return end
     local plateGUID = token and token ~= unit and PublicText(ReadValue(UnitGUID, token))
     if guid and plateGUID and plateGUID ~= guid then return end
     guid = guid or plateGUID
     if pendingGUID and guid and pendingGUID ~= guid then return end
     local objectID = guid and tonumber(guid:match("^GameObject%-%d+%-%d+%-%d+%-%d+%-(%d+)%-"))
     if not objectID and (guid or ReadValue(UnitIsGameObject, unit) ~= true) then return end
+    return plate, token, guid, objectID
+end
+
+local function UpdateLabel()
+    local plate, token, guid, objectID = GetObjectTarget()
+    if not plate then return end
     if guid then pendingGUID = nil end
 
-    local known, matched, title, progress = MatchObjective(objectID)
+    local known, matched, title, record, count, total = MatchObjective(objectID)
     if not matched and (known or ReadValue(questLog.UnitIsRelatedToActiveQuest, unit) ~= true) then return end
     local name = PublicText(ReadValue(UnitName, unit))
         or (objectID and addon.IsQuestieReady() and PublicText(ReadValue(questDB.QueryObjectSingle, objectID, "name")))
     if not name then return end
 
-    local details = title and (progress and (title .. "  ·  " .. progress) or title)
-    return ShowLabel(plate, token, name, details)
+    local details = title and (count and ("%s  ·  %d/%d"):format(title, count, total) or title)
+    local outOfRange = ReadValue(UnitIsInInteractRange, unit) == false
+    return ShowLabel(plate, token, guid, name, details, record, count, outOfRange)
+end
+
+local function HasCurrentObject()
+    if not (anchor and shownGUID) then return false end
+    local plate, _, guid = GetObjectTarget()
+    return plate == anchor and guid == shownGUID
+end
+
+local function RememberInteraction(now)
+    interaction = {guid = shownGUID, at = now, expires = now + 2, record = shownObjective, count = shownCount}
+end
+
+local function CheckPickup(now)
+    if not interaction then return end
+    if now > interaction.expires then
+        interaction = nil
+        return
+    end
+    local record = interaction.record
+    if record and interaction.count and ReadValue(questLog.IsOnQuest, record.questId) == true then
+        local _, count = GetProgress(record.questId, record.objective)
+        if count and count > interaction.count then
+            pulseAt, interaction = now, nil
+        end
+    end
+end
+
+local function RefreshCast(now)
+    local cast = activeCast
+    if not cast then return end
+    local ok, _, _, _, startMS, endMS, _, field7, field8, _, field10, field11 = pcall(cast.reader, "player")
+    if ok then
+        startMS, endMS = PublicValue(startMS), PublicValue(endMS)
+        local barID
+        if cast.channel then barID = PublicValue(field11) else barID = PublicValue(field10) end
+        local matches
+        if cast.barID ~= nil and barID ~= nil then
+            matches = cast.barID == barID
+        elseif cast.channel then
+            matches = cast.spellID ~= nil and cast.spellID == PublicValue(field8)
+        else
+            matches = cast.guid ~= nil and cast.guid == PublicValue(field7)
+        end
+        if matches and type(startMS) == "number" and type(endMS) == "number" and endMS > startMS then
+            cast.startTime, cast.endTime = startMS / 1000, endMS / 1000
+            if cast.endTime > now then
+                if interaction and interaction.guid == cast.object then
+                    interaction.expires = cast.endTime + 2
+                end
+                return
+            end
+        end
+    end
+    cast.startTime, cast.endTime = nil, nil
+    -- The start event can precede the readable cast data by a frame.
+    if now - cast.at > castWindow then activeCast = nil end
+end
+
+local castStarts = {
+    UNIT_SPELLCAST_START = UnitCastingInfo,
+    UNIT_SPELLCAST_CHANNEL_START = UnitChannelInfo,
+}
+local castEnds = {
+    UNIT_SPELLCAST_STOP = true,
+    UNIT_SPELLCAST_CHANNEL_STOP = true,
+    UNIT_SPELLCAST_FAILED = true,
+    UNIT_SPELLCAST_FAILED_QUIET = true,
+    UNIT_SPELLCAST_INTERRUPTED = true,
+}
+
+local function TrackCast(cast)
+    if activeCast == cast then return end
+    if not interaction or interaction.guid ~= cast.object or interaction.cast
+        or math.abs(cast.at - interaction.at) > castWindow then
+        RememberInteraction(cast.at)
+    end
+    activeCast, interaction.cast = cast, cast
+end
+
+local function OnInteraction()
+    if not HasCurrentObject() then return end
+    local now = GetTime()
+    if not (activeCast and interaction and interaction.guid == shownGUID) then RememberInteraction(now) end
+    local cast = recentCast
+    if cast and cast.object == shownGUID and not cast.otherTarget and now - cast.at <= castWindow then
+        TrackCast(cast)
+    end
+end
+
+local function OnPlayerCast(event, first, second, third)
+    local now = GetTime()
+    if event == "UNIT_SPELLCAST_SENT" then
+        sentCast = nil
+        local target, guid = PublicText(PublicValue(first)), PublicText(PublicValue(second))
+        if target and guid and HasCurrentObject() then
+            sentCast = {guid = guid, object = shownGUID, at = now, matches = target == shownName}
+        end
+    elseif castStarts[event] then
+        recentCast = nil
+        if not HasCurrentObject() then return end
+        local guid, spellID, barID = PublicValue(first), PublicValue(second), PublicValue(third)
+        if not (guid or barID) then return end
+        local matched
+        if sentCast and sentCast.guid == guid and sentCast.object == shownGUID and now - sentCast.at <= castWindow then
+            matched = sentCast.matches
+        end
+        local cast = {guid = guid, spellID = spellID, barID = barID, at = now, object = shownGUID,
+            otherTarget = matched == false, reader = castStarts[event], channel = event == "UNIT_SPELLCAST_CHANNEL_START"}
+        recentCast = cast
+        if matched or (not cast.otherTarget and interaction and interaction.guid == shownGUID
+            and not interaction.cast and now - interaction.at <= castWindow) then
+            TrackCast(cast)
+        end
+    else
+        local guid = PublicValue(first)
+        if recentCast and (guid == nil or guid == recentCast.guid) then recentCast = nil end
+        if activeCast and (guid == nil or guid == activeCast.guid) then activeCast = nil end
+    end
+end
+
+local function Approach(value, goal, step)
+    if value < goal then return math.min(value + step, goal) end
+    return math.max(value - step, goal)
+end
+
+local function Animate(now, delta)
+    if not label:IsShown() then return end
+    if anchor then
+        local ok, x, y = pcall(label.GetCenter, label)
+        if ok then
+            x, y = PublicValue(x), PublicValue(y)
+            if type(x) == "number" and type(y) == "number" then lastX, lastY = x, y end
+        end
+    end
+
+    alpha = Approach(alpha, anchor and 1 or 0, delta / (anchor and 0.18 or 0.24))
+    label:SetAlpha(alpha)
+    if alpha == 0 and not anchor then
+        HideLabel(false)
+        return
+    end
+
+    local cast = activeCast
+    local casting = cast and cast.endTime and now < cast.endTime
+    if casting then
+        bar:SetValue(math.max(0, math.min(1, (now - cast.startTime) / (cast.endTime - cast.startTime))))
+    end
+    barAlpha = Approach(barAlpha, casting and 1 or 0, delta / (casting and 0.10 or 0.16))
+    bar:SetAlpha(barAlpha)
+
+    local pulse = pulseAt and math.max(0, 1 - (now - pulseAt) / 0.62) or 0
+    if pulse == 0 then pulseAt = nil end
+    local glowTarget = math.max(casting and 0.64 or 0, pulse * pulse * 0.88)
+    glowAlpha = Approach(glowAlpha, glowTarget, delta / (glowTarget > glowAlpha and 0.10 or 0.22))
+    glow:SetAlpha(glowAlpha)
 end
 
 -- A soft target can change before its plate exists. Keep checking while the label is visible
@@ -156,25 +377,30 @@ end
 local interval = 0.12
 local elapsed, retries = 0, 0
 driver:SetScript("OnUpdate", function(self, delta)
+    local now = GetTime()
     elapsed = elapsed + delta
-    if elapsed < interval then return end
-    elapsed = 0
-    if UpdateLabel() then
-        retries = 8
-    else
-        HideLabel()
-        retries = retries - 1
-        if retries <= 0 then
-            pendingGUID = nil
-            self:Hide()
+    if elapsed >= interval then
+        elapsed = 0
+        CheckPickup(now)
+        if UpdateLabel() then
+            retries = 8
+            RefreshCast(now)
+        else
+            HideLabel(true)
+            retries = retries - 1
         end
+    end
+    Animate(now, delta)
+    if retries <= 0 and not label:IsShown() then
+        pendingGUID = nil
+        self:Hide()
     end
 end)
 
 function addon.RefreshQuestObjectNameplate()
     local settings = QuestieControllerDetailsSettings
     if type(settings) == "table" and settings.showQuestObjectNameplates == false then
-        HideLabel()
+        HideLabel(false)
         pendingGUID = nil
         driver:Hide()
         return
@@ -190,7 +416,7 @@ local watchedCVars = {
     softtargeticoninteract = true,
     softtargeticongameobject = true,
 }
-driver:SetScript("OnEvent", function(_, event, token, newTarget)
+driver:SetScript("OnEvent", function(_, event, token, newTarget, arg3, arg4)
     if event == "CVAR_UPDATE" then
         local cvar = (PublicText(PublicValue(token)) or ""):lower()
         if not watchedCVars[cvar] then return end
@@ -204,19 +430,37 @@ driver:SetScript("OnEvent", function(_, event, token, newTarget)
             pendingGUID = false
         end
         elapsed = interval
-    elseif event == "NAME_PLATE_UNIT_ADDED" and not anchor then
+    elseif event == "NAME_PLATE_UNIT_ADDED" then
+        if removedToken and PublicValue(token) == removedToken then removedPlate, removedToken = nil, nil end
+        if not anchor then elapsed = interval end
+    elseif event == "PLAYER_SOFT_TARGET_INTERACTION" then
+        OnInteraction()
+        elapsed = interval
+    elseif event == "UNIT_SPELLCAST_SENT" or castStarts[event] or castEnds[event] then
+        if PublicValue(token) ~= "player" or not anchor then return end
+        OnPlayerCast(event, newTarget, arg3, arg4)
+        elapsed = interval
+    elseif event == "QUEST_LOG_UPDATE" then
         elapsed = interval
     elseif event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_REGEN_DISABLED" then
         pendingGUID = nil
+        elapsed = interval
     end
-    if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_REGEN_DISABLED"
-        or (event == "NAME_PLATE_UNIT_REMOVED" and anchorToken and PublicValue(token) == anchorToken) then
-        HideLabel()
+    if event == "PLAYER_ENTERING_WORLD" then
+        removedPlate, removedToken = nil, nil
+        HideLabel(false)
+    elseif event == "NAME_PLATE_UNIT_REMOVED" and anchorToken and PublicValue(token) == anchorToken then
+        removedPlate, removedToken = anchor, anchorToken
+        HideLabel(true)
+        elapsed = interval
     end
     addon.RefreshQuestObjectNameplate()
 end)
-for _, event in ipairs({"PLAYER_ENTERING_WORLD", "PLAYER_SOFT_INTERACT_CHANGED", "NAME_PLATE_UNIT_ADDED",
+for _, event in ipairs({"PLAYER_ENTERING_WORLD", "PLAYER_SOFT_INTERACT_CHANGED", "PLAYER_SOFT_TARGET_INTERACTION", "NAME_PLATE_UNIT_ADDED",
     "NAME_PLATE_UNIT_REMOVED", "QUEST_LOG_UPDATE", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "CVAR_UPDATE"}) do
     driver:RegisterEvent(event)
 end
+driver:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player")
+for event in pairs(castStarts) do driver:RegisterUnitEvent(event, "player") end
+for event in pairs(castEnds) do driver:RegisterUnitEvent(event, "player") end
 if Questie.API and Questie.API.RegisterOnReady then Questie.API.RegisterOnReady(addon.RefreshQuestObjectNameplate) end
