@@ -656,7 +656,8 @@ local function AddDungeonRunRows(list, combatSection, portraitColumns)
         list[index] = {
             key = "field:run:boss:" .. boss.key, text = boss.name, state = boss.state,
             bossDungeon = boss.dungeon, bossIndex = boss.bossIndex, firstBossIndex = boss.firstBossIndex,
-            portraitRow = portraitRow, displayID = boss.displayID, lootMembers = boss.lootMembers, rare = boss.rare,
+            portraitRow = portraitRow, displayID = boss.displayID, lootMembers = boss.lootMembers,
+            rare = boss.rare, optional = boss.optional,
         }
         if index - portraitRow.first + 1 == portraitColumns then portraitRow = nil end
     end
@@ -1087,7 +1088,8 @@ local function NewBossPortrait()
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:SetText(self.entry.text)
         local status = self.entry.state == "completed" and "Defeated" or "Not defeated"
-        GameTooltip:AddLine(self.entry.rare and ("Rare · " .. status) or status, unpack(colors.secondary))
+        local kind = self.entry.rare and "Rare" or self.entry.optional and "Optional"
+        GameTooltip:AddLine(kind and (kind .. " · " .. status) or status, unpack(colors.secondary))
         if not InCombatLockdown() then
             GameTooltip:AddLine(self.entry.bossIndex and "Click for loot" or "Click for bosses", 1, 1, 1)
         end
@@ -1125,7 +1127,7 @@ local function DrawBossPortrait(button, entry, column, y, combat)
     button.entry, button.y = entry, y
     button:SetPoint("TOPLEFT", portraitInset + column * portraitStep, -y)
     local defeated = entry.state == "completed"
-    if entry.rare then
+    if entry.rare or entry.optional then
         button.rim:SetVertexColor(0.66, 0.47, 0.85)
         button.selectionFill:SetVertexColor(0.90, 0.74, 1)
     else
@@ -1179,7 +1181,7 @@ end
 
 local visibleFields = {"key", "text", "depth", "count", "heading", "expandable", "isCollapsed", "state",
     "chain", "stepProgress", "hasCompleted", "showCompleted", "combatCollapsed",
-    "itemID", "itemLink", "itemTexture", "itemCharges", "displayID", "rare"}
+    "itemID", "itemLink", "itemTexture", "itemCharges", "displayID", "rare", "optional"}
 local function SameObjectives(currentObjectives, previousObjectives)
     if currentObjectives == previousObjectives then return true end
     if not (currentObjectives and previousObjectives) or #currentObjectives ~= #previousObjectives then return false end

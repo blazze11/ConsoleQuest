@@ -1752,7 +1752,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Ezra Grimm", level = "61", tag = "Optional", displayID = 10475,
+            name = "Ezra Grimm", level = "61", tag = "Optional", displayID = 10475, trackInRun = true,
             loot = {
                 276396, 276395, 276394, 13172, 273129, 273117,
             },

@@ -41,7 +41,7 @@ local function GetEncounterRoster(area)
     for index, boss in ipairs(addon.ForeverDungeonLoot[area.id] or {}) do
         if group and boss.name == group.name then
             combinedEntry.bossIndex = index
-        elseif boss.tag ~= "Optional" and (not boss.faction or boss.faction == faction)
+        elseif (boss.tag ~= "Optional" or boss.trackInRun) and (not boss.faction or boss.faction == faction)
             and not (omitted[area.id] and omitted[area.id][boss.name]) then
             local key = area.id .. ":" .. boss.name
             local ids = metadata[boss.name] or {}
@@ -53,7 +53,8 @@ local function GetEncounterRoster(area)
                 end
                 combinedEntry.members[#combinedEntry.members + 1] = record
             else
-                local entry = {name = boss.name, members = {record}, rare = boss.tag == "Rare", bossIndex = index}
+                local entry = {name = boss.name, members = {record}, bossIndex = index,
+                    rare = boss.tag == "Rare", optional = boss.tag == "Optional"}
                 if ids.members then
                     entry.previousKey, entry.members = key, {}
                     for _, part in ipairs(ids.members) do
@@ -138,12 +139,12 @@ function addon.GetFieldDungeonRun(showRows)
     local view, areas, displayArea = GetRunView()
     if not view then return end
     local bosses, defeated, count = showRows and {}, 0, 0
-    for _, rare in ipairs(showRows and {false, true} or {false}) do
+    for _, extra in ipairs(showRows and {false, true} or {false}) do
         for _, area in ipairs(areas) do
             for _, entry in ipairs(GetEncounterRoster(area)) do
-                if (entry.rare == true) == rare then
+                if (entry.rare == true or entry.optional == true) == extra then
                     local done = IsDefeated(entry, view.kills)
-                    if not rare then
+                    if not extra then
                         count = count + 1
                         if done then defeated = defeated + 1 end
                     end
@@ -154,7 +155,7 @@ function addon.GetFieldDungeonRun(showRows)
                             dungeon = area, bossIndex = entry.bossIndex, firstBossIndex = entry.firstBossIndex,
                             displayID = portrait and portrait.displayID,
                             lootMembers = not entry.bossIndex and entry.members or nil,
-                            state = done and "completed" or "active", rare = rare,
+                            state = done and "completed" or "active", rare = entry.rare == true, optional = entry.optional,
                         }
                     end
                 end
