@@ -104,13 +104,23 @@ underlineGlow:SetPoint("BOTTOMLEFT", underline, "BOTTOMLEFT")
 underlineGlow:SetPoint("BOTTOMRIGHT", underline, "BOTTOMRIGHT")
 underlineGlow:SetHeight(17)
 
-local glow = label:CreateTexture(nil, "ARTWORK", nil, 1)
-glow:SetTexture(texture)
-glow:SetTexCoord(0, 1, 0.5, 1)
-glow:SetPoint("TOPLEFT", underline, "TOPLEFT", -8, 17)
-glow:SetPoint("BOTTOMRIGHT", underline, "BOTTOMRIGHT", 8, -8)
-glow:SetVertexColor(1, 0.68, 0.30)
-glow:SetAlpha(0)
+local castFill = label:CreateTexture(nil, "ARTWORK")
+castFill:SetTexture(texture)
+castFill:SetPoint("BOTTOMLEFT", underline, "BOTTOMLEFT")
+castFill:SetHeight(17)
+castFill:Hide()
+
+local castEdge = label:CreateTexture(nil, "ARTWORK")
+castEdge:SetTexture(texture)
+castEdge:SetHeight(17)
+castEdge:Hide()
+
+local pickupGlow = label:CreateTexture(nil, "ARTWORK", nil, 1)
+pickupGlow:SetTexture(texture)
+pickupGlow:SetTexCoord(0, 1, 0.5, 1)
+pickupGlow:SetPoint("TOPLEFT", underline, "TOPLEFT", -8, 17)
+pickupGlow:SetPoint("BOTTOMRIGHT", underline, "BOTTOMRIGHT", 8, -8)
+pickupGlow:SetAlpha(0)
 
 local questText = label:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 local questFont, _, questFlags = questText:GetFont()
@@ -119,29 +129,66 @@ questText:SetPoint("TOP", underline, "BOTTOM", 0, -3)
 questText:SetWordWrap(false)
 questText:SetTextColor(0.933, 0.933, 0.933)
 
-local bar = CreateFrame("StatusBar", nil, label)
-bar:EnableMouse(false)
-bar:SetPoint("BOTTOM", 0, 15)
-bar:SetHeight(5)
-bar:SetMinMaxValues(0, 1)
-bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
-bar:GetStatusBarTexture():SetGradient("HORIZONTAL", CreateColor(0.68, 0.35, 0.10), CreateColor(1, 0.81, 0.45))
-bar:SetAlpha(0)
-local track = bar:CreateTexture(nil, "BACKGROUND")
-track:SetAllPoints()
-track:SetColorTexture(0.92, 0.78, 0.53, 0.23)
-local timer = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-timer:SetPoint("TOP", bar, "BOTTOM", 0, -3)
-timer:SetTextColor(1, 0.86, 0.61)
+local timer = label:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+timer:SetPoint("BOTTOM", 0, 6)
+timer:SetTextColor(0.91, 0.82, 0.71)
+timer:SetAlpha(0)
 
 local anchor, anchorToken, pendingGUID, removedPlate, removedToken
 local shownGUID, shownName, shownDetails, shownObjective, shownCount, shownOutOfRange
 local lastX, lastY
 local enabled = true
-local alpha, barAlpha, glowAlpha = 0, 0, 0
-local shownTenths
+local alpha, castAlpha, pickupAlpha = 0, 0, 0
+local shownTenths, underlineWidth, rangeBlend
 local interaction, sentCast, recentCast, activeCast, pulseAt
 local castWindow = 0.4
+
+local function SetCastAlpha(value)
+    castAlpha = value
+    castFill:SetAlpha(value)
+    castEdge:SetAlpha(value)
+    timer:SetAlpha(value)
+end
+
+local function SetCastProgress(progress)
+    local width = underlineWidth * progress
+    local solid = math.max(0, width - 14)
+    local split = solid / underlineWidth
+    -- Crop both pieces of the same feathered glow. The last few units fade at the leading edge.
+    castFill:SetShown(solid > 0)
+    if solid > 0 then
+        castFill:SetWidth(solid)
+        castFill:SetTexCoord(0, split, 0, 0.25)
+    end
+    castEdge:SetShown(width > 0)
+    if width > 0 then
+        castEdge:SetPoint("BOTTOMLEFT", underline, "BOTTOMLEFT", solid, 0)
+        castEdge:SetWidth(width - solid)
+        castEdge:SetTexCoord(split, progress, 0, 0.25)
+    end
+end
+
+local function Mix(start, finish, blend)
+    return start + (finish - start) * blend
+end
+
+local function SetRangeBlend(blend)
+    rangeBlend = blend
+    local textAlpha = Mix(1, 0.55, blend)
+    objectText:SetAlpha(textAlpha)
+    questText:SetAlpha(textAlpha)
+
+    underline:SetVertexColor(Mix(0.31, 0.50, blend), Mix(0.23, 0.50, blend), Mix(0.13, 0.50, blend),
+        Mix(0.95, 0.48, blend))
+    underlineGlow:SetVertexColor(Mix(0.34, 0.32, blend), Mix(0.21, 0.32, blend), Mix(0.10, 0.32, blend),
+        Mix(0.52, 0.18, blend))
+
+    local r, g, b = Mix(0.74, 0.61, blend), Mix(0.56, 0.61, blend), Mix(0.38, 0.61, blend)
+    local opacity = Mix(0.85, 0.52, blend)
+    castFill:SetVertexColor(r, g, b, opacity)
+    castEdge:SetGradient("HORIZONTAL", CreateColor(r, g, b, opacity), CreateColor(r, g, b, 0))
+    pickupGlow:SetVertexColor(r, g, b)
+end
 
 local function HideLabel(fade)
     if fade and not anchor then return end
@@ -157,10 +204,10 @@ local function HideLabel(fade)
     if not frozen then
         label:Hide()
         label:ClearAllPoints()
-        alpha, barAlpha, glowAlpha = 0, 0, 0
+        alpha, pickupAlpha = 0, 0
         label:SetAlpha(0)
-        bar:SetAlpha(0)
-        glow:SetAlpha(0)
+        SetCastAlpha(0)
+        pickupGlow:SetAlpha(0)
         shownGUID, pulseAt = nil, nil
     end
     anchor, anchorToken, sentCast, recentCast = nil, nil, nil, nil
@@ -190,25 +237,13 @@ local function ShowLabel(plate, token, guid, name, details, record, count, outOf
         objectText:SetWidth(width)
         questText:SetWidth(width)
         label:SetSize(math.max(148, width + 22), details and 61 or 47)
-        local barWidth = math.max(128, math.min(232, width + 18))
-        bar:SetWidth(barWidth)
-        underline:SetWidth(barWidth + 16)
+        underlineWidth = math.max(144, math.min(248, width + 34))
+        underline:SetWidth(underlineWidth)
         shownName, shownDetails = name, details
     end
-    if outOfRange ~= shownOutOfRange then
-        local textAlpha = outOfRange and 0.55 or 1
-        objectText:SetAlpha(textAlpha)
-        questText:SetAlpha(textAlpha)
-        if outOfRange then
-            underline:SetVertexColor(0.50, 0.50, 0.50, 0.48)
-            underlineGlow:SetVertexColor(0.32, 0.32, 0.32, 0.18)
-        else
-            underline:SetVertexColor(0.72, 0.40, 0.14, 0.85)
-            underlineGlow:SetVertexColor(0.62, 0.32, 0.10, 0.30)
-        end
-        shownOutOfRange = outOfRange
-    end
+    shownOutOfRange = outOfRange
     if not label:IsShown() then
+        SetRangeBlend(outOfRange and 1 or 0)
         label:SetAlpha(0)
         label:Show()
     end
@@ -399,24 +434,27 @@ local function Animate(now, delta)
         return
     end
 
+    local blend = Approach(rangeBlend, shownOutOfRange and 1 or 0, delta / 0.18)
+    if blend ~= rangeBlend then SetRangeBlend(blend) end
+
     local cast = activeCast
     local casting = anchor and cast and cast.object == shownGUID and cast.endTime and now < cast.endTime
     if casting then
-        bar:SetValue(math.max(0, math.min(1, (now - cast.startTime) / (cast.endTime - cast.startTime))))
+        SetCastProgress(math.max(0, math.min(1, (now - cast.startTime) / (cast.endTime - cast.startTime))))
         local tenths = math.ceil((cast.endTime - now) * 10)
         if tenths ~= shownTenths then
             timer:SetText(("%.1fs"):format(tenths / 10))
             shownTenths = tenths
         end
     end
-    barAlpha = Approach(barAlpha, casting and 1 or 0, delta / (casting and 0.10 or 0.16))
-    bar:SetAlpha(barAlpha)
+    local nextCastAlpha = Approach(castAlpha, casting and 1 or 0, delta / (casting and 0.10 or 0.16))
+    if nextCastAlpha ~= castAlpha then SetCastAlpha(nextCastAlpha) end
 
     local pulse = pulseAt and math.max(0, 1 - (now - pulseAt) / 0.62) or 0
     if pulse == 0 then pulseAt = nil end
-    local glowTarget = math.max(casting and 0.28 or 0, pulse * pulse * 0.60)
-    glowAlpha = Approach(glowAlpha, glowTarget, delta / (glowTarget > glowAlpha and 0.10 or 0.22))
-    glow:SetAlpha(glowAlpha)
+    local pickupTarget = pulse * pulse * 0.60
+    pickupAlpha = Approach(pickupAlpha, pickupTarget, delta / (pickupTarget > pickupAlpha and 0.10 or 0.22))
+    pickupGlow:SetAlpha(pickupAlpha)
 end
 
 -- A soft target can change before its plate exists. Keep checking while the label is visible
