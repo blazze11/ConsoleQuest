@@ -293,6 +293,7 @@ local categories = {
         {"Waypoint provider", icon = "waypoint", action = "Next provider", group = "Waypoints",
             value = function() return addon.AdjustWaypointProvider() end,
             adjust = function(direction) addon.AdjustWaypointProvider(direction) end},
+        {"Quest object nameplates", "objectplates", "showQuestObjectNameplates", icon = "focus", group = "World"},
     }},
     {title = "XP Tracker", icon = "watch", choices = xpOptions},
 }
@@ -1317,7 +1318,9 @@ local canAutoFocus = questCache and questCache.CheckForChanges and questCache.qu
 GetSettingValue = function(key)
     if key == "autoFocusOnProgress" and not canAutoFocus then return end
     if key == "skipObjectives" and not addon.ApplyObjectiveFilter then return end
-    if xpDefaultsOn[key] or key == "trackCurrentDungeonQuests" or key == "showDungeonRun" then
+    if key == "showQuestObjectNameplates" and not addon.RefreshQuestObjectNameplate then return end
+    if xpDefaultsOn[key] or key == "trackCurrentDungeonQuests" or key == "showDungeonRun"
+        or key == "showQuestObjectNameplates" then
         return GetJournalSettings()[key] ~= false
     end
     return GetJournalSettings()[key] == true
@@ -2801,7 +2804,7 @@ ApplyTrackerSetting = function(command, report)
     local xpOption = xpCommands[command]
     if not xpOption and command ~= "autofocus" and command ~= "autocollapse"
         and command ~= "autodungeon" and command ~= "hidecompleted"
-        and command ~= "trackdungeon" and command ~= "runtracker" and command ~= "skipobjectives"
+        and command ~= "trackdungeon" and command ~= "runtracker" and command ~= "skipobjectives" and command ~= "objectplates"
         and command ~= "resume" and command ~= "reset"
         and command ~= "trackerbackground" and command ~= "trackerborder" then return end
     if InCombatLockdown() then return true end
@@ -2860,6 +2863,11 @@ ApplyTrackerSetting = function(command, report)
         settings.skipObjectives = settings.skipObjectives ~= true
         addon.ApplyObjectiveFilter()
         message = "Skip Questie objectives " .. (settings.skipObjectives and "enabled." or "disabled.")
+    elseif command == "objectplates" then
+        if not addon.RefreshQuestObjectNameplate then return true end
+        settings.showQuestObjectNameplates = settings.showQuestObjectNameplates == false
+        addon.RefreshQuestObjectNameplate()
+        message = "Quest object nameplates " .. (settings.showQuestObjectNameplates and "enabled." or "disabled.")
     elseif command == "resume" then
         settings.resumeAfterCombat = not settings.resumeAfterCombat
         if not settings.resumeAfterCombat then CancelResume() end

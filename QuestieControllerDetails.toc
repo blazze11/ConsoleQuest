@@ -26,6 +26,7 @@ DungeonTracking.lua
 DungeonRunLoot.lua
 DungeonRun.lua
 QuestTooltips.lua
+QuestObjectNameplates.lua
 QuestSharing.lua
 TrackerControls.lua
 WorldMapQuestControls.lua
