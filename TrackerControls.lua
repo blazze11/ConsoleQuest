@@ -12,6 +12,7 @@ local trackerMenu = QuestieLoader:ImportModule("TrackerMenu")
 local questiePopup = QuestieLoader:ImportModule("QuestiePopup")
 local trackerData = QuestieLoader:ImportModule("TrackerData")
 local questDB = QuestieLoader:ImportModule("QuestieDB")
+local questLib = QuestieLoader:ImportModule("QuestieLib")
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
 local compat = QuestieLoader:ImportModule("QuestieCompat")
 local mapEligibility = QuestieLoader:ImportModule("TrackerMapEligibility")
@@ -1815,7 +1816,9 @@ end
 local function LayoutQuestActions(self)
     local preview, needsRewardData = {}
     if self.pinEntry then
-        preview[1], preview[2], preview[3], needsRewardData = addon.GetMapQuestPreview(self.questId, self.pinEntry.waypoint)
+        preview[1], preview[2], preview[3], needsRewardData =
+            addon.GetMapQuestPreview(self.questId, self.pinEntry.waypoint, self.loadedObjectives)
+        if preview[2] == "" and self.loadingObjectives then preview[2] = "Loading objectives…" end
     end
     local heights, fixedPreviewHeight = {}, 0
     for i, line in ipairs(self.preview) do
@@ -1866,6 +1869,11 @@ local function LayoutQuestActions(self)
     return needsRewardData
 end
 
+local function ClearQuestActionObjectives(self)
+    if self.objectiveLoad then self.objectiveLoad:Cancel() end
+    self.objectiveLoad, self.loadedObjectives, self.loadingObjectives = nil, nil, nil
+end
+
 local function ShowQuestActions(entry, options, fromMap, closePanel)
     if #options == 0 then return end
     FinishDrag()
@@ -1903,6 +1911,7 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
         end)
         questActions:SetScript("OnHide", function(self)
             self:UnregisterEvent("QUEST_DATA_LOAD_RESULT")
+            ClearQuestActionObjectives(self)
             self.pinEntry = nil
         end)
         questActions.description = questActions:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
@@ -1922,7 +1931,9 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
     questActions.fromMap = fromMap
     questActions.closePanel = closePanel
     questActions.options = options
+    ClearQuestActionObjectives(questActions)
     questActions.pinEntry = entry.fromPin and entry or nil
+    questActions.loadingObjectives = entry.fromPin and questLib.ContinueOnQuestObjectivesLoad ~= nil
     questActions.nameText:SetText(entry.text)
     questActions.footerHeight = questActions.footer:SetPrompts({
         {"DIRPADVERTICAL", "↑↓", "Select"},
@@ -1958,6 +1969,15 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
     if details:IsShown() then details:Suspend() end
     chrome:Hide()
     questActions:Show()
+    if questActions.loadingObjectives then
+        local function FinishObjectiveLoad(objectives)
+            if questActions.pinEntry ~= entry then return end
+            questActions.objectiveLoad, questActions.loadingObjectives = nil, nil
+            questActions.loadedObjectives = objectives
+            LayoutQuestActions(questActions)
+        end
+        questActions.objectiveLoad = questLib.ContinueOnQuestObjectivesLoad(entry.id, FinishObjectiveLoad, FinishObjectiveLoad)
+    end
     if needsRewardData and C_QuestLog and C_QuestLog.RequestLoadQuestByID then
         questActions:RegisterEvent("QUEST_DATA_LOAD_RESULT")
         if not pcall(C_QuestLog.RequestLoadQuestByID, entry.id) then

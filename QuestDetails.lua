@@ -275,7 +275,20 @@ local function Rewards(id, loaded)
     return summary, fixed, choices
 end
 
-function addon.GetMapQuestPreview(id, waypoint)
+local function LoadedMapObjectiveLines(rows)
+    if not rows then return end
+    local indices = {}
+    for index, row in pairs(rows) do
+        if HasObjectiveText(row.text, row.type) then indices[#indices + 1] = index end
+    end
+    if #indices == 0 then return end
+    table.sort(indices)
+    local lines = {}
+    for _, index in ipairs(indices) do lines[#lines + 1] = rows[index].text end
+    return lines
+end
+
+function addon.GetMapQuestPreview(id, waypoint, loadedObjectives)
     local quest = trackerData.GetQuest(id)
     local map = waypoint and C_Map and ReadAPIResult(C_Map.GetMapInfo, waypoint.mapID)
     local zoneName = (type(map) == "table" and map.name) or ZoneName(id, quest)
@@ -292,9 +305,13 @@ function addon.GetMapQuestPreview(id, waypoint)
     end
     if type(minimum) == "number" and minimum > 0 then facts[#facts + 1] = "Requires level " .. minimum end
 
-    local objectives, rows, textKey = ObjectiveLines(id, quest, ObjectiveText)
-    if rows and #objectives < #rows then
-        objectives = RestoreMapObjectiveNames(id, objectives, rows, textKey) or objectives
+    local objectives = LoadedMapObjectiveLines(loadedObjectives)
+    if not objectives then
+        local rows, textKey
+        objectives, rows, textKey = ObjectiveLines(id, quest, ObjectiveText)
+        if rows and #objectives < #rows then
+            objectives = RestoreMapObjectiveNames(id, objectives, rows, textKey) or objectives
+        end
     end
     if #objectives == 0 and override and override.objectiveNote then objectives[1] = override.objectiveNote end
     local loaded = ReadAPIResult(rewardDataAvailable, id) == true
