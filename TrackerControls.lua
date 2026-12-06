@@ -1678,11 +1678,11 @@ local function CloseForCombat()
     end
 end
 
-local function CloseQuestActions()
+local function CloseQuestActions(keepPanel)
     if questActions and questActions:IsShown() then
         questActions.pressed = nil
         questActions:Hide()
-        if panel:IsShown() and questActions.fromMap then
+        if panel:IsShown() and questActions.fromMap and not keepPanel then
             panel:Hide()
         elseif panel:IsShown() and details.suspended then
             details:Resume()
@@ -1697,15 +1697,6 @@ local function DismissQuestActions()
         panel:Hide()
     else
         CloseQuestActions()
-    end
-end
-
-local function LinkQuestToChat(quest)
-    local link = trackerData.GetQuestLink(quest)
-    if ChatEdit_GetActiveWindow() then
-        ChatEdit_InsertLink(link)
-    else
-        ChatFrame_OpenChat(link)
     end
 end
 
@@ -1728,88 +1719,38 @@ local function AddWowheadAction(options, id)
     end
 end
 
-local function GetQuestActions(quest)
-    local options = {}
-    local capabilities = mapEligibility.GetCapabilities(quest)
-    local original = capabilities.quest
-    local _, mappedQuest, _, turnIn = QuestMapDestination(quest.Id)
-    local function Add(builder, subject, icon, description, leaveTracker, label)
-        local first = #options + 1
-        trackerMenu[builder](options, subject)
-        for i = first, #options do
-            local option = options[i]
-            option.icon = icon
-            option.description = description
-            option.leaveTracker = leaveTracker
-            if label then option.text = label end
-        end
+local function AddQuestieAction(options, builder, quest, label, icon, description, leaveTracker)
+    if not trackerMenu[builder] then return end
+    local first = #options + 1
+    trackerMenu[builder](options, quest)
+    for i = first, #options do
+        local option = options[i]
+        option.text, option.icon, option.description, option.leaveTracker = label, icon, description, leaveTracker
     end
+end
 
-    if turnIn then
+local function AddQuestLinkActions(options, quest)
+    if not (C_ChatInfo and C_ChatInfo.SendChatMessage) then return end
+    local link = C_QuestLog and C_QuestLog.GetQuestLink and C_QuestLog.GetQuestLink(quest.Id)
+    local isHyperlink = not (issecretvalue and issecretvalue(link)) and type(link) == "string"
+        and link:find("|Hquest:", 1, true) ~= nil
+    if not isHyperlink then link = trackerData.GetQuestLink and trackerData.GetQuestLink(quest) end
+    if (issecretvalue and issecretvalue(link)) or type(link) ~= "string" or link == "" then return end
+    local labelPrefix = isHyperlink and "Post Quest Link in " or "Post Quest Reference in "
+    local content = isHyperlink and "quest link" or "quest name and ID"
+    local function Add(channel, label, description)
         options[#options + 1] = {
-            text = "Show Turn-in on Map",
-            icon = "turnIn",
-            func = function() QuestieControllerDetails_ShowQuestOnMap(quest.Id) end,
-        }
-    elseif mappedQuest then
-        if capabilities.canShowFinisher then
-            Add("addShowFinisherOnMapOption", original, "turnIn", nil, true, "Show Turn-in on Map")
-        elseif next(capabilities.objectives) then
-            Add("addShowQuestObjectivesOnMapOption", original, "dungeon", nil, true, "Show Questie Objectives on Map")
-        end
-    end
-    if original and (capabilities.canFocusQuest or original.HideIcons) then
-        local showing = original.HideIcons
-        Add("addShowHideQuestsOption", original, showing and "focus" or "conceal",
-            nil, nil, showing and "Show Quest Map Icons" or "Hide Quest Map Icons")
-    end
-    if not IsNativeGamepadUI() then
-        Add("addShowInQuestLogOption", quest, "journal", nil, true)
-    end
-    options[#options + 1] = {
-        text = "Draft Quest Link in Chat",
-        description = "Put the quest link in the chat input for you to edit and send.",
-        icon = "note",
-        leaveTracker = true,
-        func = function() LinkQuestToChat(quest) end,
-    }
-    if C_ChatInfo and C_ChatInfo.SendChatMessage then
-        local function AddSendAction(channel, text, description)
-            options[#options + 1] = {
-                text = text,
-                description = description,
-                icon = "send",
-                func = function()
-                    if channel == "SAY" or channel == GroupChatDestination() then
-                        C_ChatInfo.SendChatMessage(trackerData.GetQuestLink(quest), channel)
-                    end
-                end,
-            }
-        end
-        local channel, label = GroupChatDestination()
-        if channel then
-            AddSendAction(channel, "Send Quest Link to " .. label, "Post the quest link immediately in your group's chat.")
-        end
-        AddSendAction("SAY", "Send Quest Link in /say", "Post the quest link immediately to nearby players in /say.")
-    end
-    AddWowheadAction(options, quest.Id)
-    local tracked = addon.IsControllerQuestTracked(quest.Id)
-    options[#options + 1] = {
-        text = tracked and "Hide Quest from Tracker" or "Show Quest in Tracker",
-        description = tracked and "The quest stays in your quest log." or nil,
-        icon = tracked and "conceal" or "focus",
-        func = function() ChangeVisibility(quest.Id) end,
-    }
-    if addon.CanShareQuest and addon.CanShareQuest(quest.Id) then
-        options[#options + 1] = {
-            text = "Share Quest with Party",
-            description = "Offer this quest to party members who can accept it.",
-            icon = "share",
-            func = function() addon.ShareQuests({quest.Id}) end,
+            text = labelPrefix .. label,
+            description = description,
+            icon = "send",
+            func = function()
+                if channel == "SAY" or channel == GroupChatDestination() then C_ChatInfo.SendChatMessage(link, channel) end
+            end,
         }
     end
-    Add("addAbandonedQuest", quest, "abandon", "Ask for confirmation before removing the quest from your log.", true)
-    return options
+    local channel, label = GroupChatDestination()
+    if channel then Add(channel, label, "Post the " .. content .. " immediately in your group's chat.") end
+    Add("SAY", "Say", "Post the " .. content .. " immediately to nearby players in /say.")
 end
 
 local function ResumeAfterQuestAction(state)
@@ -1852,7 +1793,7 @@ local function ActivateQuestAction(index)
         end
         return
     else
-        CloseQuestActions()
+        CloseQuestActions(action.keepPanel)
     end
     action.func()
 end
@@ -1948,23 +1889,44 @@ end
 
 local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
     if not (entry and entry.id) then return end
-    local options = {}
-    local waypoint = entry.waypoint or addon.GetWorldMapQuestPoint(entry.id)
-    local canSetWaypoint = CanSetQuestWaypoint(waypoint)
+    local options, id = {}, entry.id
     local quest = trackerMenu.GetMenuForQuest and mapEligibility.GetCapabilities
-        and trackerData.ContainsQuest(entry.id) and trackerData.GetQuest(entry.id)
-    if quest then
-        options = GetQuestActions(quest)
-    elseif fromDetails or fromMap or entry.step then
-        AddWowheadAction(options, entry.id)
+        and trackerData.ContainsQuest(id) and trackerData.GetQuest(id)
+    local capabilities = quest and mapEligibility.GetCapabilities(quest)
+    if quest and not fromDetails then
+        options[#options + 1] = {
+            text = "Open Quest Details",
+            icon = "journal",
+            keepPanel = true,
+            func = function()
+                local chain = entry.step and entry.chain
+                local state = chain and {questRoute = chain.route, questChainRoot = chain.root, scroll = 0} or nil
+                OpenDetails(entry, state)
+                if closePanel then panel.closeWithDetails = true end
+            end,
+        }
     end
-    if canSetWaypoint then
-        table.insert(options, 1, {
+    local waypoint = entry.waypoint or addon.GetWorldMapQuestPoint(id)
+    if CanSetQuestWaypoint(waypoint) then
+        options[#options + 1] = {
             text = "Set Waypoint",
             icon = "waypoint",
             allowOutsideLog = true,
             func = function() addon.SetQuestWaypoint(waypoint, entry.text) end,
-        })
+        }
+    end
+    local map, mappedQuest, _, turnIn = QuestMapDestination(id)
+    local showTurnIn = turnIn and (quest or fromDetails or entry.step)
+    local showUnloggedQuest = not quest and (entry.step or (fromDetails and details.chain))
+    if map and (showTurnIn or showUnloggedQuest) then
+        options[#options + 1] = {
+            text = turnIn and "Show Turn-in on Map" or "Show Quest on Map",
+            icon = turnIn and "turnIn" or "dungeon",
+            allowOutsideLog = not quest,
+            func = function() ShowTrackerQuestOnMap(entry) end,
+        }
+    elseif mappedQuest and capabilities and capabilities.canShowFinisher then
+        AddQuestieAction(options, "addShowFinisherOnMapOption", capabilities.quest, "Show Turn-in on Map", "turnIn", nil, true)
     end
     if addon.GetQuestWaypoint() then
         options[#options + 1] = {
@@ -1974,47 +1936,6 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
             func = function() addon.ClearQuestWaypoint() end,
         }
     end
-    if fromDetails then
-        local mapLabel, turnIn = QuestMapLabel(entry.id)
-        if mapLabel and not (quest and turnIn) and (details.chain or turnIn) then
-            table.insert(options, 1, {
-                text = turnIn and "Show Turn-in on Map" or "Show Quest on Map",
-                icon = "dungeon",
-                allowOutsideLog = true,
-                func = function() QuestieControllerDetails_ShowQuestOnMap(entry.id) end,
-            })
-        end
-    end
-    if entry.step and not quest and QuestMapLabel(entry.id) then
-        table.insert(options, 1, {
-            text = "Show Quest on Map",
-            icon = "dungeon",
-            allowOutsideLog = true,
-            func = function() ShowTrackerQuestOnMap(entry) end,
-        })
-    end
-    if fromDetails and details.chain then
-        if not quest and addon.CanShareQuest and addon.CanShareQuest(entry.id) then
-            options[#options + 1] = {
-                text = "Share Quest with Party",
-                description = "Offer this quest to party members who can accept it.",
-                icon = "share",
-                allowOutsideLog = true,
-                func = function() addon.ShareQuests({entry.id}) end,
-            }
-        end
-        local route = details.chain
-        local ids = not route.faction and route.area ~= "quest" and addon.GetDungeonShareQuests(route)
-        if ids and #ids > 0 then
-            options[#options + 1] = {
-                text = ("Share Dungeon Quests (%d)"):format(#ids),
-                description = "Offer the shareable quests for this dungeon to your party.",
-                icon = "share",
-                allowOutsideLog = true,
-                func = function() addon.ShareQuests(addon.GetDungeonShareQuests(route)) end,
-            }
-        end
-    end
     local target = fromDetails and details:GetChainTrackTarget()
     if entry.step and entry.chain then
         local chain = entry.chain
@@ -2022,7 +1943,7 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
     end
     if target then
         local tracked = addon.GetChainTracking(target.key)
-        table.insert(options, 1, {
+        options[#options + 1] = {
             text = tracked and "Stop Tracking Quest Chain" or "Track Quest Chain",
             description = tracked and "Remove this quest chain from your Tracked Chains list."
                 or "Add this quest chain to your Tracked Chains list.",
@@ -2032,7 +1953,50 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
                 addon.UpdateChainTracking(target, tracked and "untrack" or "track")
                 details:Refresh()
             end,
-        })
+        }
+    end
+    if quest then
+        local tracked = addon.IsControllerQuestTracked(id)
+        options[#options + 1] = {
+            text = tracked and "Hide Quest from Tracker" or "Show Quest in Tracker",
+            description = tracked and "The quest stays in your quest log." or nil,
+            icon = tracked and "conceal" or "focus",
+            func = function() ChangeVisibility(id) end,
+        }
+    end
+    local route = fromDetails and details.chain
+    if (quest or route) and addon.CanShareQuest and addon.CanShareQuest(id) then
+        options[#options + 1] = {
+            text = "Share Quest with Party",
+            description = "Offer this quest to party members who can accept it.",
+            icon = "share",
+            allowOutsideLog = not quest,
+            func = function() addon.ShareQuests({id}) end,
+        }
+    end
+    local shareable = route and not route.faction and route.area ~= "quest" and addon.GetDungeonShareQuests(route)
+    if shareable and #shareable > 0 then
+        options[#options + 1] = {
+            text = ("Share Dungeon Quests (%d)"):format(#shareable),
+            description = "Offer the shareable quests for this dungeon to your party.",
+            icon = "share",
+            allowOutsideLog = true,
+            func = function() addon.ShareQuests(addon.GetDungeonShareQuests(route)) end,
+        }
+    end
+    local original = capabilities and capabilities.quest
+    if original and (capabilities.canFocusQuest or original.HideIcons) then
+        local hidden = original.HideIcons
+        AddQuestieAction(options, "addShowHideQuestsOption", original,
+            hidden and "Show Questie Objective Pins" or "Hide Questie Objective Pins", hidden and "focus" or "conceal",
+            hidden and "Allow Questie to show this quest's objective pins again."
+                or "Hides this quest's objective pins on the map and minimap. Turn-in pins stay visible.")
+    end
+    if quest then AddQuestLinkActions(options, quest) end
+    if quest or fromDetails or fromMap or entry.step then AddWowheadAction(options, id) end
+    if quest then
+        AddQuestieAction(options, "addAbandonedQuest", quest, "Abandon Quest", "abandon",
+            "Ask for confirmation before removing the quest from your log.", true)
     end
     return ShowQuestActions(entry, options, fromMap, closePanel)
 end
