@@ -100,37 +100,40 @@ local function PlainObjectiveText(text)
     return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("%s+", " "):match("^ *(.-) *$"))
 end
 
-local function HasObjectiveText(text)
+local function HasObjectiveText(text, objectiveType)
     if (issecretvalue and issecretvalue(text)) or type(text) ~= "string" then return false end
-    -- The client can return a progress counter with no objective name.
-    return PlainObjectiveText(text):gsub("…", ""):find("[^%s%d/.:]") ~= nil
+    local plain = PlainObjectiveText(text):gsub("…", "")
+    if not plain:find("[^%s%d/.:]") or plain:lower():match("^%d+%s*/%s*%d+%s+slain[%s.]*$") then return false end
+    return not objectiveType or ReadAPIResult(questLib.IsObjectiveDataLoaded, {text = text, type = objectiveType}) ~= false
 end
 
 local function ObjectiveLines(id, quest, formatLine)
     local list = {}
-    for _, objective in ipairs(quest and quest.Objectives or {}) do
-        if HasObjectiveText(objective.Description) then
+    local rows = quest and quest.Objectives
+    for _, objective in ipairs(rows or {}) do
+        if HasObjectiveText(objective.Description, objective.Type) then
             local color = objective.Completed and colorCodes.completed or "|cfff2e8d5"
             list[#list + 1] = formatLine(color .. objective.Description .. "|r", objective.Completed, objective)
         end
     end
-    if #list == 0 then
-        local native = ReadAPIResult(questLog.GetQuestObjectives, id)
-        for _, objective in ipairs(type(native) == "table" and native or {}) do
-            if HasObjectiveText(objective.text) then
-                list[#list + 1] = formatLine(objective.text, objective.finished)
-            end
+    if #list > 0 then return list, rows, "Description" end
+
+    local native = ReadAPIResult(questLog.GetQuestObjectives, id)
+    if type(native) ~= "table" or (issecrettable and issecrettable(native)) then native = nil end
+    for _, objective in ipairs(native or {}) do
+        if HasObjectiveText(objective.text, objective.type) then
+            list[#list + 1] = formatLine(objective.text, objective.finished)
         end
     end
-    if #list == 0 then
-        local stored = ReadAPIResult(questDB.QueryQuestSingle, id, "objectivesText")
-        if HasObjectiveText(stored) then
-            list[1] = formatLine(stored, false)
-        elseif type(stored) == "table" then
-            for _, text in ipairs(stored) do
-                if HasObjectiveText(text) then
-                    list[#list + 1] = formatLine(text, false)
-                end
+    if #list > 0 then return list, native, "text" end
+
+    local stored = ReadAPIResult(questDB.QueryQuestSingle, id, "objectivesText")
+    if HasObjectiveText(stored) then
+        list[1] = formatLine(stored, false)
+    elseif type(stored) == "table" then
+        for _, text in ipairs(stored) do
+            if HasObjectiveText(text) then
+                list[#list + 1] = formatLine(text, false)
             end
         end
     end
@@ -141,6 +144,36 @@ local missingObjectives = "No objective text available"
 
 local function ObjectiveText(text)
     return text
+end
+
+local function RestoreMapObjectiveNames(id, lines, rows, textKey)
+    local quest = ReadAPIResult(questDB.GetQuest, id)
+    local targets = quest and quest.ObjectiveData
+    if not targets or #targets ~= #rows then return end
+
+    local nameQuery = {monster = questDB.QueryNPCSingle, item = questDB.QueryItemSingle, object = questDB.QueryObjectSingle}
+    local restored, readable = {}, 0
+    for i, row in ipairs(rows) do
+        local target = targets[i]
+        local objectiveType = row.Type or row.type
+        if issecretvalue and issecretvalue(objectiveType) then return end
+        if (row.NativeIndex and row.NativeIndex ~= i) or (objectiveType and objectiveType ~= target.Type) then return end
+        local name = ReadAPIResult(nameQuery[target.Type], target.Id, "name") or target.Text
+        if not HasObjectiveText(name) then return end
+
+        local text = row[textKey]
+        if HasObjectiveText(text, objectiveType) then
+            -- A visible target name confirms that the quest log and database use the same order.
+            if not PlainObjectiveText(text):lower():find(name:lower(), 1, true) then return end
+            readable = readable + 1
+            restored[i] = lines[readable]
+        else
+            local canReadText = not (issecretvalue and issecretvalue(text)) and type(text) == "string"
+            local progress = canReadText and PlainObjectiveText(text):match("^(%d+%s*/%s*%d+)")
+            restored[i] = progress and (progress .. " " .. name) or name
+        end
+    end
+    return restored
 end
 
 local function Objectives(id, quest, fallback)
@@ -259,7 +292,10 @@ function addon.GetMapQuestPreview(id, waypoint)
     end
     if type(minimum) == "number" and minimum > 0 then facts[#facts + 1] = "Requires level " .. minimum end
 
-    local objectives = ObjectiveLines(id, quest, ObjectiveText)
+    local objectives, rows, textKey = ObjectiveLines(id, quest, ObjectiveText)
+    if rows and #objectives < #rows then
+        objectives = RestoreMapObjectiveNames(id, objectives, rows, textKey) or objectives
+    end
     if #objectives == 0 and override and override.objectiveNote then objectives[1] = override.objectiveNote end
     local loaded = ReadAPIResult(rewardDataAvailable, id) == true
     local rewards, fixed, choices = Rewards(id, loaded)
