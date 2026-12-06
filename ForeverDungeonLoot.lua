@@ -1804,6 +1804,10 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
+            name = "Black Guard Swordsmith", level = "61-62", tag = "Optional", displayID = 775,
+            loot = {276434, 276456, 276455, 18783, 13350},
+        },
+        {
             name = "Maleki the Pallid", level = "61", displayID = 10546,
             loot = {
                 18737, 16691, 13524, 18734, 18735, 13525, 13526, 13527, 13528, 12833,

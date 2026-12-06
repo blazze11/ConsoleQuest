@@ -322,7 +322,9 @@ end
 
 local function GetBreadcrumbs(id)
     local breadcrumbs = questDB.QueryQuestSingle(id, "breadcrumbs")
-    if breadcrumbs then return breadcrumbs end
+    for _, sourceId in ipairs(breadcrumbs or {}) do
+        if sourceId ~= id then return breadcrumbs end
+    end
     local override = questOverrides[id]
     return override and override.breadcrumbs
 end

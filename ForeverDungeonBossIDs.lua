@@ -359,6 +359,7 @@ addon.ForeverDungeonBossIDs = {
     stratholmeUndead = {
         ["Nerub'enkan"] = {encounters = {480}, npcs = {10437}},
         ["Baroness Anastari"] = {encounters = {479}, npcs = {10436}},
+        ["Black Guard Swordsmith"] = {npcs = {11121}},
         ["Maleki the Pallid"] = {encounters = {481}, npcs = {10438}},
         ["Magistrate Barthilas"] = {encounters = {482}, npcs = {10435}},
         ["Ramstein the Gorger"] = {encounters = {483}, npcs = {10439}},

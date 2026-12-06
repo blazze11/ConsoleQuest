@@ -151,7 +151,7 @@ addon.foreverDungeonQuests = {
         neutral = {5125, 5212, 5214, 5243, 5263, 5282, 5848, 8968, 8991},
     },
     stratholmeUndead = {
-        neutral = {5125, 5212, 5213, 5243, 5263, 5282, 5463, 8945},
+        neutral = {5125, 5212, 5213, 5243, 5263, 5282, 5463, 8945, 84332},
         Horde = {6163},
     },
     [16985] = { -- Shaper's Terrace
@@ -170,7 +170,7 @@ addon.foreverDungeonObjectives = {
     [3370] = 6981,   -- In Nightmares (Alliance)
     [396] = {[1581] = 373, [717] = 391}, -- An Audience with the King
     [1806] = 1654,   -- The Test of Righteousness
-    [95140] = {[719] = 95036}, -- A Moon-Kissed Blade needs the Kor Gem in BFD.
+    [95140] = {[209] = 95036, [719] = 95036}, -- A Moon-Kissed Blade needs the ingot in SFK and the Kor Gem in BFD.
     [92819] = 92753, -- Destruction in Deadmines
     [95795] = 95772, -- Fallen in the Fen
     [95809] = 95647, -- Heartwoven
@@ -205,6 +205,7 @@ addon.foreverDungeonObjectives = {
     [8996] = 8995,   -- Return to Bodley
     [5125] = {stratholmeLiving = 5122}, -- Aurius' Reckoning
     [5263] = {stratholmeLiving = 5262}, -- Above and Beyond
+    [84332] = 84330, -- A Thane's Gratitude requires Maleki's runestone in Stratholme.
 }
 
 -- Forever pickup and prerequisite data missing from the installed QuestieDB rows.
@@ -221,10 +222,12 @@ addon.foreverDungeonQuestOverrides = {
     [5166] = {objectiveDungeon = "ubrs"},
     [5167] = {objectiveDungeon = "ubrs"},
     [5244] = {breadcrumbs = {5249, 5250}},
+    [6163] = {breadcrumbs = {5961}}, -- Optional introduction to Nathanos for the Ramstein chain.
     [7643] = {objectiveDungeon = "direMaulWest",
         requirement = "Get Manna-Enriched Horse Feed from Merideth Carlson in Southshore before entering Dire Maul."},
     [8251] = {breadcrumbs = {8250}},
     [8258] = {level = 58, objectiveDungeon = 2057},
+    [8414] = {breadcrumbs = {8415}}, -- Chillwind Point introduces Dispelling Evil.
     [79946] = {objectiveDungeon = "scarletCathedral"},
     [80411] = {objectiveDungeon = 1176, requirement = "Enter Zul'Farrak alone to access the solo version for this quest."},
     [80453] = {all = {80411}},
@@ -240,6 +243,9 @@ addon.foreverDungeonQuestOverrides = {
     [82062] = {pickupDungeon = 1584, objectiveDungeon = 1584,
         pickup = "Rugged Traveler, hidden ledge above the lava in Blackrock Depths",
         turnIn = "Rugged Traveler, Blackrock Depths", requirement = "Bring the Wanted Notice."},
+    [84330] = {all = {84319}, objectiveDungeon = "stratholmeUndead"},
+    [84414] = {all = {84330}}, -- Send Me On Me Way
+    [84332] = {all = {84414}}, -- A Thane's Gratitude
     [96476] = {all = {81766}, objectiveNote = "Interact with the Silver Hand Charger at Emerald Sanctuary before following the trail."},
     [97169] = {all = {97168}, level = 58, requiredClasses = 64, objectiveDungeon = 2057}, -- Shaman
 
@@ -270,7 +276,8 @@ addon.foreverDungeonQuestOverrides = {
     -- Dungeon Journal 2.1.8, checked against the Forever QuestieDB records.
     [1654] = {pickupReminder = {id = 1442,
         text = "Before Blackfathom Deeps, pick up Seeking the Kor Gem from Thundris Windweaver in Auberdine, Darkshore."}},
-    [95036] = {pickupReminder = {id = 95042,
+    [95036] = {objectiveNote = "In Shadowfang Keep, loot the Enchanted Silver Ingot from the table beside Archmage Arugal.",
+        pickupReminder = {id = 95042,
         text = "Before Blackfathom Deeps, pick up Seeking the Kor Gem from Ulric Frostveil at Zoram'gar Outpost, Ashenvale."}},
     [4123] = {objectiveNote = "Bring 12 Relic Coffer Keys as a group to open the vault coffers. Defeat Watchman Doomgrip when he spawns, then loot the Heart."},
     [4083] = {pickupDungeon = 1584, requirement = "Requires Mining 230.", skill = {186, 230}},
