@@ -430,14 +430,8 @@ local function GetPinWaypoint(node)
     if IsWaypointPoint(mapID, mapX, mapY) then return {mapID = mapID, x = mapX, y = mapY} end
 end
 
-local function CanOpenPinQuestActions(id, node)
-    return addon.CanOpenWorldMapQuestActions and (addon.CanOpenWorldMapQuestActions(id)
-        or addon.CanOpenWorldMapQuestActions(id, GetPinWaypoint(node)))
-end
-
-local function CanOpenPinQuestPanel(id, node, actions)
-    return id and addon.IsQuestieReady() and addon.OpenWorldMapQuestDetails and (not actions
-        or CanOpenPinQuestActions(id, node))
+local function CanOpenPinQuestPanel(id)
+    return id and addon.IsQuestieReady() and addon.OpenWorldMapQuestDetails
 end
 
 local function IsPanMarkerUnderReticle(view, worldX, worldY, zoom, marker)
@@ -832,7 +826,7 @@ local function GetPanQuestTarget(key)
     if key == questFocusKey then
         local focused, useQuestie = GetQuestFocusState(id)
         if focused ~= nil then return id, name, focused, useQuestie end
-    elseif CanOpenPinQuestPanel(id, panTargetNode, key == questActionsKey) then
+    elseif CanOpenPinQuestPanel(id) then
         return id, name
     elseif key == questDetailsKey and addon.IsQuestieReady() and GetPinDungeons(panTargetNode) then
         return panTargetNode
@@ -879,7 +873,7 @@ panInput:SetScript("OnGamePadButtonUp", function(self, key)
         else
             local actions = key == questActionsKey
             OpenPanPanel(function(onClose)
-                if GetPinQuest(panTargetNode) == id and CanOpenPinQuestPanel(id, panTargetNode, actions) then
+                if GetPinQuest(panTargetNode) == id and CanOpenPinQuestPanel(id) then
                     return addon.OpenWorldMapQuestDetails(id, name, onClose, true, actions,
                         actions and GetPinWaypoint(panTargetNode))
                 end
@@ -1491,11 +1485,11 @@ local function UpdatePanHints(view)
         {panKey, "R3", "Exit pan"},
         {panTooltipKey, "LT", panTooltipMode == "normal" and "Hide tooltip" or "Tooltip",
             reserve = "Hide tooltip", disabled = not hasTarget},
-        {questActionsKey, "RB", "Actions", disabled = not CanOpenPinQuestPanel(id, panTargetNode, true)},
+        {questActionsKey, "RB", "Actions", disabled = not CanOpenPinQuestPanel(id)},
         {panShiftTooltipKey, "RT", panTooltipMode == "shift" and "Hide expanded" or "Expanded tooltip",
             reserve = "Expanded tooltip", disabled = not HasPanShiftTooltip(panTargetNode)},
         {questDetailsKey, "A", dungeon and journalTitles.dungeons or "Details",
-            reserve = journalTitles.dungeons, disabled = not (dungeon or CanOpenPinQuestPanel(id, panTargetNode))},
+            reserve = journalTitles.dungeons, disabled = not (dungeon or CanOpenPinQuestPanel(id))},
         {questFocusKey, "X", QuestFocusLabel(focused), reserve = "Unfocus", disabled = focused == nil},
         {panCenterKey, "Y", "Center pin", disabled = not hasTarget},
         {mapBackKey, "B", "Back"},
@@ -1629,8 +1623,10 @@ local function UpdateHint()
     local id = GetMapCursorQuest(node)
     SetMapCursorBindings(id ~= nil)
     if id then
-        if CanOpenPinQuestPanel(id, node) then prompts[#prompts + 1] = {questDetailsKey, "A", "Details"} end
-        if CanOpenPinQuestPanel(id, node, true) then prompts[#prompts + 1] = {questActionsKey, "RB", "Actions"} end
+        if CanOpenPinQuestPanel(id) then
+            prompts[#prompts + 1] = {questDetailsKey, "A", "Details"}
+            prompts[#prompts + 1] = {questActionsKey, "RB", "Actions"}
+        end
         local focused = GetQuestFocusState(id)
         if focused ~= nil then prompts[#prompts + 1] = {questFocusKey, "X", QuestFocusLabel(focused)} end
         prompts[#prompts + 1] = {mapBackKey, "B", "Back"}
@@ -1720,7 +1716,7 @@ mapCursorBindings:SetScript("OnClick", function(_, button)
         if focused ~= nil then ToggleQuestFocus(id, focused, useQuestie) end
     else
         local actions = button == "RightButton"
-        if CanOpenPinQuestPanel(id, node, actions) then
+        if CanOpenPinQuestPanel(id) then
             OpenControllerQuestDetails(GetQuestList(), id, name, node, actions)
         end
     end

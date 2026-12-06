@@ -1812,6 +1812,37 @@ local function SelectQuestAction(index)
     ShowQuestActionDescription(questActions.index)
 end
 
+local function LayoutQuestActions(self)
+    local offset = 58
+    local preview, needsRewardData = {}
+    if self.pinEntry then
+        preview[1], preview[2], preview[3], needsRewardData = addon.GetMapQuestPreview(self.questId, self.pinEntry.waypoint)
+    end
+    for i, line in ipairs(self.preview) do
+        local text = preview[i]
+        if text and text ~= "" then
+            line:SetText(i == 3 and ("Rewards  ·  " .. text) or text)
+            line:SetPoint("TOPLEFT", 17, -offset)
+            line:Show()
+            local maxLines = i == 2 and 3 or 2
+            line:SetMaxLines(maxLines)
+            line:SetHeight(0)
+            local _, fontSize = line:GetFont()
+            local height = math.min(math.ceil(line:GetStringHeight()), maxLines * (math.ceil(fontSize) + 2))
+            line:SetHeight(height)
+            offset = offset + height + 6
+        else
+            line:Hide()
+        end
+    end
+    if offset > 58 then offset = offset + 4 end
+    for i = 1, #self.options do
+        self.rows[i]:SetPoint("TOPLEFT", 17, -offset - (i - 1) * 31)
+    end
+    self:SetSize(panelWidth, offset + 42 + #self.options * 31 + self.footerHeight)
+    return needsRewardData
+end
+
 local function ShowQuestActions(entry, options, fromMap, closePanel)
     if #options == 0 then return end
     FinishDrag()
@@ -1831,6 +1862,26 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
         questActions.nameText:SetPoint("TOP", heading, "BOTTOM", 0, -6)
         questActions.nameText:SetWidth(panelWidth - 48)
         questActions.nameText:SetMaxLines(1)
+        questActions.preview = {}
+        for i = 1, 3 do
+            local line = questActions:CreateFontString(nil, "ARTWORK", i == 2 and "GameFontHighlight" or "GameFontHighlightSmall")
+            line:SetWidth(panelWidth - 34)
+            line:SetJustifyH("LEFT")
+            line:SetJustifyV("TOP")
+            line:SetWordWrap(true)
+            if i ~= 2 then line:SetTextColor(unpack(colors.secondary)) end
+            questActions.preview[i] = line
+        end
+        questActions:SetScript("OnEvent", function(self, _, id, success)
+            if self.pinEntry and self.questId == id then
+                self:UnregisterEvent("QUEST_DATA_LOAD_RESULT")
+                if success then LayoutQuestActions(self) end
+            end
+        end)
+        questActions:SetScript("OnHide", function(self)
+            self:UnregisterEvent("QUEST_DATA_LOAD_RESULT")
+            self.pinEntry = nil
+        end)
         questActions.description = questActions:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
         questActions.description:SetPoint("BOTTOMLEFT", divider, "TOPLEFT", 5, 6)
         questActions.description:SetPoint("BOTTOMRIGHT", divider, "TOPRIGHT", -5, 6)
@@ -1848,8 +1899,9 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
     questActions.fromMap = fromMap
     questActions.closePanel = closePanel
     questActions.options = options
+    questActions.pinEntry = entry.fromPin and entry or nil
     questActions.nameText:SetText(entry.text)
-    local footerHeight = questActions.footer:SetPrompts({
+    questActions.footerHeight = questActions.footer:SetPrompts({
         {"DIRPADVERTICAL", "↑↓", "Select"},
         {"PAD1", "A", "Confirm"},
         {"PAD2", "B", "Back"},
@@ -1858,7 +1910,6 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
         local row = questActions.rows[i]
         if not row then
             row = CreateFrame("Button", nil, questActions)
-            row:SetPoint("TOPLEFT", 17, -58 - (i - 1) * 31)
             row:SetSize(panelWidth - 34, 27)
             row:RegisterForClicks("LeftButtonUp")
             addon.EnableJournalBack(row)
@@ -1879,11 +1930,17 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
     for i = #questActions.options + 1, #questActions.rows do
         questActions.rows[i]:Hide()
     end
-    questActions:SetSize(panelWidth, 100 + #questActions.options * 31 + footerHeight)
+    local needsRewardData = LayoutQuestActions(questActions)
     SelectQuestAction(1)
     if details:IsShown() then details:Suspend() end
     chrome:Hide()
     questActions:Show()
+    if needsRewardData and C_QuestLog and C_QuestLog.RequestLoadQuestByID then
+        questActions:RegisterEvent("QUEST_DATA_LOAD_RESULT")
+        if not pcall(C_QuestLog.RequestLoadQuestByID, entry.id) then
+            questActions:UnregisterEvent("QUEST_DATA_LOAD_RESULT")
+        end
+    end
     return true
 end
 
@@ -1893,11 +1950,13 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
     local quest = trackerMenu.GetMenuForQuest and mapEligibility.GetCapabilities
         and trackerData.ContainsQuest(id) and trackerData.GetQuest(id)
     local capabilities = quest and mapEligibility.GetCapabilities(quest)
-    if quest and not fromDetails then
+    if (quest or entry.fromPin) and not fromDetails then
         options[#options + 1] = {
             text = "Open Quest Details",
+            description = entry.fromPin and "Read the full objectives and rewards in the journal.",
             icon = "journal",
             keepPanel = true,
+            allowOutsideLog = entry.fromPin,
             func = function()
                 local chain = entry.step and entry.chain
                 local state = chain and {questRoute = chain.route, questChainRoot = chain.root, scroll = 0} or nil
@@ -1910,6 +1969,7 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
     if CanSetQuestWaypoint(waypoint) then
         options[#options + 1] = {
             text = "Set Waypoint",
+            description = entry.waypoint and "Place a waypoint at this map marker.",
             icon = "waypoint",
             allowOutsideLog = true,
             func = function() addon.SetQuestWaypoint(waypoint, entry.text) end,
@@ -2418,11 +2478,6 @@ ShowControllerPanel = function(map)
     panel:Show()
 end
 
-function addon.CanOpenWorldMapQuestActions(id, waypoint)
-    return CanOpenDetailsActions(id)
-        or (id and waypoint and addon.IsQuestieReady() and CanSetQuestWaypoint(waypoint))
-end
-
 local function CanOpenWorldMapPanel()
     return not InCombatLockdown() and addon.IsQuestieReady() and not panel:IsShown()
         and WorldMapFrame and WorldMapFrame:IsShown()
@@ -2452,18 +2507,18 @@ end
 function addon.OpenWorldMapQuestDetails(id, name, onClose, fromPin, actions, waypoint)
     if not (id and CanOpenWorldMapPanel()) then return end
     if not fromPin and not (trackerData.ContainsQuest and trackerData.ContainsQuest(id)) then return end
-    if actions and not addon.CanOpenWorldMapQuestActions(id, waypoint) then return end
+    if actions and not (fromPin or CanOpenDetailsActions(id)) then return end
     if (issecretvalue and issecretvalue(name)) or type(name) ~= "string" or name == "" then
         local quest = trackerData.GetQuest and trackerData.GetQuest(id)
         name = (quest and quest.name)
             or (C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id))
         if (issecretvalue and issecretvalue(name)) or type(name) ~= "string" or name == "" then
-            if not (actions and waypoint) then return end
-            name = "Quest #" .. id
+            if not fromPin then return end
+            name = (questDB.QueryQuestSingle and questDB.QueryQuestSingle(id, "name")) or ("Quest #" .. id)
         end
     end
     OpenWorldMapPanel(onClose)
-    local entry = {id = id, text = name, waypoint = waypoint}
+    local entry = {id = id, text = name, fromPin = fromPin, waypoint = waypoint}
     if actions then
         if not OpenQuestActions(entry, false, true) then
             panel:Hide()

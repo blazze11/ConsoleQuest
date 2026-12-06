@@ -236,6 +236,37 @@ local function Rewards(id, loaded)
     return summary, fixed, choices
 end
 
+function addon.GetMapQuestPreview(id, waypoint)
+    local quest = trackerData.GetQuest(id)
+    local map = waypoint and C_Map and ReadAPIResult(C_Map.GetMapInfo, waypoint.mapID)
+    local zoneName = (type(map) == "table" and map.name) or ZoneName(id, quest)
+    local override = addon.foreverDungeonQuestOverrides[id]
+    local level = (override and override.questLevel) or ReadAPIResult(questLib.GetEffectiveQuestLevel, id)
+        or ReadAPIResult(questDB.QueryQuestSingle, id, "questLevel")
+    local minimum = addon.GetQuestMinimumLevel(id)
+    local _, questType = ReadAPIResult(questDB.GetQuestTagInfo, id)
+    local facts = {}
+    if zoneName and zoneName ~= "" then facts[#facts + 1] = zoneName end
+    if type(level) == "number" and level > 0 then facts[#facts + 1] = "Quest level " .. level end
+    if not (issecretvalue and issecretvalue(questType)) and type(questType) == "string" and questType ~= "" then
+        facts[#facts + 1] = questType
+    end
+    if type(minimum) == "number" and minimum > 0 then facts[#facts + 1] = "Requires level " .. minimum end
+
+    local objectives = ObjectiveLines(id, quest, ObjectiveText)
+    if #objectives == 0 and override and override.objectiveNote then objectives[1] = override.objectiveNote end
+    local loaded = ReadAPIResult(rewardDataAvailable, id) == true
+    local rewards, fixed, choices = Rewards(id, loaded)
+    if fixed[1] then rewards[#rewards + 1] = fixed[1].name end
+    if #fixed > 1 then rewards[#rewards + 1] = ("+%d more"):format(#fixed - 1) end
+    if #choices == 1 then
+        rewards[#rewards + 1] = choices[1].name
+    elseif #choices > 1 then
+        rewards[#rewards + 1] = ("Choose 1 of %d rewards"):format(#choices)
+    end
+    return table.concat(facts, "  ·  "), table.concat(objectives, "\n"), table.concat(rewards, "  ·  "), not loaded
+end
+
 addon.QuestPanelWidth = 404
 addon.JournalTitleFont = QuestFont_Huge and "QuestFont_Huge" or "GameFontNormalLarge"
 
