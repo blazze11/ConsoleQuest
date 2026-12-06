@@ -85,7 +85,7 @@ label:Hide()
 local texture = "Interface\\AddOns\\QuestieControllerDetails\\Media\\QuestObjectPlate.tga"
 local objectText = label:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 local objectFont, _, objectFlags = objectText:GetFont()
-objectText:SetFont(objectFont, 16, objectFlags)
+objectText:SetFont(objectFont, 14, objectFlags)
 objectText:SetPoint("TOP", 0, -4)
 objectText:SetWordWrap(false)
 objectText:SetTextColor(1, 1, 1)
@@ -114,15 +114,15 @@ glow:SetAlpha(0)
 
 local questText = label:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 local questFont, _, questFlags = questText:GetFont()
-questText:SetFont(questFont, 13, questFlags)
+questText:SetFont(questFont, 11, questFlags)
 questText:SetPoint("TOP", underline, "BOTTOM", 0, -3)
 questText:SetWordWrap(false)
 questText:SetTextColor(0.933, 0.933, 0.933)
 
 local bar = CreateFrame("StatusBar", nil, label)
 bar:EnableMouse(false)
-bar:SetPoint("BOTTOM", 0, 17)
-bar:SetHeight(3)
+bar:SetPoint("BOTTOM", 0, 15)
+bar:SetHeight(5)
 bar:SetMinMaxValues(0, 1)
 bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
 bar:GetStatusBarTexture():SetGradient("HORIZONTAL", CreateColor(0.68, 0.35, 0.10), CreateColor(1, 0.81, 0.45))
@@ -190,13 +190,16 @@ local function ShowLabel(plate, token, guid, name, details, record, count, outOf
             details and questText:GetUnboundedStringWidth() or 0)) + 2)
         objectText:SetWidth(width)
         questText:SetWidth(width)
-        label:SetSize(math.max(148, width + 22), details and 59 or 45)
+        label:SetSize(math.max(148, width + 22), details and 61 or 47)
         local barWidth = math.max(128, math.min(232, width + 18))
         bar:SetWidth(barWidth)
         underline:SetWidth(barWidth + 16)
         shownName, shownDetails = name, details
     end
     if outOfRange ~= shownOutOfRange then
+        local textAlpha = outOfRange and 0.8 or 1
+        objectText:SetAlpha(textAlpha)
+        questText:SetAlpha(textAlpha)
         if outOfRange then
             underline:SetVertexColor(0.50, 0.50, 0.50, 0.48)
             underlineGlow:SetVertexColor(0.32, 0.32, 0.32, 0.18)
