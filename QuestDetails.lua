@@ -507,6 +507,11 @@ nameText:SetPoint("TOPRIGHT", -34, -16)
 nameText:SetJustifyH("LEFT")
 nameText:SetMaxLines(2)
 nameText:SetTextColor(unpack(colors.heading))
+local questLogSummary = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+questLogSummary:SetPoint("RIGHT", nameText, "RIGHT", -2, 0)
+questLogSummary:SetJustifyH("RIGHT")
+questLogSummary:SetTextColor(unpack(colors.secondary))
+questLogSummary:Hide()
 local bossHeaderPortrait = card:CreateTexture(nil, "ARTWORK")
 bossHeaderPortrait:SetPoint("CENTER", card, "TOPRIGHT", -62, -57)
 bossHeaderPortrait:SetSize(56, 56)
@@ -1552,7 +1557,7 @@ local function AddQuestLogRows(addRow)
         if firstQuest.name ~= secondQuest.name then return firstQuest.name < secondQuest.name end
         return firstQuest.Id < secondQuest.Id
     end)
-    local previousZone
+    local previousZone, ready = nil, 0
     for _, quest in ipairs(quests) do
         local category = quest.zoneName or "Other quests"
         if category ~= previousZone then
@@ -1565,8 +1570,9 @@ local function AddQuestLogRows(addRow)
         local state = "active"
         if complete == -1 then
             state = "locked"
-        elseif complete == 1 or quest.isComplete then
+        elseif complete == 1 or quest.isComplete or ReadAPIResult(questLog.ReadyForTurnIn, quest.Id) == true then
             state = "ready"
+            ready = ready + 1
         end
         local text = addon.ColorJournalQuestPrefix(trackerData.GetColoredQuestName(quest, true, true))
         local weekly = weeklyQuests[quest.Id]
@@ -1575,6 +1581,19 @@ local function AddQuestLogRows(addRow)
             {id = quest.Id, text = text}, nil, status)
     end
     if #quests == 0 then addRow("No quests in your quest log.") end
+    return #quests, ready
+end
+
+local function UpdateQuestLogSummary(rowCount, readyCount)
+    -- The second return value counts quests even when a native log category is collapsed.
+    local _, count = ReadAPIResult(questLog.GetNumQuestLogEntries or compat.GetNumQuestLogEntries)
+    if (issecretvalue and issecretvalue(count)) or type(count) ~= "number" then count = rowCount end
+    local limit = Constants and Constants.QuestLogConsts and Constants.QuestLogConsts.MAXIMUM_NUM_QUESTS_LOG_CAN_ACCEPT
+    limit = limit or ReadAPIResult(questLog.GetMaxNumQuestsCanAccept) or MAX_QUESTLOG_QUESTS
+    local total = type(limit) == "number" and limit > 0 and ("%d/%d"):format(count, limit) or tostring(count)
+    local ready = ("%d ready to turn in"):format(readyCount)
+    if readyCount > 0 then ready = colorCodes.ready .. ready .. "|r" end
+    questLogSummary:SetText(total .. (count == 1 and " quest" or " quests") .. "  ·  " .. ready)
 end
 
 local function AddQuestRewardRows(addRow, summary, fixed, choices, pending, loaded)
@@ -1732,6 +1751,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
     if not (id or self.chain or self.dungeons or self.lootDungeon or self.trackShelf or self.questList or self.dungeonFilterMenu)
         or not self:IsShown() then return end
     self.refreshing = true
+    questLogSummary:SetShown(self.questList == true)
     local rowPool = self.trackShelf == "tracked" and trackedChainRows or defaultRows
     if rows ~= rowPool then
         for _, row in ipairs(rows) do row:Hide() end
@@ -1815,7 +1835,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             Add(quest.label, "quest", symbols.available, quest.id, nil, quest)
         end
     elseif self.questList then
-        AddQuestLogRows(Add)
+        UpdateQuestLogSummary(AddQuestLogRows(Add))
     elseif self.trackShelf then
         local hidden = self.trackShelf == "hidden"
         local current = self.trackShelf == "current"
