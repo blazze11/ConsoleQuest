@@ -96,10 +96,20 @@ local function ZoneName(id, quest)
     end
 end
 
+local function PlainObjectiveText(text)
+    return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("%s+", " "):match("^ *(.-) *$"))
+end
+
+local function HasObjectiveText(text)
+    if (issecretvalue and issecretvalue(text)) or type(text) ~= "string" then return false end
+    -- The client can return a progress counter with no objective name.
+    return PlainObjectiveText(text):gsub("…", ""):find("[^%s%d/.:]") ~= nil
+end
+
 local function ObjectiveLines(id, quest, formatLine)
     local list = {}
     for _, objective in ipairs(quest and quest.Objectives or {}) do
-        if type(objective.Description) == "string" and objective.Description ~= "" then
+        if HasObjectiveText(objective.Description) then
             local color = objective.Completed and colorCodes.completed or "|cfff2e8d5"
             list[#list + 1] = formatLine(color .. objective.Description .. "|r", objective.Completed, objective)
         end
@@ -107,18 +117,18 @@ local function ObjectiveLines(id, quest, formatLine)
     if #list == 0 then
         local native = ReadAPIResult(questLog.GetQuestObjectives, id)
         for _, objective in ipairs(type(native) == "table" and native or {}) do
-            if type(objective.text) == "string" and objective.text ~= "" then
+            if HasObjectiveText(objective.text) then
                 list[#list + 1] = formatLine(objective.text, objective.finished)
             end
         end
     end
     if #list == 0 then
         local stored = ReadAPIResult(questDB.QueryQuestSingle, id, "objectivesText")
-        if type(stored) == "string" and stored ~= "" then
+        if HasObjectiveText(stored) then
             list[1] = formatLine(stored, false)
         elseif type(stored) == "table" then
             for _, text in ipairs(stored) do
-                if type(text) == "string" and text ~= "" then
+                if HasObjectiveText(text) then
                     list[#list + 1] = formatLine(text, false)
                 end
             end
@@ -136,10 +146,6 @@ end
 local function Objectives(id, quest, fallback)
     local list = ObjectiveLines(id, quest, ObjectiveText)
     return #list > 0 and table.concat(list, "\n") or fallback or missingObjectives
-end
-
-local function PlainObjectiveText(text)
-    return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("%s+", " "):match("^ *(.-) *$"))
 end
 
 function addon.GetChainTrackerObjectives(id, includeUnlogged, stepName)
