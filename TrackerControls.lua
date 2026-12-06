@@ -293,7 +293,9 @@ local categories = {
         {"Waypoint provider", icon = "waypoint", action = "Next provider", group = "Waypoints",
             value = function() return addon.AdjustWaypointProvider() end,
             adjust = function(direction) addon.AdjustWaypointProvider(direction) end},
-        {"Quest object nameplates", "objectplates", "showQuestObjectNameplates", icon = "focus", group = "World"},
+    }},
+    {title = "Quest Object Nameplates", icon = "focus", choices = {
+        {"Show nameplates", "objectplates", "showQuestObjectNameplates", icon = "focus"},
     }},
     {title = "XP Tracker", icon = "watch", choices = xpOptions},
 }
