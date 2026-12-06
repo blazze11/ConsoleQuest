@@ -24,7 +24,7 @@ local combined = {
         "Gasher", "Hukku", "Loro", "Mijan", "Zolo", "Zul'Lor"},
 }
 local omitted = {
-    drowned = {["Primeval Elemental"] = true},
+    -- Ruuzlu fights alongside Chief Ukorz Sandscalp.
     [1176] = {Ruuzlu = true},
 }
 

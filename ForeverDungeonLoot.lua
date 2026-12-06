@@ -12,7 +12,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Magmatus", level = "16",
+            name = "Magmatus", level = "16", displayID = 1070,
             loot = {
                 270230, 270231, 271095,
             },
@@ -94,7 +94,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Lordaeron Captain", level = "19", tag = "Rare", faction = "Horde",
+            name = "Lordaeron Captain", level = "19", tag = "Rare",
             loot = {
                 6641, 6642,
             },
@@ -334,6 +334,10 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
+            name = "Baron Aquanis", level = "28", tag = "Optional", displayID = 110, trackInRun = true,
+            loot = {16782},
+        },
+        {
             name = "Twilight Lord Kelris", level = "27", displayID = 4939,
             loot = {
                 1155, 6903, 273846, 252820, 252821, 252822, 252823, 252825, 253982, 251379, 252824, 253986,
@@ -424,6 +428,10 @@ addon.ForeverDungeonLoot = {
             loot = {
                 273025, 273026, 273027, 273106,
             },
+        },
+        {
+            name = "Highland Horror", level = "28", tag = "Optional", displayID = 9010, trackInRun = true,
+            loot = {270180},
         },
         {
             name = "Relic Guardian", level = "31", displayID = 144224,
@@ -709,7 +717,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Primeval Elemental", level = "38", displayID = 129945,
+            name = "Primeval Elemental", level = "38", tag = "Optional", displayID = 143898, trackInRun = true,
             loot = {
                 274612, 274611, 274615,
             },
@@ -1263,6 +1271,10 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
+            name = "Verek", level = "55", tag = "Rare", displayID = 9019,
+            loot = {11755, 22242, 276884},
+        },
+        {
             name = "Lord Incendius", level = "55", displayID = 1204,
             loot = {
                 11764, 11765, 11766, 11767, 11768,
@@ -1335,7 +1347,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Princess Moira Bronzebeard", level = "58", tag = "Optional", displayID = 8705,
+            name = "Princess Moira Bronzebeard", level = "58", tag = "Optional", displayID = 8705, trackInRun = true,
             loot = {
                 12553, 12554, 12556, 12557,
             },
@@ -1582,7 +1594,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Lord Hel'nurath", level = "62", tag = "Optional", displayID = 14556,
+            name = "Lord Hel'nurath", level = "62", tag = "Optional", displayID = 14556, trackInRun = true,
             loot = {
                 18755, 18756, 18754, 18757,
             },
@@ -1740,13 +1752,13 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Malor the Zealous", level = "60", tag = "Optional", displayID = 10458,
+            name = "Malor the Zealous", level = "60", tag = "Optional", displayID = 10458, trackInRun = true,
             loot = {
                 276398, 276399, 276397, 12845,
             },
         },
         {
-            name = "Postmaster Malown", level = "60", tag = "Optional", displayID = 10669,
+            name = "Postmaster Malown", level = "60", tag = "Optional", displayID = 10669, trackInRun = true,
             loot = {
                 13392, 13388, 13389, 13391, 13393, 13390,
             },
@@ -1756,6 +1768,10 @@ addon.ForeverDungeonLoot = {
             loot = {
                 276396, 276395, 276394, 13172, 273129, 273117,
             },
+        },
+        {
+            name = "Crimson Hammersmith", tag = "Optional", displayID = 10637, trackInRun = true,
+            loot = {276403, 276404, 276419, 18781, 13351},
         },
         {
             name = "Cannon Master Willey", level = "60", displayID = 10674,
@@ -1804,7 +1820,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Black Guard Swordsmith", level = "61-62", tag = "Optional", displayID = 775,
+            name = "Black Guard Swordsmith", level = "61-62", tag = "Optional", displayID = 775, trackInRun = true,
             loot = {276434, 276456, 276455, 18783, 13350},
         },
         {
