@@ -136,7 +136,7 @@ timer:SetTextColor(1, 0.86, 0.61)
 
 local anchor, anchorToken, pendingGUID, removedPlate, removedToken
 local shownGUID, shownName, shownDetails, shownObjective, shownCount, shownOutOfRange
-local lastX, lastY, fadingPlate, fadingToken
+local lastX, lastY
 local enabled = true
 local alpha, barAlpha, glowAlpha = 0, 0, 0
 local shownTenths
@@ -145,23 +145,23 @@ local castWindow = 0.4
 
 local function HideLabel(fade)
     if fade and not anchor then return end
-    if fade and alpha > 0 and ((lastX and lastY) or anchorToken or shownGUID) then
-        if lastX and lastY then
-            -- A removed plate may be recycled before the fade completes.
+    local frozen
+    if fade and alpha > 0 and lastX and lastY then
+        local left, bottom = UIParent:GetLeft(), UIParent:GetBottom()
+        if left and bottom then
+            -- The native plate can move or be recycled as soon as the soft target clears.
             label:ClearAllPoints()
-            label:SetPoint("CENTER", UIParent, "BOTTOMLEFT", lastX, lastY)
-        else
-            -- Restricted anchors may allow placement while withholding their screen coordinates.
-            fadingPlate, fadingToken = anchor, anchorToken
+            frozen = pcall(label.SetPoint, label, "CENTER", UIParent, "BOTTOMLEFT", lastX - left, lastY - bottom)
         end
-    else
+    end
+    if not frozen then
         label:Hide()
         label:ClearAllPoints()
         alpha, barAlpha, glowAlpha = 0, 0, 0
         label:SetAlpha(0)
         bar:SetAlpha(0)
         glow:SetAlpha(0)
-        shownGUID, pulseAt, fadingPlate, fadingToken = nil, nil, nil, nil
+        shownGUID, pulseAt = nil, nil
     end
     anchor, anchorToken, sentCast, recentCast = nil, nil, nil, nil
     lastX, lastY = nil, nil
@@ -178,7 +178,6 @@ local function ShowLabel(plate, token, guid, name, details, record, count, outOf
             return
         end
         anchor = plate
-        fadingPlate, fadingToken = nil, nil
         lastX, lastY = nil, nil
     end
     anchorToken, shownGUID, shownObjective, shownCount = token, guid, record, count
@@ -377,23 +376,19 @@ end
 
 local function Animate(now, delta)
     if not label:IsShown() then return end
-    if fadingPlate then
-        if fadingPlate:IsForbidden() then
-            HideLabel(false)
-            return
-        end
-        local token = PublicText(PublicValue(fadingPlate.namePlateUnitToken))
-        local guid = token and PublicText(ReadValue(UnitGUID, token))
-        if (token and fadingToken and token ~= fadingToken) or (guid and shownGUID and guid ~= shownGUID) then
-            HideLabel(false)
-            return
-        end
-    end
-    if anchor and ReadValue(label.IsAnchoringRestricted, label) ~= true then
-        local ok, x, y = pcall(label.GetCenter, label)
-        if ok then
-            x, y = PublicValue(x), PublicValue(y)
-            if type(x) == "number" and type(y) == "number" then lastX, lastY = x, y end
+    if anchor then
+        if anchor:IsForbidden() or ReadValue(anchor.IsVisible, anchor) ~= true then
+            HideLabel(true)
+            if not label:IsShown() then return end
+        else
+            lastX, lastY = nil, nil
+            if ReadValue(label.IsAnchoringRestricted, label) ~= true then
+                local ok, x, y = pcall(label.GetCenter, label)
+                if ok then
+                    x, y = PublicValue(x), PublicValue(y)
+                    if type(x) == "number" and type(y) == "number" then lastX, lastY = x, y end
+                end
+            end
         end
     end
 
@@ -486,11 +481,7 @@ driver:SetScript("OnEvent", function(_, event, token, newTarget, arg3, arg4)
         elapsed = interval
     elseif event == "NAME_PLATE_UNIT_ADDED" then
         if removedToken and PublicValue(token) == removedToken then removedPlate, removedToken = nil, nil end
-        if fadingToken and PublicValue(token) == fadingToken
-            and (not shownGUID or ReadValue(UnitGUID, fadingToken) ~= shownGUID) then
-            HideLabel(false)
-        end
-        if not anchor then elapsed = interval end
+        if not anchor or PublicValue(token) == anchorToken then elapsed = interval end
     elseif event == "PLAYER_SOFT_TARGET_INTERACTION" then
         OnInteraction()
         elapsed = interval
