@@ -139,9 +139,10 @@ local shownGUID, shownName, shownDetails, shownObjective, shownCount, shownOutOf
 local lastX, lastY
 local enabled = true
 local alpha, castAlpha, pickupAlpha = 0, 0, 0
-local shownTenths, underlineWidth, rangeBlend
+local shownTenths, underlineWidth, rangeBlend, completionUntil
 local interaction, sentCast, recentCast, activeCast, pulseAt
 local castWindow = 0.4
+local castResultGrace = 0.12
 
 local function SetCastAlpha(value)
     castAlpha = value
@@ -150,12 +151,17 @@ local function SetCastAlpha(value)
     timer:SetAlpha(value)
 end
 
+local function ClearCastTimer()
+    timer:SetText(nil)
+    shownTenths = nil
+end
+
 local function ClearCastDisplay()
     SetCastAlpha(0)
     castFill:Hide()
     castEdge:Hide()
-    timer:SetText(nil)
-    shownTenths = nil
+    ClearCastTimer()
+    completionUntil = nil
 end
 
 local function SetCastProgress(progress)
@@ -303,6 +309,20 @@ local function RememberInteraction(now)
     interaction = {guid = shownGUID, at = now, expires = now + 2, record = shownObjective, count = shownCount}
 end
 
+local function CompleteCast(cast, now)
+    if cast.completed then return end
+    cast.completed = true
+    if activeCast == cast then activeCast = nil end
+    if recentCast == cast then recentCast = nil end
+    if not label:IsShown() or cast.object ~= shownGUID then return end
+
+    SetCastProgress(1)
+    ClearCastTimer()
+    SetCastAlpha(1)
+    -- The objective update and the soft target clearing can lag behind cast success.
+    completionUntil = now + 0.8
+end
+
 local function CheckPickup(now)
     if not interaction then return end
     if now > interaction.expires then
@@ -313,7 +333,14 @@ local function CheckPickup(now)
     if record and interaction.count and ReadValue(questLog.IsOnQuest, record.questId) == true then
         local _, count = GetProgress(record.questId, record.objective)
         if count and count > interaction.count then
-            if shownGUID == interaction.guid then pulseAt = now end
+            if shownGUID == interaction.guid then
+                local cast = interaction.cast
+                if cast and cast == activeCast and (cast.stopDeadline or (cast.endTime and now >= cast.endTime)) then
+                    CompleteCast(cast, now)
+                elseif not (cast and cast.completed) then
+                    pulseAt = now
+                end
+            end
             interaction = nil
         end
     end
@@ -327,7 +354,7 @@ end
 
 local function RefreshCast(now)
     local cast = activeCast
-    if not cast then return end
+    if not cast or cast.stopDeadline then return end
     local ok, _, _, _, startMS, endMS, _, field7, field8, _, field10, field11 = pcall(cast.reader, "player")
     local matches
     if ok then
@@ -351,6 +378,7 @@ local function RefreshCast(now)
             end
         end
     end
+    if matches ~= false and cast.endTime and now >= cast.endTime and now < cast.endTime + castResultGrace then return end
     cast.startTime, cast.endTime = nil, nil
     -- Starts and pushback can arrive before the reader has the updated timing.
     if matches == false or now - (cast.updatedAt or cast.at) > castWindow then activeCast = nil end
@@ -375,6 +403,7 @@ local castEnds = {
 
 local function TrackCast(cast)
     if activeCast == cast then return end
+    if activeCast or completionUntil then ClearCastDisplay() end
     if not interaction or interaction.guid ~= cast.object or interaction.cast
         or math.abs(cast.at - interaction.at) > castWindow then
         RememberInteraction(cast.at)
@@ -384,6 +413,10 @@ end
 
 local function OnInteraction()
     if not HasCurrentObject() then return end
+    if completionUntil or (activeCast and activeCast.stopDeadline) then
+        activeCast = nil
+        ClearCastDisplay()
+    end
     local now = GetTime()
     if not (activeCast and interaction and interaction.guid == shownGUID) then RememberInteraction(now) end
     local cast = recentCast
@@ -421,14 +454,26 @@ local function OnPlayerCast(event, first, second, third, fourth)
             and MatchesCast(activeCast, PublicValue(first), PublicValue(third)) ~= false then
             activeCast.updatedAt = now
         end
+    elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+        local cast = activeCast or (interaction and interaction.cast)
+        if cast and not cast.channel and MatchesCast(cast, PublicValue(first), PublicValue(third)) then
+            CompleteCast(cast, now)
+        end
     else
         local guid, barID = PublicValue(first), third
         if castEnds[event] == 4 then barID = fourth end
         barID = PublicValue(barID)
         if MatchesCast(recentCast, guid, barID) then recentCast = nil end
-        if MatchesCast(activeCast, guid, barID) then
-            activeCast = nil
-            ClearCastDisplay()
+        local cast = activeCast
+        if MatchesCast(cast, guid, barID) then
+            if event == "UNIT_SPELLCAST_STOP" and cast.endTime and math.abs(cast.endTime - now) <= 0.3 then
+                -- A stop near the deadline can arrive just before the success event.
+                cast.stopDeadline = cast.stopDeadline or now + castResultGrace
+                ClearCastTimer()
+            else
+                activeCast = nil
+                ClearCastDisplay()
+            end
         end
         if event ~= "UNIT_SPELLCAST_STOP"
             and (event ~= "UNIT_SPELLCAST_CHANNEL_STOP" or PublicValue(third))
@@ -443,7 +488,44 @@ local function Approach(value, goal, step)
     return math.max(value - step, goal)
 end
 
+local function AnimateCast(now, delta)
+    local cast = activeCast
+    if completionUntil then
+        if now >= completionUntil then
+            local nextAlpha = Approach(castAlpha, 0, delta / 0.18)
+            if nextAlpha > 0 then SetCastAlpha(nextAlpha) else ClearCastDisplay() end
+        end
+        return
+    end
+    if cast and (cast.stopDeadline
+        or (cast.endTime and now >= cast.endTime and now < cast.endTime + castResultGrace)) then
+        if shownTenths then ClearCastTimer() end
+        return
+    end
+
+    local timed = cast and cast.endTime and now < cast.endTime
+    local casting = timed and anchor and cast.object == shownGUID
+    if casting then
+        SetCastProgress(math.max(0, math.min(1, (now - cast.startTime) / (cast.endTime - cast.startTime))))
+        local tenths = math.ceil((cast.endTime - now) * 10)
+        if tenths ~= shownTenths then
+            timer:SetText(("%.1fs"):format(tenths / 10))
+            shownTenths = tenths
+        end
+    end
+    if timed then
+        local nextAlpha = Approach(castAlpha, casting and 1 or 0, delta / (casting and 0.10 or 0.16))
+        if nextAlpha ~= castAlpha then SetCastAlpha(nextAlpha) end
+    elseif castAlpha > 0 or shownTenths then
+        ClearCastDisplay()
+    end
+end
+
 local function Animate(now, delta)
+    if activeCast and activeCast.stopDeadline and now >= activeCast.stopDeadline then
+        activeCast = nil
+        ClearCastDisplay()
+    end
     if not label:IsShown() then return end
     if anchor then
         if anchor:IsForbidden() or ReadValue(anchor.IsVisible, anchor) ~= true then
@@ -471,23 +553,7 @@ local function Animate(now, delta)
     local blend = Approach(rangeBlend, shownOutOfRange and 1 or 0, delta / 0.18)
     if blend ~= rangeBlend then SetRangeBlend(blend) end
 
-    local cast = activeCast
-    local timed = cast and cast.endTime and now < cast.endTime
-    local casting = timed and anchor and cast.object == shownGUID
-    if casting then
-        SetCastProgress(math.max(0, math.min(1, (now - cast.startTime) / (cast.endTime - cast.startTime))))
-        local tenths = math.ceil((cast.endTime - now) * 10)
-        if tenths ~= shownTenths then
-            timer:SetText(("%.1fs"):format(tenths / 10))
-            shownTenths = tenths
-        end
-    end
-    if timed then
-        local nextCastAlpha = Approach(castAlpha, casting and 1 or 0, delta / (casting and 0.10 or 0.16))
-        if nextCastAlpha ~= castAlpha then SetCastAlpha(nextCastAlpha) end
-    elseif shownTenths then
-        ClearCastDisplay()
-    end
+    AnimateCast(now, delta)
 
     local pulse = pulseAt and math.max(0, 1 - (now - pulseAt) / 0.62) or 0
     if pulse == 0 then pulseAt = nil end
@@ -562,7 +628,8 @@ driver:SetScript("OnEvent", function(_, event, token, newTarget, arg3, arg4, arg
     elseif event == "PLAYER_SOFT_TARGET_INTERACTION" then
         OnInteraction()
         elapsed = interval
-    elseif event == "UNIT_SPELLCAST_SENT" or castStarts[event] or castUpdates[event] ~= nil or castEnds[event] then
+    elseif event == "UNIT_SPELLCAST_SENT" or event == "UNIT_SPELLCAST_SUCCEEDED"
+        or castStarts[event] or castUpdates[event] ~= nil or castEnds[event] then
         if PublicValue(token) ~= "player" or not (anchor or activeCast) then return end
         OnPlayerCast(event, newTarget, arg3, arg4, arg5)
         elapsed = interval
@@ -587,6 +654,7 @@ for _, event in ipairs({"PLAYER_ENTERING_WORLD", "PLAYER_SOFT_INTERACT_CHANGED",
     driver:RegisterEvent(event)
 end
 driver:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player")
+driver:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 for event in pairs(castStarts) do driver:RegisterUnitEvent(event, "player") end
 for event in pairs(castUpdates) do driver:RegisterUnitEvent(event, "player") end
 for event in pairs(castEnds) do driver:RegisterUnitEvent(event, "player") end
