@@ -1813,23 +1813,46 @@ local function SelectQuestAction(index)
 end
 
 local function LayoutQuestActions(self)
-    local offset = 58
     local preview, needsRewardData = {}
     if self.pinEntry then
         preview[1], preview[2], preview[3], needsRewardData = addon.GetMapQuestPreview(self.questId, self.pinEntry.waypoint)
     end
+    local heights, fixedPreviewHeight = {}, 0
     for i, line in ipairs(self.preview) do
         local text = preview[i]
         if text and text ~= "" then
             line:SetText(i == 3 and ("Rewards  ·  " .. text) or text)
-            line:SetPoint("TOPLEFT", 17, -offset)
-            line:Show()
-            local maxLines = i == 2 and 3 or 2
-            line:SetMaxLines(maxLines)
+            line:SetMaxLines(i == 2 and 0 or 2)
             line:SetHeight(0)
-            local _, fontSize = line:GetFont()
-            local height = math.min(math.ceil(line:GetStringHeight()), maxLines * (math.ceil(fontSize) + 2))
+            line:Show()
+            local height = math.ceil(line:GetStringHeight())
+            if i ~= 2 then
+                local _, fontSize = line:GetFont()
+                height = math.min(height, 2 * (math.ceil(fontSize) + 2))
+                fixedPreviewHeight = fixedPreviewHeight + height + 6
+            end
+            heights[i] = height
+        end
+    end
+    local baseHeight = 100 + #self.options * 31 + self.footerHeight
+    if heights[2] then
+        local screenHeight = UIParent:GetHeight() * UIParent:GetEffectiveScale() / self:GetEffectiveScale()
+        local available = math.floor(screenHeight - 24 - baseHeight - fixedPreviewHeight - 10)
+        if heights[2] > available then
+            local objectives = self.preview[2]
+            local _, fontSize = objectives:GetFont()
+            local maxLines = math.floor(available / (math.ceil(fontSize) + 2))
+            heights[2] = maxLines > 0 and available or nil
+            if heights[2] then objectives:SetMaxLines(maxLines) end
+        end
+    end
+    local offset = 58
+    for i, line in ipairs(self.preview) do
+        local height = heights[i]
+        if height then
+            line:SetPoint("TOPLEFT", 17, -offset)
             line:SetHeight(height)
+            line:Show()
             offset = offset + height + 6
         else
             line:Hide()
@@ -1839,7 +1862,7 @@ local function LayoutQuestActions(self)
     for i = 1, #self.options do
         self.rows[i]:SetPoint("TOPLEFT", 17, -offset - (i - 1) * 31)
     end
-    self:SetSize(panelWidth, offset + 42 + #self.options * 31 + self.footerHeight)
+    self:SetSize(panelWidth, baseHeight + offset - 58)
     return needsRewardData
 end
 
@@ -2620,6 +2643,7 @@ panel:SetScript("OnEvent", function(self, event, id)
         OnQuestFocusChanged()
     elseif (event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED") and self:IsShown() then
         if panelMap then AnchorMapPanel(panelMap) else AnchorTrackerPanel() end
+        if questActions and questActions:IsShown() and questActions.pinEntry then LayoutQuestActions(questActions) end
     elseif event == "WORLD_MAP_OPEN" and mapCenterRequest and mapCenterRequest.mapId == id then
         mapCenterRequest.opened = true
     end
