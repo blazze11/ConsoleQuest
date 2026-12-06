@@ -1772,6 +1772,10 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         for index, boss in ipairs(roster) do
             Add(boss.name, "quest", symbols.boss, "boss:" .. index, nil, {boss = boss, bossIndex = index}, BossSummary(boss))
         end
+    elseif type(self.questList) == "table" then
+        for _, quest in ipairs(self.questList) do
+            Add(quest.label, "quest", symbols.available, quest.id, nil, quest)
+        end
     elseif self.questList then
         AddQuestLogRows(Add)
     elseif self.trackShelf then
@@ -2128,6 +2132,7 @@ function card:LoadQuest(id, name, previous)
     self.bossIndex = previous and previous.bossIndex
     self.trackShelf = previous and previous.trackShelf
     self.questList = previous and previous.questList
+    self.pinQuest, self.pinQuestActions = previous and previous.pinQuest, previous and previous.pinQuestActions
     self.currentChainExpanded = previous and previous.currentChainExpanded
     self.questRoute = previous and previous.questRoute
     self.questChainRoot = previous and previous.questChainRoot
@@ -2266,6 +2271,7 @@ local function CaptureNavigation(self)
         lootDungeon = self.lootDungeon, boss = self.boss, bossIndex = self.bossIndex,
         trackShelf = self.trackShelf, questRoute = self.questRoute, questChainRoot = self.questChainRoot,
         currentChainExpanded = self.currentChainExpanded, questList = self.questList,
+        pinQuest = self.pinQuest, pinQuestActions = self.pinQuestActions,
     }
 end
 
@@ -2516,6 +2522,9 @@ function card:Activate(openDetails)
         self.compareKey = self.compareKey ~= row.key and row.key or nil
         self:Refresh(false, nil, true)
     elseif row.quest then
+        if self.pinQuestActions and row.quest.fromPin and not openDetails then
+            return addon.OpenMapQuestActions(row.quest)
+        end
         local tracked = row.quest.track
         if self.trackShelf and not (tracked and tracked.group) then return end
         local previous = self.history[#self.history]
@@ -2532,6 +2541,8 @@ function card:Activate(openDetails)
             LoadBossLoot(self, row.quest.bossIndex)
         elseif row.quest.dungeon then
             LoadDungeon(self, row.quest.dungeon)
+        elseif row.quest.fromPin then
+            self:LoadQuest(row.quest.id, row.quest.text, {pinQuest = row.quest, scroll = 0})
         else
             self:LoadQuest(row.quest.id, row.quest.text)
         end
@@ -2552,7 +2563,7 @@ local function ResetQuestDetails(self)
     self.movePreview, self.anchorToPreview = nil, nil
     self.lootDungeon, self.boss, self.bossIndex = nil, nil, nil
     self.trackShelf, self.questRoute, self.questChainRoot = nil, nil, nil
-    self.questList = nil
+    self.questList, self.pinQuest, self.pinQuestActions = nil, nil, nil
     self.currentChainExpanded = nil
     HideReward()
 end

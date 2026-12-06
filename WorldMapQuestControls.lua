@@ -100,9 +100,12 @@ local function GetPinQuest(node)
     if not node or not node:IsVisible() then return end
     local pin = node
     while pin and pin ~= map do
-        local id, name, questiePin, openMapKind
+        local id, name, questiePin, openMapKind, nativeOffer
         if pin.pinTemplate == "QuestPinTemplate" and pin.GetQuestID and pin:GetMap() == map then
             id = pin:GetQuestID()
+        elseif (pin.pinTemplate == "QuestOfferPinTemplate" or pin.pinTemplate == "StorylineQuestPinTemplate")
+            and pin:GetMap() == map then
+            id, nativeOffer = pin.questID, true
         elseif questiePinTemplate and pin.pinTemplate == questiePinTemplate and pin:GetMap() == map then
             local icon = pin.icon
             local info = icon and icon:IsVisible() and not icon.hidden and icon.data
@@ -113,7 +116,7 @@ local function GetPinQuest(node)
             if openMapKind and IsWithin(pin, map) then id, name = pin.data.id, pin.data.name end
         end
         if issecretvalue and issecretvalue(id) then return end
-        if type(id) == "number" and id > 0 then return id, name, questiePin, pin, openMapKind end
+        if type(id) == "number" and id > 0 then return id, name, questiePin, pin, openMapKind, nativeOffer end
         pin = pin:GetParent()
     end
 end
@@ -401,6 +404,14 @@ local function IsWaypointPoint(mapID, mapX, mapY)
         and IsNormalizedMapPoint(mapX, mapY)
 end
 
+local function GetOpenMapPinWaypoint(pin)
+    local mapID = pin.data.map
+    if OpenMapAPI.MapFromWorld and mapID and pin.u and pin.v then
+        local x, y = OpenMapAPI.MapFromWorld(mapID, pin.u, pin.v)
+        if IsWaypointPoint(mapID, x, y) then return {mapID = mapID, x = x, y = y} end
+    end
+end
+
 local function GetPinWaypoint(node)
     local _, _, questiePin, pin, openMapKind = GetPinQuest(node)
     if not pin then return end
@@ -410,9 +421,8 @@ local function GetPinWaypoint(node)
         local icon = pin.icon
         mapID = icon.UiMapID
         if IsMapValue(icon.x, "number") and IsMapValue(icon.y, "number") then mapX, mapY = icon.x / 100, icon.y / 100 end
-    elseif openMapKind and api.MapFromWorld then
-        mapID = pin.data.map
-        if mapID and pin.u and pin.v then mapX, mapY = api.MapFromWorld(mapID, pin.u, pin.v) end
+    elseif openMapKind then
+        return GetOpenMapPinWaypoint(pin)
     elseif pin.GetPosition then
         mapID = map:GetMapID()
         mapX, mapY = pin:GetPosition()
@@ -432,6 +442,67 @@ end
 
 local function CanOpenPinQuestPanel(id)
     return id and addon.IsQuestieReady() and addon.OpenWorldMapQuestDetails
+end
+
+local function SameQuestLocation(x, y, otherX, otherY)
+    return IsMapValue(x, "number") and IsMapValue(y, "number")
+        and IsMapValue(otherX, "number") and IsMapValue(otherY, "number")
+        and math.abs(x - otherX) <= 0.0001 and math.abs(y - otherY) <= 0.0001
+end
+
+local function GetQuestsAtOffer(node, id, name, waypoint)
+    local _, _, questiePin, pin, openMapKind, nativeOffer = GetPinQuest(node)
+    if not pin then return end
+    local quests, seen = {}, {}
+    local function Add(questID, questName, point)
+        if not IsMapValue(questID, "number") or questID <= 0 or seen[questID] then return end
+        seen[questID] = true
+        quests[#quests + 1] = {id = questID, text = questName, waypoint = point or waypoint, fromPin = true}
+    end
+    Add(id, name, waypoint)
+    if questiePin and pin.icon.data.Type == "available" and waypoint and map.EnumeratePinsByTemplate then
+        for candidate in map:EnumeratePinsByTemplate(questiePinTemplate) do
+            local icon = candidate.icon
+            local info = icon and icon:IsVisible() and not icon.hidden and icon.data
+            if info and info.Type == "available" and info.QuestData and icon.UiMapID == waypoint.mapID then
+                local point = GetPinWaypoint(candidate)
+                if point and SameQuestLocation(point.x, point.y, waypoint.x, waypoint.y) then
+                    Add(info.Id, info.QuestData.name, point)
+                end
+            end
+        end
+    elseif openMapKind == "offer" then
+        local set = OpenMap.MapStitch.GetPinSet("questoffers")
+        for _, candidate in ipairs(set and set.pins or {}) do
+            local info = candidate.data
+            -- Declutter can hide the other offers at this exact location.
+            if info and info.map == pin.data.map and (candidate:IsVisible()
+                or candidate.omClut and candidate:GetParent():IsVisible())
+                and SameQuestLocation(candidate.u, candidate.v, pin.u, pin.v) then
+                Add(info.id, info.name, GetOpenMapPinWaypoint(candidate))
+            end
+        end
+    elseif nativeOffer and pin.GetPosition and C_QuestLine and C_QuestLine.GetAvailableQuestLines then
+        local x, y = pin:GetPosition()
+        local sameFloor = Enum and Enum.QuestLineFloorLocation and Enum.QuestLineFloorLocation.Same or 2
+        local lines = C_QuestLine.GetAvailableQuestLines(map:GetMapID())
+        if IsMapValue(lines, "table") and not (issecrettable and issecrettable(lines)) then
+            for _, line in ipairs(lines) do
+                if not line.isHidden and not line.inProgress and (not line.floorLocation or line.floorLocation == sameFloor)
+                    and SameQuestLocation(line.x, line.y, x, y) then
+                    Add(line.questID, line.questName)
+                end
+            end
+        end
+    end
+    return #quests > 1 and quests or nil
+end
+
+local function OpenPinQuestPanel(node, id, name, onClose, actions)
+    local waypoint = GetPinWaypoint(node)
+    local quests = addon.OpenWorldMapQuestChoices and GetQuestsAtOffer(node, id, name, waypoint)
+    if quests then return addon.OpenWorldMapQuestChoices(quests, onClose, actions) end
+    return addon.OpenWorldMapQuestDetails(id, name, onClose, true, actions, waypoint)
 end
 
 local function IsPanMarkerUnderReticle(view, worldX, worldY, zoom, marker)
@@ -874,8 +945,7 @@ panInput:SetScript("OnGamePadButtonUp", function(self, key)
             local actions = key == questActionsKey
             OpenPanPanel(function(onClose)
                 if GetPinQuest(panTargetNode) == id and CanOpenPinQuestPanel(id) then
-                    return addon.OpenWorldMapQuestDetails(id, name, onClose, true, actions,
-                        actions and GetPinWaypoint(panTargetNode))
+                    return OpenPinQuestPanel(panTargetNode, id, name, onClose, actions)
                 end
             end)
         end
@@ -1024,6 +1094,10 @@ local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId
     if questId or inPan then
         -- The reticle can target Questie objectives skipped by the ConsolePort cursor.
         AddQuestPins("QuestPinTemplate")
+        if inPan and not questId then
+            AddQuestPins("QuestOfferPinTemplate")
+            AddQuestPins("StorylineQuestPinTemplate")
+        end
         AddQuestPins(questiePinTemplate, true)
     end
     if cursorNodes and (inPan or not questId or #candidates == 0) then
@@ -1184,11 +1258,11 @@ local function SetPanHover(node, mode)
             cursor:OnLeaveNode(panHoverNode)
         end
         panHoverNode, panHoverKind = node, nil
-        local id, _, questiePin, _, openMapKind = GetPinQuest(node)
+        local id, _, questiePin, _, openMapKind, nativeOffer = GetPinQuest(node)
         if HasPanShiftTooltip(node) then
             panHoverKind = "questie"
             ShowPanQuestieTooltip(node)
-        elseif id and not questiePin and openMapKind ~= "offer" and ShowPanQuestLogTooltip(node, id) then
+        elseif id and not questiePin and not nativeOffer and openMapKind ~= "offer" and ShowPanQuestLogTooltip(node, id) then
             panHoverKind = "questLog"
         elseif node and cursor and cursor.OnEnterNode then
             cursor:OnEnterNode(node)
@@ -1697,7 +1771,8 @@ local function OpenControllerQuestDetails(list, questId, name, pin, actions)
         return not pin or (CanUseCursor() and not GetOpenMenu() and ConsolePort:GetCursorNode() == pin
             and GetPinQuest(pin) == questId)
     end, function(onClose)
-        return addon.OpenWorldMapQuestDetails(questId, name, onClose, pin ~= nil, actions, actions and GetPinWaypoint(pin))
+        if pin then return OpenPinQuestPanel(pin, questId, name, onClose, actions) end
+        return addon.OpenWorldMapQuestDetails(questId, name, onClose, false, actions)
     end, function()
         if pin and CanUseCursor() and not GetOpenMenu() and GetPinQuest(pin) == questId then
             ConsolePort:SetCursorNodeIfActive(pin, true)

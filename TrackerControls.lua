@@ -990,10 +990,15 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
         if action then Add("PAD1", "A", action) end
     elseif details.questList then
         local id = DetailsActionQuestID()
+        local pinList = type(details.questList) == "table"
         Add("DIRPADVERTICAL", "↑↓", "Select", not hasChoices)
-        Add("PADRSHOULDER", "RB", "Actions", not CanOpenDetailsActions(id))
-        Add("PAD1", "A", "Details", not id)
-        Add("PAD4", "Y", id and addon.IsControllerQuestTracked(id) and "Hide" or "Show", not id, {"Hide", "Show"})
+        if not details.pinQuestActions then
+            Add("PADRSHOULDER", "RB", "Actions", not (id and pinList or CanOpenDetailsActions(id)))
+        end
+        Add("PAD1", "A", details.pinQuestActions and "Actions" or "Details", not id)
+        if not pinList then
+            Add("PAD4", "Y", id and addon.IsControllerQuestTracked(id) and "Hide" or "Show", not id, {"Hide", "Show"})
+        end
     elseif details.trackShelf then
         local hiddenChains = details.trackShelf == "hidden"
         local currentChains = details.trackShelf == "current"
@@ -1072,7 +1077,7 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
         elseif hasChoices then
             Add("DIRPADVERTICAL", "↑↓", "Select")
         end
-        if CanOpenDetailsActions(details.questId) then Add("PADRSHOULDER", "RB", "Actions") end
+        if details.pinQuest or CanOpenDetailsActions(details.questId) then Add("PADRSHOULDER", "RB", "Actions") end
         local route, _, existingChain = details:GetQuestChain()
         if route then Add("PADLTRIGGER", "LT", existingChain and "Back to chain" or "Show chain") end
         if action then Add("PAD1", "A", action) end
@@ -2001,6 +2006,10 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
             keepPanel = true,
             allowOutsideLog = entry.fromPin,
             func = function()
+                if entry.fromPin and type(details.questList) == "table" then
+                    details:Activate(true)
+                    return
+                end
                 local chain = entry.step and entry.chain
                 local state = chain and {questRoute = chain.route, questChainRoot = chain.root, scroll = 0} or nil
                 OpenDetails(entry, state)
@@ -2104,6 +2113,10 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
     return ShowQuestActions(entry, options, fromMap, closePanel)
 end
 
+function addon.OpenMapQuestActions(entry)
+    if not InCombatLockdown() then return OpenQuestActions(entry, details.pinQuest ~= nil) end
+end
+
 local function OpenTrackerQuestActions(entry)
     local openedFromField = not panel:IsShown()
     if openedFromField then OpenTracker({key = entry.key}, nil, true) end
@@ -2155,6 +2168,12 @@ function field.OnHeaderClick(entry, button)
 end
 
 local function OpenDetailsActions()
+    if details.pinQuest then return addon.OpenMapQuestActions(details.pinQuest) end
+    if type(details.questList) == "table" then
+        local quest = details.focused and details.focused.quest
+        if quest then return addon.OpenMapQuestActions(quest) end
+        return
+    end
     local id = DetailsActionQuestID()
     if not id then return end
     local name = id == details.questId and not details.chain and details.questName
@@ -2221,7 +2240,7 @@ local function HandleDetailsButton(button)
         ChangeFocus(DetailsActionQuestID())
     elseif button == "PAD4" then
         if details.questList then
-            ChangeVisibility(DetailsActionQuestID())
+            if details.questList == true then ChangeVisibility(DetailsActionQuestID()) end
         elseif details.trackShelf then
             details:ChangeTrackedChain("visibility")
         elseif details:CanExpandQuest(details.focused) then
@@ -2547,18 +2566,36 @@ function addon.OpenWorldMapDungeonQuests(dungeons, onClose)
     return true
 end
 
+local function WorldMapQuestName(id, name)
+    if not (issecretvalue and issecretvalue(name)) and type(name) == "string" and name ~= "" then return name end
+    local quest = trackerData.GetQuest and trackerData.GetQuest(id)
+    name = (quest and quest.name) or (C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id))
+    if not (issecretvalue and issecretvalue(name)) and type(name) == "string" and name ~= "" then return name end
+end
+
+function addon.OpenWorldMapQuestChoices(quests, onClose, actions)
+    if not (#quests > 1 and CanOpenWorldMapPanel()) then return end
+    for _, quest in ipairs(quests) do
+        local id = quest.id
+        local storedName = questDB.QueryQuestSingle and questDB.QueryQuestSingle(id, "name")
+        quest.text = WorldMapQuestName(id, quest.text) or storedName or ("Quest #" .. id)
+        local formatted = storedName and questLib.GetColoredQuestName and questLib:GetColoredQuestName(id, true, false)
+        quest.label = formatted and addon.ColorJournalQuestPrefix(formatted) or quest.text
+    end
+    OpenWorldMapPanel(onClose)
+    OpenDetails({text = "Quests at this marker"}, {questList = quests, pinQuestActions = actions,
+        focus = quests[1].id, scroll = 0})
+    return true
+end
+
 function addon.OpenWorldMapQuestDetails(id, name, onClose, fromPin, actions, waypoint)
     if not (id and CanOpenWorldMapPanel()) then return end
     if not fromPin and not (trackerData.ContainsQuest and trackerData.ContainsQuest(id)) then return end
     if actions and not (fromPin or CanOpenDetailsActions(id)) then return end
-    if (issecretvalue and issecretvalue(name)) or type(name) ~= "string" or name == "" then
-        local quest = trackerData.GetQuest and trackerData.GetQuest(id)
-        name = (quest and quest.name)
-            or (C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id))
-        if (issecretvalue and issecretvalue(name)) or type(name) ~= "string" or name == "" then
-            if not fromPin then return end
-            name = (questDB.QueryQuestSingle and questDB.QueryQuestSingle(id, "name")) or ("Quest #" .. id)
-        end
+    name = WorldMapQuestName(id, name)
+    if not name then
+        if not fromPin then return end
+        name = (questDB.QueryQuestSingle and questDB.QueryQuestSingle(id, "name")) or ("Quest #" .. id)
     end
     OpenWorldMapPanel(onClose)
     local entry = {id = id, text = name, fromPin = fromPin, waypoint = waypoint}
@@ -2568,7 +2605,7 @@ function addon.OpenWorldMapQuestDetails(id, name, onClose, fromPin, actions, way
             return
         end
     else
-        OpenDetails(entry)
+        OpenDetails(entry, fromPin and {pinQuest = entry, scroll = 0} or nil)
     end
     return true
 end
