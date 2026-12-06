@@ -2257,9 +2257,12 @@ end
 
 function card:FitToContent()
     local dungeon = self:GetSummaryDungeon()
-    local bannerSpace = 0
+    local dungeonRoute = self.chain and self.chain.area ~= "quest"
+    local cap = self.dungeons and dungeonListHeight
+        or (dungeon or self.boss or self.trackShelf or self.questList or dungeonRoute) and dungeonQuestHeight
     local summaryTop = dungeonSummaryTop
     if dungeon then
+        local bannerSpace = 0
         dungeonLevels:SetText(dungeon.levels)
         dungeonLevels:SetTextColor(DungeonLevelColor(dungeon))
         dungeonZone:SetText(dungeon.zone)
@@ -2281,8 +2284,8 @@ function card:FitToContent()
             + math.ceil(dungeonQuestCountHeading:GetStringHeight() + dungeonQuestCount:GetStringHeight()))
         summaryTop = math.max(summaryTop, 24 + math.ceil(nameText:GetStringHeight()))
         dungeonSummary:SetPoint("TOPLEFT", 20, -summaryTop)
-        -- Leave room to browse quest rows even when the journal opens near the bottom of the screen.
-        local available = self:GetAvailableHeight() - summaryTop - factsHeight
+        -- Fit the banner inside the panel budget and leave room to browse quest rows.
+        local available = math.min(self:GetAvailableHeight(), cap) - summaryTop - factsHeight
             - detailBottom - 10 - 2 * dungeonBannerGap - 100
         local bannerHeight = math.floor(math.min(dungeonBannerHeight, available))
         if bannerHeight >= 48 then
@@ -2309,9 +2312,6 @@ function card:FitToContent()
     scroll:SetPoint("TOPLEFT", 20, -top)
     local desired = content:GetHeight() + top + detailBottom + 4
     if not self.dungeons and (not self.dungeon or #focusRows > 0) then desired = math.max(368, desired) end
-    local cap = self.dungeons and dungeonListHeight
-        or (dungeon or self.boss or self.trackShelf or self.questList or self.chain and self.chain.faction) and
-            (dungeonQuestHeight + bannerSpace)
     self:FitToHeight(cap and math.min(cap, desired) or desired, top)
 end
 
