@@ -1398,7 +1398,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Mor Grayhoof", tag = "Rare", displayID = 15997,
+            name = "Mor Grayhoof", tag = "Rare", displayID = 15997, trackInRun = false,
             loot = {
                 22306, 22319, 22322, 22325, 22398,
             },
@@ -1428,7 +1428,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Burning Felguard", tag = "Rare", displayID = 5047,
+            name = "Burning Felguard", tag = "Rare", displayID = 5047, trackInRun = false,
             loot = {
                 13181, 13182,
             },

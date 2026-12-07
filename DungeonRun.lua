@@ -41,7 +41,8 @@ local function GetEncounterRoster(area)
     for index, boss in ipairs(addon.ForeverDungeonLoot[area.id] or {}) do
         if group and boss.name == group.name then
             combinedEntry.bossIndex = index
-        elseif (boss.tag ~= "Optional" or boss.trackInRun) and (not boss.faction or boss.faction == faction)
+        elseif (boss.trackInRun or (boss.trackInRun == nil and boss.tag ~= "Optional"))
+            and (not boss.faction or boss.faction == faction)
             and not (omitted[area.id] and omitted[area.id][boss.name]) then
             local key = area.id .. ":" .. boss.name
             local ids = metadata[boss.name] or {}
