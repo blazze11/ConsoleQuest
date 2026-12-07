@@ -661,7 +661,7 @@ local function AddDungeonRunRows(list, combatSection, portraitColumns)
             key = "field:run:boss:" .. boss.key, text = boss.name, state = boss.state,
             bossDungeon = boss.dungeon, bossIndex = boss.bossIndex, firstBossIndex = boss.firstBossIndex,
             portraitRow = portraitRow, displayID = boss.displayID, lootMembers = boss.lootMembers,
-            rare = boss.rare, optional = boss.optional,
+            rare = boss.rare, optional = boss.optional, spotted = boss.spotted,
         }
         if index - portraitRow.first + 1 == portraitColumns then portraitRow = nil end
     end
@@ -1040,6 +1040,26 @@ local function DrawRow(row, entry, width, size, bodySize, focusId)
     return height
 end
 
+local function SetRarePortraitBlink(button, active)
+    local blink = button.rimBlink
+    if active then
+        if not blink then
+            blink = button.rim:CreateAnimationGroup()
+            blink:SetLooping("BOUNCE")
+            local fade = blink:CreateAnimation("Alpha")
+            fade:SetFromAlpha(1)
+            fade:SetToAlpha(0.25)
+            fade:SetDuration(0.4)
+            fade:SetSmoothing("IN_OUT")
+            button.rimBlink = blink
+        end
+        if not blink:IsPlaying() then blink:Play() end
+    elseif blink and blink:IsPlaying() then
+        blink:Stop()
+        button.rim:SetAlpha(1)
+    end
+end
+
 local function NewBossPortrait()
     local button = CreateFrame("Button", nil, content)
     button:SetSize(portraitSize, portraitSize)
@@ -1091,7 +1111,7 @@ local function NewBossPortrait()
         if not GameTooltip or GameTooltip:IsForbidden() then return end
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:SetText(self.entry.text)
-        local status = self.entry.state == "completed" and "Defeated" or "Not defeated"
+        local status = self.entry.state == "completed" and "Defeated" or self.entry.spotted and "Spotted alive" or "Not defeated"
         local kind = self.entry.rare and "Rare" or self.entry.optional and "Optional"
         GameTooltip:AddLine(kind and (kind .. " · " .. status) or status, unpack(colors.secondary))
         if not InCombatLockdown() then
@@ -1103,7 +1123,10 @@ local function NewBossPortrait()
         if GameTooltip and not GameTooltip:IsForbidden() and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
     end
     button:SetScript("OnLeave", HideTooltip)
-    button:SetScript("OnHide", HideTooltip)
+    button:SetScript("OnHide", function(self)
+        HideTooltip(self)
+        SetRarePortraitBlink(self, false)
+    end)
     addon.HookJournalRowHover(button, function(self)
         if field.OnHoverRow then field.OnHoverRow(self.entry) end
     end)
@@ -1132,7 +1155,8 @@ local function DrawBossPortrait(button, entry, column, y, combat)
     button:SetPoint("TOPLEFT", portraitInset + column * portraitStep, -y)
     local defeated = entry.state == "completed"
     if entry.rare or entry.optional then
-        button.rim:SetVertexColor(0.66, 0.47, 0.85)
+        if entry.spotted then button.rim:SetVertexColor(0.94, 0.72, 1)
+        else button.rim:SetVertexColor(0.66, 0.47, 0.85) end
         button.selectionFill:SetVertexColor(0.90, 0.74, 1)
     else
         button.rim:SetVertexColor(0.56, 0.39, 0.22)
@@ -1143,6 +1167,7 @@ local function DrawBossPortrait(button, entry, column, y, combat)
     button.check:SetShown(defeated)
     button:SetMouseClickEnabled(not combat)
     button:Show()
+    SetRarePortraitBlink(button, entry.spotted)
     rowsByKey[entry.key] = button
     addon.SetJournalSelected(button, entry.key == selectedRowKey)
 end
@@ -1180,7 +1205,7 @@ end
 
 local visibleFields = {"key", "text", "depth", "count", "heading", "expandable", "isCollapsed", "state",
     "chain", "stepProgress", "hasCompleted", "showCompleted", "combatCollapsed",
-    "itemID", "itemLink", "itemTexture", "itemCharges", "displayID", "rare", "optional"}
+    "itemID", "itemLink", "itemTexture", "itemCharges", "displayID", "rare", "optional", "spotted"}
 local function SameObjectives(currentObjectives, previousObjectives)
     if currentObjectives == previousObjectives then return true end
     if not (currentObjectives and previousObjectives) or #currentObjectives ~= #previousObjectives then return false end

@@ -4,6 +4,8 @@ local field = addon.FieldTracker
 local run, currentDungeon, isExactDungeonMatch, ghostRun, demoRun
 local encounterRosters = {}
 local livingGuids, livingNames = {}, {}
+local rareSightings, sightingsRun = {}, nil
+local rareBlinkSeconds = 5
 local resumeTimeout = 90 * 60
 local localizedBossNames = addon.ForeverDungeonBossNames or {}
 local bossDrops = addon.ForeverDungeonBossDrops or {}
@@ -190,6 +192,7 @@ function addon.GetFieldDungeonRun(showRows)
                             displayID = portrait and portrait.displayID,
                             lootMembers = not entry.bossIndex and entry.members or nil,
                             state = done and "completed" or "active", rare = entry.rare == true, optional = entry.optional,
+                            spotted = not done and view == run and rareSightings[entry] and rareSightings[entry] > GetTime(),
                         }
                     end
                 end
@@ -301,6 +304,7 @@ local function SyncDungeonRun(event)
     run = saved.run
     run.leftAt = nil
     if previous ~= run then livingGuids, livingNames = {}, {} end
+    if sightingsRun ~= run then rareSightings, sightingsRun = {}, run end
     if run.started then
         -- Keep the elapsed time for older runs with recorded activity. Idle runs can still wait for a pull.
         if not run.combatStarted and (next(run.kills) or (run.lootedCoins or run.gold or 0) > 0 or #(run.items or {}) > 0) then
@@ -342,6 +346,15 @@ local function GetEncounterAreas()
     return areas
 end
 
+local function MatchesMemberName(member, name)
+    if not name then return false end
+    if name == member.localizedName or name == NormalizeNameForMatch(member.name) then return true end
+    for _, alias in ipairs(member.ids.aliases or {}) do
+        if NormalizeNameForMatch(alias) == name then return true end
+    end
+    return false
+end
+
 local function RecordKill(encounter, name, npc)
     if not CanRecordKills() then return end
     name = NormalizeNameForMatch(GetPublicValue(name))
@@ -357,14 +370,8 @@ local function RecordKill(encounter, name, npc)
                 if groupEncounterMatches or encounter and ids.encounters and tContains(ids.encounters, encounter)
                     or npc and ids.npcs and tContains(ids.npcs, npc) then
                     matchesByID[#matchesByID + 1] = member.key
-                elseif name then
-                    local matched = groupNameMatches or name == member.localizedName or name == NormalizeNameForMatch(member.name)
-                    if not matched then
-                        for _, alias in ipairs(ids.aliases or {}) do
-                            if NormalizeNameForMatch(alias) == name then matched = true break end
-                        end
-                    end
-                    if matched then matchesByName[#matchesByName + 1] = member.key end
+                elseif groupNameMatches or MatchesMemberName(member, name) then
+                    matchesByName[#matchesByName + 1] = member.key
                 end
             end
         end
@@ -395,18 +402,48 @@ end
 
 local NameFromCombatText = addon.MatchDungeonRunText
 
-local function ObserveCorpse(unit, changed)
+local function SpotRare(npc, name)
+    name = NormalizeNameForMatch(name)
+    if not (npc or name) then return end
+    local areas = GetRunAreas(run)
+    local found
+    for _, area in ipairs(areas or {}) do
+        for _, boss in ipairs(GetEncounterRoster(area)) do
+            if boss.rare then
+                for _, member in ipairs(boss.members) do
+                    if npc and member.ids.npcs and tContains(member.ids.npcs, npc)
+                        or not npc and MatchesMemberName(member, name) then
+                        if found and found ~= boss then return end
+                        found = boss
+                        break
+                    end
+                end
+            end
+        end
+    end
+    if not found or rareSightings[found] or IsDefeated(found, run.kills) then return end
+    rareSightings[found] = GetTime() + rareBlinkSeconds
+    field:QueueRefresh()
+    local activeRun = run
+    C_Timer.After(rareBlinkSeconds, function()
+        if run == activeRun then field:QueueRefresh() end
+    end)
+end
+
+local function ObserveUnit(unit, changed, scanLiving)
     unit = GetPublicValue(unit)
     if type(unit) ~= "string" or not CanRecordKills() then return end
     if changed then livingNames[unit] = nil end
     local dead = GetPublicValue(UnitIsDead(unit))
-    if dead ~= true and not (run.manualReset and dead == false and UnitExists and GetPublicValue(UnitExists(unit))) then return end
+    if dead ~= true and not (dead == false and (scanLiving or run.manualReset)
+        and UnitExists and GetPublicValue(UnitExists(unit))) then return end
     local guid = GetPublicValue(UnitGUID(unit))
     local npc = CreatureID(guid)
     -- A corpse with a restricted GUID may still have a readable NPC name.
     if not npc and (guid or GetPublicValue(UnitIsPlayer(unit)) ~= false
         or GetPublicValue(UnitPlayerControlled(unit)) ~= false) then return end
     local name = GetPublicValue(UnitName(unit))
+    if not dead and scanLiving then SpotRare(npc, name) end
     if run.manualReset then
         -- A corpse alone cannot establish that the enemy died after a manual reset.
         local normalized = NormalizeNameForMatch(name)
@@ -420,19 +457,19 @@ local function ObserveCorpse(unit, changed)
         if guid then livingGuids[guid] = nil end
         livingNames[unit] = nil
     end
-    RecordKill(nil, name, npc)
+    if dead then RecordKill(nil, name, npc) end
 end
 
-local function ScanCorpses()
+local function ScanUnits(scanLiving)
     if not CanRecordKills() then return end
-    ObserveCorpse("target")
-    ObserveCorpse("mouseover")
-    ObserveCorpse("focus")
-    ObserveCorpse("softinteract")
+    ObserveUnit("target", false, scanLiving)
+    ObserveUnit("mouseover", false, scanLiving)
+    ObserveUnit("focus", false, scanLiving)
+    ObserveUnit("softinteract", false, scanLiving)
     local plates = C_NamePlate and C_NamePlate.GetNamePlates and GetPublicValue(C_NamePlate.GetNamePlates())
     if not plates or (issecrettable and issecrettable(plates)) then return end
     for _, plate in ipairs(plates) do
-        if not plate:IsForbidden() then ObserveCorpse(plate.namePlateUnitToken) end
+        if not plate:IsForbidden() then ObserveUnit(plate.namePlateUnitToken, false, scanLiving) end
     end
 end
 
@@ -487,7 +524,7 @@ function addon.ApplyDungeonRunAction(action, target)
         return
     end
     SyncDungeonRun()
-    if action == "reset" then ScanCorpses() end
+    if action == "reset" then ScanUnits() end
     return true
 end
 
@@ -541,7 +578,7 @@ events:SetScript("OnEvent", function(_, event, ...)
             and GetPublicValue(UnitIsVisible(unit)) and GetPublicValue(UnitAffectingCombat(unit)) then
             SyncDungeonRun(event)
         end
-        ObserveCorpse(unit)
+        ObserveUnit(unit)
     elseif event == "ENCOUNTER_END" then
         local id, name, _, _, success = ...
         id = GetPublicValue(id)
@@ -574,43 +611,43 @@ events:SetScript("OnEvent", function(_, event, ...)
     elseif event == "CHAT_MSG_SYSTEM" then
         ClearResetRun(...)
     elseif event == "PLAYER_REGEN_ENABLED" then
-        ScanCorpses()
+        ScanUnits()
         if CanRecordKills() then
             local activeRun = run
             C_Timer.After(0, function()
-                if run == activeRun then ScanCorpses() end
+                if run == activeRun then ScanUnits(true) end
             end)
         end
     elseif event == "LOOT_READY" or event == "LOOT_OPENED" then
         ScanLootWindow()
-        if event == "LOOT_OPENED" then ScanCorpses() end
+        if event == "LOOT_OPENED" then ScanUnits() end
     elseif event == "START_LOOT_ROLL" then
         local roll = GetPublicValue((...))
         if type(roll) == "number" and CanRecordKills() and GetLootRollItemLink then
             RecordKillFromDrop(GetLootRollItemLink(roll))
         end
     elseif event == "PLAYER_TARGET_CHANGED" then
-        ObserveCorpse("target", true)
+        ObserveUnit("target", true, true)
     elseif event == "UPDATE_MOUSEOVER_UNIT" then
-        ObserveCorpse("mouseover", true)
+        ObserveUnit("mouseover", true, true)
     elseif event == "PLAYER_FOCUS_CHANGED" then
-        ObserveCorpse("focus", true)
+        ObserveUnit("focus", true, true)
     elseif event == "PLAYER_SOFT_INTERACT_CHANGED" then
-        ObserveCorpse("softinteract", true)
+        ObserveUnit("softinteract", true, true)
     elseif event == "NAME_PLATE_UNIT_ADDED" then
-        ObserveCorpse((...), true)
+        ObserveUnit((...), true, true)
     elseif event == "NAME_PLATE_UNIT_REMOVED" then
         local unit = GetPublicValue((...))
-        ObserveCorpse(unit)
+        ObserveUnit(unit)
         if type(unit) == "string" then livingNames[unit] = nil end
     elseif event == "UNIT_HEALTH" then
-        ObserveCorpse((...))
+        ObserveUnit((...))
     else
         SyncDungeonRun(event)
         if event == "PLAYER_ENTERING_WORLD" then
             C_Timer.After(1, function()
                 SyncDungeonRun()
-                ScanCorpses()
+                ScanUnits(true)
             end)
         end
     end
