@@ -457,6 +457,11 @@ local function QuestZone(quest)
     return quest.zoneName or "Other quests"
 end
 
+local function IsReadyForTurnIn(id)
+    local ready = questLog.ReadyForTurnIn and questLog.ReadyForTurnIn(id)
+    return not (issecretvalue and issecretvalue(ready)) and ready == true
+end
+
 local function GetQuestProgress(quest)
     if quest:IsComplete() == 1 or quest.isComplete then return 1 end
     local objectives, count = quest.Objectives or {}, 0
@@ -483,8 +488,7 @@ local function BuildQuests(sort)
     for id, quest in pairs(addon.GetTrackerQuestSnapshot()) do
         if field:IsWatched(id) then
             local completion = quest:IsComplete()
-            local ready = completion ~= -1 and (completion == 1 or quest.isComplete
-                or (autoCollapse and questLog.ReadyForTurnIn and questLog.ReadyForTurnIn(id)))
+            local ready = completion ~= -1 and (completion == 1 or quest.isComplete or IsReadyForTurnIn(id))
             if not ready then expandedCompletedQuests[id] = nil end
             local timed = timedQuests and timedQuests[id] or (not timedQuests and quest.trackTimedQuest)
             local autoCollapsible = autoCollapse and ready and not timed
@@ -500,7 +504,7 @@ local function BuildQuests(sort)
             if completion ~= -1 then
                 entry.itemID, entry.itemLink, entry.itemTexture, entry.itemCharges = questItems.GetQuestItem(id, ready)
             end
-            if sort == "byComplete" then entry.progress = GetQuestProgress(quest) end
+            if sort == "byComplete" then entry.progress = ready and 1 or GetQuestProgress(quest) end
             if sort == "byProximity" and distanceUtils.GetNearestSpawnForQuest then
                 local _, _, _, range = distanceUtils.GetNearestSpawnForQuest(quest)
                 entry.range = range or math.huge
@@ -584,7 +588,7 @@ local function AddChains(list, combatSection)
     local states, changed = {}, trackedChains == nil
     for id, quest in pairs(addon.GetTrackerQuestSnapshot()) do
         local state = quest:IsComplete() or 0
-        if quest.isComplete or (questLog.ReadyForTurnIn and questLog.ReadyForTurnIn(id)) then state = 1 end
+        if quest.isComplete or IsReadyForTurnIn(id) then state = 1 end
         states[id] = state
         if not changed and cachedQuestStates[id] ~= state then changed = true end
     end
@@ -1346,13 +1350,14 @@ local questDataEvents = {
     PLAYER_ENTERING_WORLD = true,
     QUEST_ACCEPTED = true,
     QUEST_LOG_UPDATE = true,
+    QUEST_WATCH_UPDATE = true,
     QUEST_WATCH_LIST_CHANGED = true,
     QUEST_REMOVED = true,
     QUEST_TURNED_IN = true,
     PLAYER_LEVEL_UP = true,
 }
 for _, event in ipairs({"ADDON_LOADED", "PLAYER_ENTERING_WORLD", "QUEST_ACCEPTED", "QUEST_LOG_UPDATE",
-    "QUEST_WATCH_LIST_CHANGED", "QUEST_REMOVED", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP", "UPDATE_FACTION",
+    "QUEST_WATCH_UPDATE", "QUEST_WATCH_LIST_CHANGED", "QUEST_REMOVED", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP", "UPDATE_FACTION",
     "BAG_UPDATE_DELAYED", "ZONE_CHANGED_NEW_AREA", "SUPER_TRACKING_CHANGED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "PLAYER_REGEN_DISABLED",
     "PLAYER_REGEN_ENABLED"}) do
     pcall(events.RegisterEvent, events, event)

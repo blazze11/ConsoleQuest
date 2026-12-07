@@ -108,9 +108,34 @@ local function HasObjectiveText(text, objectiveType)
     return not objectiveType or ReadAPIResult(questLib.IsObjectiveDataLoaded, {text = text, type = objectiveType}) ~= false
 end
 
-local function ObjectiveLines(id, quest, formatLine)
+local function NativeObjectiveLines(id, formatLine)
+    local native = ReadAPIResult(questLog.GetQuestObjectives, id)
+    if type(native) ~= "table" or (issecrettable and issecrettable(native)) then return {} end
+    local lines, allReadable = {}, true
+    for _, objective in ipairs(native) do
+        local kind, finished = objective.type, objective.finished
+        if issecretvalue and issecretvalue(kind) then kind = nil end
+        if issecretvalue and issecretvalue(finished) then finished = nil end
+        if HasObjectiveText(objective.text, kind) then
+            lines[#lines + 1] = formatLine(objective.text, finished, nil, objective, kind)
+        else
+            allReadable = false
+        end
+        if type(finished) ~= "boolean" then allReadable = false end
+    end
+    return lines, native, allReadable
+end
+
+local function ObjectiveLines(id, quest, formatLine, preferNative)
     local list = {}
     local rows = quest and quest.Objectives
+    local nativeLines, native, allReadable
+    if preferNative then
+        nativeLines, native, allReadable = NativeObjectiveLines(id, formatLine)
+        if allReadable and #nativeLines > 0 and #nativeLines >= #(rows or {}) then
+            return nativeLines, native, "text"
+        end
+    end
     for _, objective in ipairs(rows or {}) do
         if HasObjectiveText(objective.Description, objective.Type) then
             local color = objective.Completed and colorCodes.completed or "|cfff2e8d5"
@@ -119,14 +144,8 @@ local function ObjectiveLines(id, quest, formatLine)
     end
     if #list > 0 then return list, rows, "Description" end
 
-    local native = ReadAPIResult(questLog.GetQuestObjectives, id)
-    if type(native) ~= "table" or (issecrettable and issecrettable(native)) then native = nil end
-    for _, objective in ipairs(native or {}) do
-        if HasObjectiveText(objective.text, objective.type) then
-            list[#list + 1] = formatLine(objective.text, objective.finished)
-        end
-    end
-    if #list > 0 then return list, native, "text" end
+    if not preferNative then nativeLines, native = NativeObjectiveLines(id, formatLine) end
+    if #nativeLines > 0 then return nativeLines, native, "text" end
 
     local stored = ReadAPIResult(questDB.QueryQuestSingle, id, "objectivesText")
     if HasObjectiveText(stored) then
@@ -197,7 +216,7 @@ function addon.GetChainTrackerObjectives(id, includeUnlogged, stepName)
     local quest = trackerData.GetQuest(id)
     if not (quest or includeUnlogged) then return end
 
-    local objectives = ObjectiveLines(id, quest, ObjectiveText)
+    local objectives = ObjectiveLines(id, quest, ObjectiveText, quest ~= nil)
     if #objectives == 0 then return missingObjectives end
     local title = stepName and PlainObjectiveText(stepName)
     local visible = {}
@@ -207,9 +226,15 @@ function addon.GetChainTrackerObjectives(id, includeUnlogged, stepName)
     if #visible > 0 then return (table.concat(visible, "\n"):gsub("\n%s*\n", "\n")) end
 end
 
-local function TrackerObjective(text, completed, objective)
+local function PublicObjectiveCount(value)
+    if type(value) == "number" and not (issecretvalue and issecretvalue(value)) then return value end
+end
+
+local function TrackerObjective(text, completed, objective, native, kind)
     if issecretvalue and issecretvalue(completed) then completed = false end
-    if objective and trackerData.GetObjectiveText then
+    if trackerData.GetObjectiveText and (objective or native) then
+        objective = objective or {Description = text, Completed = completed, Type = kind,
+            Collected = PublicObjectiveCount(native.numFulfilled), Needed = PublicObjectiveCount(native.numRequired)}
         text = trackerData.GetObjectiveText(objective)
     elseif completed and not objective then
         text = colorCodes.completed .. text .. "|r"
@@ -220,7 +245,8 @@ end
 function addon.GetFieldQuestObjectives(id)
     local quest = trackerData.GetQuest(id)
     if not quest then return end
-    return ObjectiveLines(id, quest, TrackerObjective)
+    -- Native progress can advance before Questie refreshes its cached objective rows.
+    return ObjectiveLines(id, quest, TrackerObjective, true)
 end
 
 local function ItemRewards(kind, countAPI, infoAPI, id)
