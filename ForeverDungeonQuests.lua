@@ -148,14 +148,14 @@ addon.foreverDungeonQuests = {
         Horde = {3907, 4004, 4063, 4132, 4134, 7201, 97197},
     },
     direMaulEast = {
-        neutral = {5526, 7441, 7463, 8967, 8990},
+        neutral = {5526, 7441, 7463, 7581, 8967, 8990},
         Alliance = {7488},
         Horde = {7489},
     },
     direMaulWest = {
         neutral = {7877, 7631, 7703, 8950, 98830},
         Alliance = {5247, 7482, 7643},
-        Horde = {7481},
+        Horde = {7481, 97182},
     },
     direMaulNorth = {
         neutral = {5518, 5525, 5528, 7703, 1193, 7483, 7484, 7485, 7498, 7499, 7500, 7501, 7502, 7503,
@@ -181,7 +181,7 @@ addon.foreverDungeonQuests = {
     [2057] = { -- Scholomance
         neutral = {4771, 5466, 5529, 5582, 7629, 8969, 8992},
         Alliance = {5343, 7647, 97169},
-        Horde = {5341, 8258},
+        Horde = {5341, 8258, 97185},
     },
     stratholmeLiving = {
         -- Aurius' Reckoning and Above and Beyond use both sides.
@@ -203,11 +203,13 @@ addon.foreverDungeonObjectives = {
     [5724] = 5722,   -- Returning the Lost Satchel
     [5730] = 5728,   -- Hidden Enemies
     [95161] = 92415, -- Remember That I Love You
+    [97292] = 97288, -- Unending Torment starts with the Baron's head.
     [3369] = 6981,   -- In Nightmares (Horde)
     [3370] = 6981,   -- In Nightmares (Alliance)
     [396] = {[1581] = 373, [717] = 391}, -- An Audience with the King
     [1806] = 1654,   -- The Test of Righteousness
-    [95140] = {[209] = 95036, [719] = 95036}, -- A Moon-Kissed Blade needs the ingot in SFK and the Kor Gem in BFD.
+    [95140] = 95036, -- A Moon-Kissed Blade needs materials from Deadmines, SFK and BFD.
+    [78307] = 78261, -- The Horn of Xelthos is recovered in solo Shadowfang Keep.
     [92819] = 92753, -- Destruction in Deadmines
     [95795] = 95772, -- Fallen in the Fen
     [95809] = 95647, -- Heartwoven
@@ -244,6 +246,37 @@ addon.foreverDungeonObjectives = {
     [5125] = {stratholmeLiving = 5122}, -- Aurius' Reckoning
     [5263] = {stratholmeLiving = 5262}, -- Above and Beyond
     [84332] = 84330, -- A Thane's Gratitude requires Maleki's runestone in Stratholme.
+}
+
+-- Additional accepted stages with an objective, pickup or hand-in in the instance.
+-- These supplement the catalogue's grouped rows without adding duplicate journal entries.
+addon.foreverDungeonTrackingQuests = {
+    [2437] = {5724}, -- Ragefire Chasm
+    [719] = {1198, 1442, 95042}, -- Blackfathom Deeps
+    [721] = {2926, 2947, 2949, 2952, 2953, 4601, 4602, 4603, 4604, 4605, 4606}, -- Gnomeregan
+    scarletCathedral = {79946},
+    [722] = {3523}, -- Razorfen Downs
+    [1337] = {2198, 2200, 2201, 2204, 2279, 2280, 2283, 2284, 2318, 2339, 2398}, -- Uldaman
+    [2100] = {7044}, -- Maraudon
+    alcaz = {95309, 96337, 96369},
+    [1584] = {3981, 3982, 4001, 4081, 4082, 4241, 4242, 4264, 4282, 4341, 4342, 4361,
+        6642, 6643, 6644, 6645, 6646, 8961}, -- Blackrock Depths
+    lbrs = {4981, 4983, 5001, 5002, 5306, 8949, 8994},
+    ubrs = {4734, 4974, 5160, 6569, 8961, 8994, 8996},
+    -- Both Dire Maul entrances can reach the Athenaeum.
+    direMaulWest = {1318, 7462, 7463, 7483, 7484, 7485, 7498, 7499, 7500, 7501, 7502, 7503, 7504,
+        7505, 7506, 7507, 7508, 7509, 7644, 7649, 7650, 7651, 8948, 8949, 9015},
+    direMaulNorth = {1318, 5519, 7429, 7462, 7463, 7877, 7507, 7509, 7649, 7650, 7651, 8948, 8949, 8950, 9015},
+    [2057] = {5167, 5382, 5384, 5515}, -- Scholomance
+    stratholmeLiving = {5251, 5305},
+    stratholmeUndead = {5122, 5166, 5307, 5464, 8946},
+}
+
+-- These quests belong to the area guide but their objectives are outside the instance.
+addon.foreverDungeonOutdoorQuests = {
+    [1581] = {167, 168}, -- The Deadmines entrance tunnels
+    [722] = {6521, 6626}, -- Razorfen Downs entrance maze
+    [1337] = {704, 709, 1360, 2342}, -- Uldaman excavation outside the portal
 }
 
 -- Forever pickup and prerequisite data missing from the installed QuestieDB rows.

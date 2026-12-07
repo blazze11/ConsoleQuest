@@ -11,6 +11,8 @@ local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
 local catalogueQuests = addon.foreverDungeonQuests or {}
 local questOverrides = addon.foreverDungeonQuestOverrides or {}
 local catalogueObjectives = addon.foreverDungeonObjectives or {}
+local trackingQuests = addon.foreverDungeonTrackingQuests or {}
+local outdoorQuests = addon.foreverDungeonOutdoorQuests or {}
 local weeklyQuests = addon.foreverDungeonWeeklies or {}
 
 local drownedCityName = "The Drowned City"
@@ -655,11 +657,27 @@ function addon.GetDungeonObjectiveIDs(dungeon)
             local override = questOverrides[root]
             if override and override.pickupDungeon == dungeon.id then ids[root] = true end
         end
+        for _, id in ipairs(trackingQuests[dungeon.id] or {}) do
+            if CharacterMatches(id) then ids[id] = true end
+        end
+        for _, id in ipairs(outdoorQuests[dungeon.id] or {}) do ids[id] = nil end
     end
     for id, weekly in pairs(weeklyQuests) do
         if weekly.objectives[dungeon.id] then ids[id] = true end
     end
     return ids
+end
+
+local function CountDungeonQuestsInLog(dungeon)
+    local count = 0
+    for id in pairs(addon.GetDungeonObjectiveIDs(dungeon)) do
+        local override = questOverrides[id]
+        if not weeklyQuests[id] and IsOnQuest(id) and not (override and override.repeatable)
+            and not (questDB.IsRepeatable and questDB.IsRepeatable(id)) and not IsTurnedIn(id) then
+            count = count + 1
+        end
+    end
+    return count
 end
 
 local function GroupDungeonSteps(route, steps, dungeon)
@@ -698,7 +716,7 @@ local function GroupDungeonSteps(route, steps, dungeon)
             total = total + 1
             if entry.state == "completed" then completed = completed + 1 end
             local objective = entry.dungeonObjective or entry
-            if IsStepInLog(objective) and not countedObjectives[objective.id] then
+            if not dungeon and IsStepInLog(objective) and not countedObjectives[objective.id] then
                 countedObjectives[objective.id] = true
                 inLog = inLog + 1
             end
@@ -729,7 +747,8 @@ local function GroupDungeonSteps(route, steps, dungeon)
             end
         end
     end
-    return {quests = quests, completed = completed, total = total, inLog = inLog}
+    return {quests = quests, completed = completed, total = total,
+        inLog = dungeon and CountDungeonQuestsInLog(dungeon) or inLog}
 end
 
 -- Keep Questie's difficulty color on the level prefix and retain its optional quest ID.
@@ -924,24 +943,15 @@ function addon.GetDungeonQuestProgress(dungeon)
     end
     local entries = GetCatalogueEntries(dungeon.id)
     if not entries then return end
-    local completed, total, inLog = 0, 0, 0
-    local countedObjectives = {}
+    local completed, total = 0, 0
     for _, id in ipairs(entries) do
         local override = questOverrides[id]
         if not (override and override.repeatable) then
             total = total + 1
             if IsTurnedIn(id) then completed = completed + 1 end
-            local objectiveId = GetCatalogueObjectiveId(id, dungeon.id) or id
-            if objectiveId ~= id and override and override.pickupDungeon == dungeon.id and IsOnQuest(id) then
-                objectiveId = id
-            end
-            if not countedObjectives[objectiveId] and IsOnQuest(objectiveId) and not IsTurnedIn(objectiveId) then
-                countedObjectives[objectiveId] = true
-                inLog = inLog + 1
-            end
         end
     end
-    return completed, total, inLog
+    return completed, total, CountDungeonQuestsInLog(dungeon)
 end
 
 local function GetQuestLocation(id, field)
