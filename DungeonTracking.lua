@@ -177,7 +177,7 @@ end
 
 local events = CreateFrame("Frame")
 for _, event in ipairs({"PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS",
-    "QUEST_ACCEPTED", "QUEST_LOG_UPDATE", "QUEST_REMOVED", "PLAYER_REGEN_ENABLED", "PLAYER_LOGOUT"}) do
+    "QUEST_ACCEPTED", "QUEST_LOG_UPDATE", "QUEST_REMOVED", "QUEST_TURNED_IN", "PLAYER_REGEN_ENABLED", "PLAYER_LOGOUT"}) do
     events:RegisterEvent(event)
 end
 pcall(events.RegisterEvent, events, "QUEST_WATCH_LIST_CHANGED")
@@ -185,7 +185,10 @@ events:SetScript("OnEvent", function(_, event, id)
     if event == "PLAYER_LOGOUT" then
         loggingOut = true
     else
-        if event == "QUEST_REMOVED" and trackingSession and id then trackingSession.quests[id] = nil end
+        if (event == "QUEST_REMOVED" or event == "QUEST_TURNED_IN") and trackingSession
+            and type(id) == "number" and not (issecretvalue and issecretvalue(id)) then
+            trackingSession.quests[id] = nil
+        end
         addon.QueueDungeonTracking()
     end
 end)
@@ -193,8 +196,10 @@ end)
 local api = Questie.API
 if api and api.RegisterOnReady then api.RegisterOnReady(addon.QueueDungeonTracking) end
 local questUpdates = api and api.Enums and api.Enums.QuestUpdateTriggerReason
-if api and api.RegisterForQuestUpdates and questUpdates and questUpdates.QUEST_ACCEPTED then
+if api and api.RegisterForQuestUpdates and questUpdates then
     api.RegisterForQuestUpdates(function(_, _, reason)
-        if reason == questUpdates.QUEST_ACCEPTED then addon.QueueDungeonTracking() end
+        if reason and (reason == questUpdates.QUEST_ACCEPTED or reason == questUpdates.QUEST_TURNED_IN) then
+            addon.QueueDungeonTracking()
+        end
     end)
 end
