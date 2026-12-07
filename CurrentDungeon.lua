@@ -34,7 +34,8 @@ local wingRooms = {
         "Dragonspire Hall", "The Beast's Lair", "Spire Throne", "The Furnace",
         "Der Schmelzofen", "El Horno", "La Fournaise", "Fornace Ardente", "용광로", "A Fornalha", "Горн", "熔炉", "熔爐"},
     direMaulEast = {"Warpwood Quarter", "The Hidden Reach", "The Conservatory", "The Shrine of Eldretharr"},
-    direMaulWest = {"Capital Gardens", "Court of the Highborne", "Prison of Immol'thar", "The Athenaeum"},
+    -- The Athenaeum serves both North and West. Its name alone cannot identify the wing.
+    direMaulWest = {"Capital Gardens", "Court of the Highborne", "Prison of Immol'thar"},
     direMaulNorth = {"Gordok Commons", "The Gordok Commons", "Halls of Destruction"},
     stratholmeLiving = {"King's Square", "Market Row", "Crusaders' Square", "Festival Lane",
         "The Scarlet Bastion", "The Hall of Lights", "The Hoard", "The Crimson Throne"},
