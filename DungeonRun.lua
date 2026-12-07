@@ -4,7 +4,7 @@ local field = addon.FieldTracker
 local run, currentDungeon, isExactDungeonMatch, ghostRun, demoRun
 local encounterRosters = {}
 local livingGuids, livingNames = {}, {}
-local corpseRunTimeout = 90 * 60
+local resumeTimeout = 90 * 60
 
 local function GetPublicValue(value)
     if not (issecretvalue and issecretvalue(value)) then return value end
@@ -96,6 +96,20 @@ local function IsDefeated(boss, kills)
         if kills[member.key] then defeated = defeated + 1 end
     end
     return defeated == #boss.members or (boss.any and defeated > 0)
+end
+
+local function IsRunCleared(view)
+    local areas = GetRunAreas(view)
+    local hasBosses
+    for _, area in ipairs(areas or {}) do
+        for _, boss in ipairs(GetEncounterRoster(area)) do
+            if not (boss.rare or boss.optional) then
+                if not IsDefeated(boss, view.kills) then return false end
+                hasBosses = true
+            end
+        end
+    end
+    return hasBosses
 end
 
 local coinText = GetCoinTextureString or (C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString)
@@ -228,17 +242,27 @@ local function SyncDungeonRun(event)
     ghostRun = nil
     currentDungeon, isExactDungeonMatch = addon.GetCurrentDungeon()
     if not currentDungeon then
-        if not IsInInstance() and saved.run then
+        local previous = saved.run
+        if not IsInInstance() and previous then
             local now = GetServerTime()
             local deadOrGhost = GetPublicValue(UnitIsDeadOrGhost("player")) == true
-            if deadOrGhost and run == saved.run and not saved.run.corpseRun then
-                saved.run.corpseRun = now
+            if deadOrGhost and run == previous and not previous.corpseRun then
+                previous.corpseRun = now
             end
-            if (event == "PLAYER_DEAD" and not run) or not saved.run.corpseRun
-                or now - saved.run.corpseRun > corpseRunTimeout then
+            if previous.corpseRun then
+                if (event == "PLAYER_DEAD" and not run) or now - previous.corpseRun > resumeTimeout then
+                    saved.run = nil
+                elseif deadOrGhost then
+                    ghostRun = previous
+                end
+            elseif previous.leftAt then
+                if now - previous.leftAt > resumeTimeout then saved.run = nil end
+            elseif not previous.closed and not IsRunCleared(previous)
+                and (previous.manualReset or previous.combatStarted or next(previous.kills) or (previous.lootedCoins or 0) > 0
+                    or #(previous.items or {}) > 0) then
+                previous.leftAt = now
+            else
                 saved.run = nil
-            elseif deadOrGhost then
-                ghostRun = saved.run
             end
         end
         run = nil
@@ -248,11 +272,16 @@ local function SyncDungeonRun(event)
     local area = (currentDungeon.parent or currentDungeon).id
     local previous = run
     local now = GetServerTime()
+    local instanceName, _, difficulty = GetInstanceInfo()
+    difficulty = GetPublicValue(difficulty)
+    local awaySince = saved.run and (saved.run.corpseRun or saved.run.leftAt)
     if not saved.run or saved.run.area ~= area
-        or (not previous and saved.run.corpseRun and now - saved.run.corpseRun > corpseRunTimeout) then
+        or (type(difficulty) == "number" and saved.run.difficulty and saved.run.difficulty ~= difficulty)
+        or (not previous and awaySince and now - awaySince > resumeTimeout) then
         saved.run = NewRun(area)
     end
     run = saved.run
+    run.leftAt = nil
     if previous ~= run then livingGuids, livingNames = {}, {} end
     if run.started then
         -- Keep the elapsed time for older runs with recorded activity. Idle runs can still wait for a pull.
@@ -265,8 +294,9 @@ local function SyncDungeonRun(event)
         or event == "UNIT_FLAGS" or InCombatLockdown()) then
         run.combatStarted = now
     end
-    local instanceName = GetPublicValue(GetInstanceInfo())
+    instanceName = GetPublicValue(instanceName)
     if type(instanceName) == "string" then run.instanceName = instanceName end
+    if type(difficulty) == "number" then run.difficulty = difficulty end
     if (previous ~= run or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST")
         and GetPublicValue(UnitIsDeadOrGhost("player")) == false then run.corpseRun = nil end
     if isExactDungeonMatch then run.wing = currentDungeon.id end
@@ -525,7 +555,7 @@ end)
 C_Timer.NewTicker(1, function()
     if demoRun then
         UpdateDemo()
-    elseif ghostRun and GetServerTime() - ghostRun.corpseRun > corpseRunTimeout then
+    elseif ghostRun and GetServerTime() - ghostRun.corpseRun > resumeTimeout then
         SyncDungeonRun()
     else
         local view = run or ghostRun
