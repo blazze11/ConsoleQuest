@@ -632,19 +632,6 @@ function addon.GetDungeonPickupReminder(id)
     end
 end
 
-function addon.GetDungeonWeeklyQuests(dungeonId)
-    local entries = {}
-    for id, weekly in pairs(weeklyQuests) do
-        local objective = weekly.objectives[dungeonId]
-        if objective then
-            entries[#entries + 1] = {
-                id = id, text = QuestName(id) or weekly.name, status = "Weekly", objective = objective,
-            }
-        end
-    end
-    return entries
-end
-
 function addon.GetDungeonObjectiveIDs(dungeon)
     local ids = {}
     if dungeon.id == "drowned" then

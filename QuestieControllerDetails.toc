@@ -5,7 +5,7 @@
 ## RequiredDeps: ConsolePort, Questie
 ## OptionalDeps: Immersion, TomTom
 ## SavedVariables: QuestieControllerDetailsSettings
-## SavedVariablesPerCharacter: QuestieControllerDetailsTrackedChains, QuestieControllerDetailsDungeonTracker, QuestieControllerDetailsXPSession
+## SavedVariablesPerCharacter: QuestieControllerDetailsTrackedChains, QuestieControllerDetailsDungeonTracker, QuestieControllerDetailsXPSession, QuestieControllerDetailsWeeklyOffer
 
 QuestieMapTooltip.lua
 MapObjectiveFilter.lua
@@ -15,6 +15,7 @@ ForeverDungeonBossIDs.lua
 ForeverDungeonBossNames.lua
 ForeverDungeonBossDrops.lua
 DungeonChains.lua
+DungeonWeekly.lua
 CurrentDungeon.lua
 ControllerPrompts.lua
 DungeonArtwork.lua
