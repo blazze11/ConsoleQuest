@@ -1307,11 +1307,46 @@ function field:QueueRefresh()
     end)
 end
 
+local pendingAcceptedQuests = {}
+local acceptanceCheckQueued
+local acceptanceCheckInterval = 0.25
+local acceptanceCheckAttempts = 8
+
+local function RecheckAcceptedQuests()
+    acceptanceCheckQueued = nil
+    if not next(pendingAcceptedQuests) then return end
+
+    local snapshot
+    if field:IsAvailable() and addon.IsQuestieReady() then
+        -- QUEST_ACCEPTED can arrive before the client exposes the new quest log row.
+        questSnapshot = nil
+        snapshot = addon.GetTrackerQuestSnapshot()
+    end
+    local questAppeared
+    for id, attempts in pairs(pendingAcceptedQuests) do
+        if snapshot and snapshot[id] then
+            pendingAcceptedQuests[id] = nil
+            questAppeared = true
+        else
+            pendingAcceptedQuests[id] = attempts > 1 and attempts - 1 or nil
+        end
+    end
+    if questAppeared then
+        if addon.QueueDungeonTracking then addon.QueueDungeonTracking() end
+        field:QueueRefresh()
+    end
+    if next(pendingAcceptedQuests) then
+        acceptanceCheckQueued = true
+        C_Timer.After(acceptanceCheckInterval, RecheckAcceptedQuests)
+    end
+end
+
 local events = CreateFrame("Frame")
 local questDataEvents = {
     PLAYER_ENTERING_WORLD = true,
     QUEST_ACCEPTED = true,
     QUEST_LOG_UPDATE = true,
+    QUEST_WATCH_LIST_CHANGED = true,
     QUEST_REMOVED = true,
     QUEST_TURNED_IN = true,
     PLAYER_LEVEL_UP = true,
@@ -1328,8 +1363,17 @@ events:SetScript("OnEvent", function(_, event, name)
         return
     end
     if questDataEvents[event] then questSnapshot = nil end
-    if (event == "QUEST_REMOVED" or event == "QUEST_TURNED_IN") and type(name) == "number" then
-        expandedCompletedQuests[name] = nil
+    if type(name) == "number" and not (issecretvalue and issecretvalue(name)) and name > 0 then
+        if event == "QUEST_ACCEPTED" and field:IsAvailable() then
+            pendingAcceptedQuests[name] = acceptanceCheckAttempts
+            if not acceptanceCheckQueued then
+                acceptanceCheckQueued = true
+                C_Timer.After(acceptanceCheckInterval, RecheckAcceptedQuests)
+            end
+        elseif event == "QUEST_REMOVED" or event == "QUEST_TURNED_IN" then
+            pendingAcceptedQuests[name] = nil
+            expandedCompletedQuests[name] = nil
+        end
     end
     if event == "QUEST_TURNED_IN" or event == "UPDATE_FACTION" or event == "PLAYER_LEVEL_UP"
         or event == "PLAYER_ENTERING_WORLD" then field:InvalidateChains() end
