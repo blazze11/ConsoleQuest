@@ -5,6 +5,7 @@ local run, currentDungeon, isExactDungeonMatch, ghostRun, demoRun
 local encounterRosters = {}
 local livingGuids, livingNames = {}, {}
 local resumeTimeout = 90 * 60
+local localizedBossNames = addon.ForeverDungeonBossNames or {}
 
 local function GetPublicValue(value)
     if not (issecretvalue and issecretvalue(value)) then return value end
@@ -47,7 +48,8 @@ local function GetEncounterRoster(area)
             and not (omitted[area.id] and omitted[area.id][boss.name]) then
             local key = area.id .. ":" .. boss.name
             local ids = metadata[boss.name] or {}
-            local record = {key = key, name = boss.name, ids = ids, bossIndex = index}
+            local record = {key = key, name = boss.name, ids = ids, bossIndex = index,
+                localizedName = NormalizeNameForMatch(localizedBossNames[boss.name])}
             if members[boss.name] then
                 if #combinedEntry.members == 0 then
                     combinedEntry.firstBossIndex = index
@@ -60,7 +62,8 @@ local function GetEncounterRoster(area)
                 if ids.members then
                     entry.previousKey, entry.members, entry.encounters = key, {}, ids.encounters
                     for _, part in ipairs(ids.members) do
-                        entry.members[#entry.members + 1] = {key = area.id .. ":" .. part.name, name = part.name, ids = part}
+                        entry.members[#entry.members + 1] = {key = area.id .. ":" .. part.name, name = part.name, ids = part,
+                            localizedName = NormalizeNameForMatch(localizedBossNames[part.name])}
                     end
                 end
                 roster[#roster + 1] = entry
@@ -340,7 +343,7 @@ local function RecordKill(encounter, name, guid)
                     or npc and ids.npcs and tContains(ids.npcs, npc) then
                     matchesByID[#matchesByID + 1] = member.key
                 elseif name then
-                    local matched = groupNameMatches or name == NormalizeNameForMatch(member.name)
+                    local matched = groupNameMatches or name == member.localizedName or name == NormalizeNameForMatch(member.name)
                     if not matched then
                         for _, alias in ipairs(ids.aliases or {}) do
                             if NormalizeNameForMatch(alias) == name then matched = true break end

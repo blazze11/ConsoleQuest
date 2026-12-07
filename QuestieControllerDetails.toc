@@ -12,6 +12,7 @@ MapObjectiveFilter.lua
 ForeverDungeonQuests.lua
 ForeverDungeonLoot.lua
 ForeverDungeonBossIDs.lua
+ForeverDungeonBossNames.lua
 DungeonChains.lua
 CurrentDungeon.lua
 ControllerPrompts.lua
