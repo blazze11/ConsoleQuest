@@ -116,6 +116,20 @@ local function IsRunCleared(view)
     return hasBosses
 end
 
+local function UpdateRunCompletion(now)
+    if run.closed then return end
+    if IsRunCleared(run) then
+        if not run.completedAt then
+            run.combatStarted = run.combatStarted or now
+            run.completedAt = now
+        end
+    elseif run.completedAt then
+        -- Shared instances can switch from a cleared wing to an unfinished wing.
+        run.combatStarted = run.combatStarted + now - run.completedAt
+        run.completedAt = nil
+    end
+end
+
 local coinText = GetCoinTextureString or (C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString)
 local function FormatCoin(value)
     return value > 0 and coinText and coinText(value)
@@ -124,7 +138,7 @@ end
 
 local function FormatTime(view)
     if not (view.elapsed or view.combatStarted) then return "Waiting for combat" end
-    local elapsed = view.elapsed or math.max(0, GetServerTime() - view.combatStarted)
+    local elapsed = view.elapsed or math.max(0, (view.completedAt or GetServerTime()) - view.combatStarted)
     local time = ("%d:%02d"):format(math.floor(elapsed / 60), elapsed % 60)
     if elapsed >= 3600 then time = ("%d:%02d:%02d"):format(math.floor(elapsed / 3600), math.floor(elapsed / 60) % 60, elapsed % 60) end
     return time
@@ -304,6 +318,7 @@ local function SyncDungeonRun(event)
     if (previous ~= run or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST")
         and GetPublicValue(UnitIsDeadOrGhost("player")) == false then run.corpseRun = nil end
     if isExactDungeonMatch then run.wing = currentDungeon.id end
+    UpdateRunCompletion(now)
     field:QueueRefresh()
 end
 
@@ -361,7 +376,10 @@ local function RecordKill(encounter, name, npc)
             changed = true
         end
     end
-    if changed then field:QueueRefresh() end
+    if changed then
+        UpdateRunCompletion(GetServerTime())
+        field:QueueRefresh()
+    end
 end
 
 local function ClearFailedGroup(encounter)
@@ -604,7 +622,9 @@ C_Timer.NewTicker(1, function()
         SyncDungeonRun()
     else
         local view = run or ghostRun
-        if view and not view.closed and field:HasVisibleRunStats() then field:UpdateRunStats(RunStats(view)) end
+        if view and not (view.closed or view.completedAt) and field:HasVisibleRunStats() then
+            field:UpdateRunStats(RunStats(view))
+        end
     end
 end)
 if Questie.API and Questie.API.RegisterOnReady then Questie.API.RegisterOnReady(SyncDungeonRun) end
