@@ -6,6 +6,7 @@ local encounterRosters = {}
 local livingGuids, livingNames = {}, {}
 local resumeTimeout = 90 * 60
 local localizedBossNames = addon.ForeverDungeonBossNames or {}
+local bossDrops = addon.ForeverDungeonBossDrops or {}
 
 local function GetPublicValue(value)
     if not (issecretvalue and issecretvalue(value)) then return value end
@@ -326,10 +327,9 @@ local function GetEncounterAreas()
     return areas
 end
 
-local function RecordKill(encounter, name, guid)
+local function RecordKill(encounter, name, npc)
     if not CanRecordKills() then return end
     name = NormalizeNameForMatch(GetPublicValue(name))
-    local npc = CreatureID(guid)
     if not (encounter or npc or name) then return end
     local matchesByID, matchesByName = {}, {}
     for _, area in ipairs(GetEncounterAreas()) do
@@ -384,8 +384,9 @@ local function ObserveCorpse(unit, changed)
     local dead = GetPublicValue(UnitIsDead(unit))
     if dead ~= true and not (run.manualReset and dead == false and UnitExists and GetPublicValue(UnitExists(unit))) then return end
     local guid = GetPublicValue(UnitGUID(unit))
+    local npc = CreatureID(guid)
     -- A corpse with a restricted GUID may still have a readable NPC name.
-    if not CreatureID(guid) and (guid or GetPublicValue(UnitIsPlayer(unit)) ~= false
+    if not npc and (guid or GetPublicValue(UnitIsPlayer(unit)) ~= false
         or GetPublicValue(UnitPlayerControlled(unit)) ~= false) then return end
     local name = GetPublicValue(UnitName(unit))
     if run.manualReset then
@@ -401,7 +402,7 @@ local function ObserveCorpse(unit, changed)
         if guid then livingGuids[guid] = nil end
         livingNames[unit] = nil
     end
-    RecordKill(nil, name, guid)
+    RecordKill(nil, name, npc)
 end
 
 local function ScanCorpses()
@@ -414,6 +415,41 @@ local function ScanCorpses()
     if not plates or (issecrettable and issecrettable(plates)) then return end
     for _, plate in ipairs(plates) do
         if not plate:IsForbidden() then ObserveCorpse(plate.namePlateUnitToken) end
+    end
+end
+
+local function RecordKillFromDrop(link)
+    -- An item alone cannot distinguish an old corpse after a manual tracker reset.
+    if run.manualReset then return end
+    link = GetPublicValue(link)
+    local item = type(link) == "string" and tonumber(link:match("|Hitem:(%d+)"))
+    if item then RecordKill(nil, nil, bossDrops[item]) end
+end
+
+local function ScanLootSources(slot, ...)
+    local sourceKnown
+    -- An area-loot slot can have more than one corpse or chest.
+    for i = 1, select("#", ...), 2 do
+        local guid = GetPublicValue((select(i, ...)))
+        if type(guid) == "string" and guid ~= "" then
+            sourceKnown = true
+            local npc = CreatureID(guid)
+            if npc and (not run.manualReset or livingGuids[guid]) then RecordKill(nil, nil, npc) end
+        end
+    end
+    if not sourceKnown and GetLootSlotLink then RecordKillFromDrop(GetLootSlotLink(slot)) end
+end
+
+local function ScanLootWindow()
+    if not CanRecordKills() or not GetNumLootItems then return end
+    local count = GetPublicValue(GetNumLootItems())
+    if type(count) ~= "number" then return end
+    for slot = 1, count do
+        if GetLootSourceInfo then
+            ScanLootSources(slot, GetLootSourceInfo(slot))
+        elseif GetLootSlotLink then
+            RecordKillFromDrop(GetLootSlotLink(slot))
+        end
     end
 end
 
@@ -465,7 +501,7 @@ for _, event in ipairs({"PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ZONE_
     "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "CHAT_MSG_SYSTEM", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_FLAGS",
     "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "PLAYER_FOCUS_CHANGED", "PLAYER_SOFT_INTERACT_CHANGED",
     "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED",
-    "UNIT_HEALTH", "LOOT_OPENED",
+    "UNIT_HEALTH", "LOOT_READY", "LOOT_OPENED", "START_LOOT_ROLL",
     "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PARTY_KILL", "UNIT_DIED",
     "CHAT_MSG_COMBAT_HOSTILE_DEATH", "CHAT_MSG_COMBAT_XP_GAIN"}) do
     pcall(events.RegisterEvent, events, event)
@@ -498,9 +534,9 @@ events:SetScript("OnEvent", function(_, event, ...)
         local id, name = ...
         RecordKill(GetPublicValue(id), name)
     elseif event == "PARTY_KILL" then
-        RecordKill(nil, nil, select(2, ...))
+        RecordKill(nil, nil, CreatureID(select(2, ...)))
     elseif event == "UNIT_DIED" then
-        RecordKill(nil, nil, (...))
+        RecordKill(nil, nil, CreatureID((...)))
     elseif event == "CHAT_MSG_COMBAT_HOSTILE_DEATH" then
         if not (run and currentDungeon) then return end
         local message = ...
@@ -527,8 +563,14 @@ events:SetScript("OnEvent", function(_, event, ...)
                 if run == activeRun then ScanCorpses() end
             end)
         end
-    elseif event == "LOOT_OPENED" then
-        ScanCorpses()
+    elseif event == "LOOT_READY" or event == "LOOT_OPENED" then
+        ScanLootWindow()
+        if event == "LOOT_OPENED" then ScanCorpses() end
+    elseif event == "START_LOOT_ROLL" then
+        local roll = GetPublicValue((...))
+        if type(roll) == "number" and CanRecordKills() and GetLootRollItemLink then
+            RecordKillFromDrop(GetLootRollItemLink(roll))
+        end
     elseif event == "PLAYER_TARGET_CHANGED" then
         ObserveCorpse("target", true)
     elseif event == "UPDATE_MOUSEOVER_UNIT" then
