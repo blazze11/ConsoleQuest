@@ -295,8 +295,12 @@ local function CreatureID(guid)
     if kind == "Creature" or kind == "Vehicle" then return tonumber(id) end
 end
 
+local function CanRecordKills()
+    return run and not run.closed and currentDungeon and IsInInstance()
+end
+
 local function RecordKill(encounter, name, guid)
-    if not run or run.closed or not currentDungeon or not IsInInstance() then return end
+    if not CanRecordKills() then return end
     name = NormalizeNameForMatch(GetPublicValue(name))
     local npc = CreatureID(guid)
     if not (encounter or npc or name) then return end
@@ -341,21 +345,26 @@ end
 local NameFromCombatText = addon.MatchDungeonRunText
 
 local function ObserveCorpse(unit)
-    if not (run and currentDungeon and unit) or GetPublicValue(UnitIsDead(unit)) ~= true then return end
+    unit = GetPublicValue(unit)
+    if type(unit) ~= "string" or not CanRecordKills() or GetPublicValue(UnitIsDead(unit)) ~= true then return end
     local guid = GetPublicValue(UnitGUID(unit))
-    if CreatureID(guid) or GetPublicValue(UnitCanAttack("player", unit)) == true then
+    -- A corpse with a restricted GUID may still have a readable NPC name.
+    if CreatureID(guid) or (not guid and GetPublicValue(UnitIsPlayer(unit)) == false
+        and GetPublicValue(UnitPlayerControlled(unit)) == false) then
         RecordKill(nil, UnitName(unit), guid)
     end
 end
 
 local function ScanCorpses()
-    if not (run and currentDungeon) then return end
+    if not CanRecordKills() then return end
     ObserveCorpse("target")
     ObserveCorpse("mouseover")
+    ObserveCorpse("focus")
+    ObserveCorpse("softinteract")
     local plates = C_NamePlate and C_NamePlate.GetNamePlates and GetPublicValue(C_NamePlate.GetNamePlates())
     if not plates or (issecrettable and issecrettable(plates)) then return end
     for _, plate in ipairs(plates) do
-        if not plate:IsForbidden() then ObserveCorpse(GetPublicValue(plate.namePlateUnitToken)) end
+        if not plate:IsForbidden() then ObserveCorpse(plate.namePlateUnitToken) end
     end
 end
 
@@ -385,7 +394,8 @@ end
 local events = CreateFrame("Frame")
 for _, event in ipairs({"PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED",
     "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "CHAT_MSG_SYSTEM", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_FLAGS",
-    "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "NAME_PLATE_UNIT_ADDED",
+    "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED",
+    "UNIT_HEALTH", "LOOT_OPENED",
     "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PARTY_KILL", "UNIT_DIED",
     "CHAT_MSG_COMBAT_HOSTILE_DEATH", "CHAT_MSG_COMBAT_XP_GAIN"}) do
     pcall(events.RegisterEvent, events, event)
@@ -401,12 +411,13 @@ events:SetScript("OnEvent", function(_, event, ...)
     elseif event == "PLAYER_REGEN_DISABLED" or event == "ENCOUNTER_START" then
         if not (run and run.combatStarted) then SyncDungeonRun(event) end
     elseif event == "UNIT_FLAGS" then
-        local unit = ...
+        local unit = GetPublicValue((...))
         if run and not run.closed and not run.combatStarted and type(unit) == "string"
             and (unit:match("^party[1-4]$") or unit:match("^raid%d+$"))
             and GetPublicValue(UnitIsVisible(unit)) and GetPublicValue(UnitAffectingCombat(unit)) then
             SyncDungeonRun(event)
         end
+        ObserveCorpse(unit)
     elseif event == "ENCOUNTER_END" then
         local id, name, _, _, success = ...
         success = GetPublicValue(success)
@@ -438,11 +449,19 @@ events:SetScript("OnEvent", function(_, event, ...)
         ClearResetRun(...)
     elseif event == "PLAYER_REGEN_ENABLED" then
         ScanCorpses()
+        if CanRecordKills() then
+            local activeRun = run
+            C_Timer.After(0, function()
+                if run == activeRun then ScanCorpses() end
+            end)
+        end
+    elseif event == "LOOT_OPENED" then
+        ScanCorpses()
     elseif event == "PLAYER_TARGET_CHANGED" then
         ObserveCorpse("target")
     elseif event == "UPDATE_MOUSEOVER_UNIT" then
         ObserveCorpse("mouseover")
-    elseif event == "NAME_PLATE_UNIT_ADDED" then
+    elseif event == "UNIT_HEALTH" or event == "NAME_PLATE_UNIT_ADDED" or event == "NAME_PLATE_UNIT_REMOVED" then
         ObserveCorpse((...))
     else
         SyncDungeonRun(event)
