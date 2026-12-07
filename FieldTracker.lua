@@ -1137,7 +1137,7 @@ local function DrawBossPortrait(button, entry, column, y, combat)
     button.portrait:SetDesaturated(defeated)
     button.portrait:SetAlpha(defeated and 0.80 or 1)
     button.check:SetShown(defeated)
-    button:EnableMouse(not combat)
+    button:SetMouseClickEnabled(not combat)
     button:Show()
     rowsByKey[entry.key] = button
     addon.SetJournalSelected(button, entry.key == selectedRowKey)
@@ -1154,22 +1154,17 @@ function field:HasVisibleRunStats()
     return top and bottom and scrollTop and scrollBottom and top > scrollBottom and bottom < scrollTop
 end
 
-local suppressedTrackers = setmetatable({}, {__mode = "k"})
+local hiddenTrackerParent
 
 local function SuppressTracker(tracker)
     if not tracker then return end
-    if not suppressedTrackers[tracker] then
-        suppressedTrackers[tracker] = true
-        tracker:HookScript("OnShow", function(self)
-            if InCombatLockdown() then return end
-            if self:GetAlpha() ~= 0 then self:SetAlpha(0) end
-            C_Timer.After(0, function()
-                if not InCombatLockdown() and self:IsShown() then self:Hide() end
-            end)
-        end)
+    if not hiddenTrackerParent then
+        hiddenTrackerParent = CreateFrame("Frame", nil, UIParent)
+        hiddenTrackerParent:SetAllPoints(UIParent)
+        hiddenTrackerParent:Hide()
     end
-    -- Keep later shows invisible if the frame is shown again during combat.
-    if tracker:GetAlpha() ~= 0 then tracker:SetAlpha(0) end
+    -- The tracker can call Show during combat. Its rows must still stay out of mouse hit tests.
+    if tracker:GetParent() ~= hiddenTrackerParent then tracker:SetParent(hiddenTrackerParent) end
     if tracker:IsShown() then tracker:Hide() end
 end
 
@@ -1343,7 +1338,7 @@ events:SetScript("OnEvent", function(_, event, name)
         FinishDrag()
         field:Select(nil)
         for _, row in ipairs(rows) do SetRowMouseEnabled(row, true) end
-        for i = 1, bossPortraitCount do bossPortraits[i]:EnableMouse(false) end
+        for i = 1, bossPortraitCount do bossPortraits[i]:SetMouseClickEnabled(false) end
     end
     field:QueueRefresh()
 end)
