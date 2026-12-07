@@ -1060,7 +1060,7 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
         if hasChoices then Add("DIRPADVERTICAL", "↑↓", details.boss and canScroll and "Scroll / select" or "Select") end
         Add("DIRPADHORIZONTAL", "←→", details.boss and "Change boss" or "Change dungeon")
         if not details.boss then AddDungeonTracking() end
-        if action then Add("PAD1", "A", action) end
+        if action then Add("PAD1", "A", action, nil, details.boss and {"Expand item", "Collapse item"} or nil) end
     elseif details.questList then
         local id = DetailsActionQuestID()
         local pinList = type(details.questList) == "table"
