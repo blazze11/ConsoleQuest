@@ -237,6 +237,7 @@ addon.foreverDungeonObjectives = {
     [4363] = 4362,   -- The Princess's Surprise
     [4004] = 4003,   -- The Princess Saved?
     [7877] = 7461,   -- The Treasure of the Shen'dralar
+    [4743] = 4742,   -- Seal of Ascension gem collection
     [4983] = 4982,   -- Bijou's Reconnaissance Report
     [4765] = 4764,   -- Delivery to Ridgewell
     [8996] = 8995,   -- Return to Bodley
@@ -399,7 +400,8 @@ addon.foreverDungeonQuestOverrides = {
     [99435] = {name = "The Great Masquerade", equivalents = {6403}},
     [6502] = {objectiveDungeon = "ubrs"},
     [6602] = {objectiveDungeon = "ubrs"},
-    [4742] = {pickupDungeon = "lbrs"},
+    [4742] = {pickupDungeon = "lbrs", objectiveDungeon = "lbrs"},
+    [4743] = {pickupDungeon = "lbrs", outsideDungeon = true}, -- Forge the seal in Dustwallow Marsh.
     [5089] = {pickupDungeon = "lbrs"},
     [4981] = {pickupDungeon = "lbrs"},
     [5047] = {pickupDungeon = "ubrs", level = 57,

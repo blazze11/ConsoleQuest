@@ -81,7 +81,7 @@ local function GetCurrentDungeonObjectives(dungeon, exact)
 end
 
 local function UpdateDungeonTracking()
-    if InCombatLockdown() or not field:IsAvailable() or not questLog.GetInfo or not addon.IsQuestieReady() then return end
+    if not field:IsAvailable() or not questLog.GetInfo or not addon.IsQuestieReady() then return end
     local settings = QuestieControllerDetailsSettings
     local autoTrack = type(settings) ~= "table" or settings.trackCurrentDungeonQuests ~= false
     local saved = addon.GetDungeonTrackerSettings()
@@ -177,7 +177,7 @@ end
 
 local events = CreateFrame("Frame")
 for _, event in ipairs({"PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS",
-    "QUEST_LOG_UPDATE", "QUEST_REMOVED", "PLAYER_REGEN_ENABLED", "PLAYER_LOGOUT"}) do
+    "QUEST_ACCEPTED", "QUEST_LOG_UPDATE", "QUEST_REMOVED", "PLAYER_REGEN_ENABLED", "PLAYER_LOGOUT"}) do
     events:RegisterEvent(event)
 end
 pcall(events.RegisterEvent, events, "QUEST_WATCH_LIST_CHANGED")
@@ -190,4 +190,11 @@ events:SetScript("OnEvent", function(_, event, id)
     end
 end)
 
-if Questie.API and Questie.API.RegisterOnReady then Questie.API.RegisterOnReady(addon.QueueDungeonTracking) end
+local api = Questie.API
+if api and api.RegisterOnReady then api.RegisterOnReady(addon.QueueDungeonTracking) end
+local questUpdates = api and api.Enums and api.Enums.QuestUpdateTriggerReason
+if api and api.RegisterForQuestUpdates and questUpdates and questUpdates.QUEST_ACCEPTED then
+    api.RegisterForQuestUpdates(function(_, _, reason)
+        if reason == questUpdates.QUEST_ACCEPTED then addon.QueueDungeonTracking() end
+    end)
+end

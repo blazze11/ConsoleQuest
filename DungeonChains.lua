@@ -652,6 +652,8 @@ function addon.GetDungeonObjectiveIDs(dungeon)
     else
         for _, root in ipairs(GetCatalogueEntries(dungeon.id) or {}) do
             ids[GetCatalogueObjectiveId(root, dungeon.id) or root] = true
+            local override = questOverrides[root]
+            if override and override.pickupDungeon == dungeon.id then ids[root] = true end
         end
     end
     for id, weekly in pairs(weeklyQuests) do
@@ -930,6 +932,9 @@ function addon.GetDungeonQuestProgress(dungeon)
             total = total + 1
             if IsTurnedIn(id) then completed = completed + 1 end
             local objectiveId = GetCatalogueObjectiveId(id, dungeon.id) or id
+            if objectiveId ~= id and override and override.pickupDungeon == dungeon.id and IsOnQuest(id) then
+                objectiveId = id
+            end
             if not countedObjectives[objectiveId] and IsOnQuest(objectiveId) and not IsTurnedIn(objectiveId) then
                 countedObjectives[objectiveId] = true
                 inLog = inLog + 1
