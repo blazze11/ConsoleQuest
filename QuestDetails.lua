@@ -1801,7 +1801,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         and (restoredPosition ~= nil
             or (focused.y >= position and focused.y + focused:GetHeight() <= position + scroll:GetHeight()))
     local rowOffset, index = 0, 0
-    local lastExpandedStep
+    local expandedHeader, lastExpandedStep
     local settings = QuestieControllerDetailsSettings
     local hideCompleted = self.dungeon and type(settings) == "table" and settings.hideCompletedDungeonQuests == true
     local summaryDungeon = self:GetSummaryDungeon()
@@ -1890,6 +1890,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
                 chainHeader = true, grouped = true, listState = step and step.state, stepPosition = chain.stepPosition,
             }, chain.status)
             if self:IsShelfChainExpanded(chain) and chain.group then
+                local header = rows[index]
                 if chain.route and chain.route.area ~= "onyxia" and chain.route.area ~= "quest" then
                     Add(chain.route.name, "subheading")
                 end
@@ -1897,6 +1898,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
                     AddChainStep(required, "prerequisite", chain.group, chain)
                 end
                 AddChainStep(chain.group, "prerequisite", chain.group, chain)
+                if current then expandedHeader, lastExpandedStep = header, rows[index] end
                 rowOffset = rowOffset + 6
             end
         end
@@ -1946,6 +1948,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
                     local expanded = quest.expandable and self.expandedQuest == quest.id
                     AddChainStep(quest, "quest", expanded and quest or nil)
                     if expanded then
+                        expandedHeader = rows[index]
                         expandedQuest = quest.id
                         for _, step in ipairs(quest.prerequisites) do
                             AddChainStep(step, "prerequisite", quest)
@@ -2020,8 +2023,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
     self:SelectRow(selected)
     local rewardGrew = oldRewardHeight and selected == focused and selected:GetHeight() > oldRewardHeight
     if selected and (keepVisible or revealSelection or rewardGrew or resetScroll and self.boss) then
-        local lastStep = revealSelection and lastExpandedStep
-            and selected.key == ChainFocusKey(self.expandedQuest) and lastExpandedStep
+        local lastStep = revealSelection and selected == expandedHeader and lastExpandedStep
         self:ScrollToRow(selected, lastStep, self.boss and revealSelection and not resetScroll)
     end
     self.refreshing = false
@@ -2549,12 +2551,13 @@ function card:ChangeTrackedChain(change)
     if self.trackShelf == "current" and change == "expansion" then
         if not target.group then return end
         self.currentChainExpanded = self.currentChainExpanded ~= target.key and target.key or nil
-    else
-        if self.trackShelf == "current" and change == "visibility" then
-            change = addon.GetChainTracking(target.key) and "untrack" or "track"
-        end
-        addon.UpdateChainTracking(target, change)
+        self.focusKey = target.key
+        return self:Refresh(false, nil, true)
     end
+    if self.trackShelf == "current" and change == "visibility" then
+        change = addon.GetChainTracking(target.key) and "untrack" or "track"
+    end
+    addon.UpdateChainTracking(target, change)
     if change == "expansion" then self.focusKey = target.key end
     self:Refresh(true)
     if self.focused then self:ScrollToRow(self.focused) end
