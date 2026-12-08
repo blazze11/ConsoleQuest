@@ -86,71 +86,71 @@ local function CreateTrack(parent)
     return bar, area
 end
 
-local function CreateProgressBar(parent)
+local barTop, barHeight = 20, 29
+
+local function CreateForecastTrack(parent, top)
     local bar, area = CreateTrack(parent)
-    bar:SetPoint("TOPLEFT", 5, -20)
-    bar:SetPoint("TOPRIGHT", -5, -20)
-    bar:SetHeight(29)
+    bar:SetPoint("TOPLEFT", 5, -top)
+    bar:SetPoint("TOPRIGHT", -5, -top)
+    bar:SetHeight(barHeight)
     bar:EnableMouse(false)
     area:EnableMouse(false)
+    return bar, area
+end
 
-    local mask = bar.Mask
-    local fills = {}
-    for i, color in ipairs({incompleteColor, readyColor, earnedColor}) do
-        local fill = bar:CreateTexture(nil, "ARTWORK", nil, i)
-        fill:SetHeight(15)
-        if mask then
-            fill:SetAtlas("common-stat-bar-white")
-            fill:SetVertexColor(unpack(color))
-            fill:AddMaskTexture(mask)
-        else
-            fill:SetColorTexture(1, 1, 1)
-            local red, green, blue = unpack(color)
-            fill:SetGradient("VERTICAL", CreateColor(red * 0.72, green * 0.72, blue * 0.72), CreateColor(red, green, blue))
-        end
-        fill:Hide()
-        fills[i] = fill
+local function CreateSegment(bar, area, color)
+    local fill = bar:CreateTexture(nil, "ARTWORK", nil, 1)
+    fill:SetHeight(15)
+    if bar.Mask then
+        fill:SetAtlas("common-stat-bar-white")
+        fill:SetVertexColor(unpack(color))
+        fill:AddMaskTexture(bar.Mask)
+    else
+        local red, green, blue = unpack(color)
+        fill:SetColorTexture(1, 1, 1)
+        fill:SetGradient("VERTICAL", CreateColor(red * 0.72, green * 0.72, blue * 0.72), CreateColor(red, green, blue))
     end
+    fill:Hide()
+
+    return function(left, right)
+        local width = area:GetWidth()
+        local pixels = width * (right - left)
+        fill:SetShown(pixels > 0)
+        if pixels > 0 then
+            fill:SetPoint("LEFT", area, "LEFT", width * left, 0)
+            fill:SetWidth(pixels)
+            if bar.Mask then fill:SetTexCoord(left, right, 1, 0) end
+        end
+    end
+end
+
+local function CreateProgressBars(parent)
+    local bar, area = CreateForecastTrack(parent, barTop)
+    local questBar, questArea = CreateForecastTrack(parent, barTop + barHeight)
+    local drawEarned = CreateSegment(bar, area, earnedColor)
+    local drawRested = CreateSegment(bar, area, restedColor)
+    local drawReady = CreateSegment(questBar, questArea, readyColor)
+    local drawIncomplete = CreateSegment(questBar, questArea, incompleteColor)
     local tick = bar:CreateTexture(nil, "OVERLAY")
     tick:SetSize(1, 15)
     tick:SetTexture("Interface\\Buttons\\WHITE8X8")
     tick:SetVertexColor(0.96, 0.85, 1)
-    if mask then tick:AddMaskTexture(mask) end
+    if bar.Mask then tick:AddMaskTexture(bar.Mask) end
     tick:Hide()
-    local markerHalfWidth = 1
-    local restedMarker = bar:CreateTexture(nil, "OVERLAY", nil, 1)
-    restedMarker:SetSize(2 * markerHalfWidth, 6)
-    restedMarker:SetTexture("Interface\\Buttons\\WHITE8X8")
-    restedMarker:SetVertexColor(unpack(restedColor))
-    if mask then restedMarker:AddMaskTexture(mask) end
-    restedMarker:Hide()
 
     local current = {0, 0, 0, 0}
     local start, target, elapsed
     local function Draw()
-        local width = area:GetWidth()
-        for i, fill in ipairs(fills) do
-            local left, right = i < #fills and current[i + 1] or 0, current[i]
-            local pixels = width * (right - left)
-            fill:SetShown(pixels > 0)
-            if pixels > 0 then
-                fill:SetPoint("LEFT", area, "LEFT", width * left, 0)
-                fill:SetWidth(pixels)
-                if mask then fill:SetTexCoord(left, right, 1, 0) end
-            end
-        end
-        local earnedX = width * current[3]
-        tick:SetShown(width > 0 and current[3] > 0 and current[3] < 1)
-        tick:SetPoint("CENTER", area, "LEFT", earnedX, 0)
-        local markerX = math.min(width - markerHalfWidth, width * current[4])
-        -- Skip markers that would overlap the current-XP tick.
-        local showRestedMarker = current[4] > current[3] and markerX >= earnedX + markerHalfWidth + 0.5
-        restedMarker:SetShown(showRestedMarker)
-        if showRestedMarker then
-            restedMarker:SetPoint("CENTER", area, "LEFT", markerX, 3.5)
-        end
+        local earned, rested, ready, total = unpack(current)
+        drawEarned(0, earned)
+        drawRested(earned, rested)
+        drawReady(earned, ready)
+        drawIncomplete(ready, total)
+        tick:SetShown(area:GetWidth() > 0 and earned > 0 and earned < 1)
+        tick:SetPoint("CENTER", area, "LEFT", area:GetWidth() * earned, 0)
     end
     area:HookScript("OnSizeChanged", Draw)
+    questArea:HookScript("OnSizeChanged", Draw)
 
     local function Animate(self, delta)
         elapsed = elapsed + delta
@@ -161,14 +161,14 @@ local function CreateProgressBar(parent)
         if fraction == 1 then self:SetScript("OnUpdate", nil) end
     end
 
-    return function(earned, ready, total, restedXP, maximum, snap)
+    local function Update(earned, ready, total, restedXP, maximum, snap)
         local earnedEnd = math.min(1, earned / maximum)
         local readyEnd = math.min(1, (earned + ready) / maximum)
         local totalEnd = math.min(1, (earned + total) / maximum)
         local restedEnd = math.min(1, (earned + restedXP) / maximum)
-        if not snap and target and totalEnd == target[1] and readyEnd == target[2]
-            and earnedEnd == target[3] and restedEnd == target[4] then return end
-        target = {totalEnd, readyEnd, earnedEnd, restedEnd}
+        if not snap and target and earnedEnd == target[1] and restedEnd == target[2]
+            and readyEnd == target[3] and totalEnd == target[4] then return end
+        target = {earnedEnd, restedEnd, readyEnd, totalEnd}
         if snap or not start then
             current, start = {unpack(target)}, {unpack(target)}
             bar:SetScript("OnUpdate", nil)
@@ -178,6 +178,7 @@ local function CreateProgressBar(parent)
             bar:SetScript("OnUpdate", Animate)
         end
     end
+    return Update, questBar
 end
 
 local function CreatePanelBackground(frame)
@@ -255,7 +256,7 @@ function addon.CreateQuestXPForecast(menu, width, getSettings)
 
     local levelLabel = CreateForecastLabel(frame, "", 7, 9, false, "GameFontNormal", colors.heading)
     local currentLabel = CreateForecastLabel(frame, "", 8, -9, true)
-    local drawBar = CreateProgressBar(frame)
+    local drawBars, questBar = CreateProgressBars(frame)
     local paceLabel = CreateForecastLabel(frame, "", 49, 9)
     local timeLabel = CreateForecastLabel(frame, "", 49, -9, true, nil, colors.secondary)
     local divider = addon.CreateQuestSectionDivider(frame, width - 18)
@@ -336,7 +337,7 @@ function addon.CreateQuestXPForecast(menu, width, getSettings)
         levelLabel:SetText(("Level %d"):format(level))
         currentLabel:SetText(("%s / %s XP   %s%.1f%%|r"):format(formatNumber(current), formatNumber(maximum),
             addon.JournalColorCodes.heading, ProgressPercent(current, maximum)))
-        drawBar(current, showQuests and ready or 0, showQuests and total or 0, restedXP, maximum, snap)
+        drawBars(current, showQuests and ready or 0, showQuests and total or 0, restedXP, maximum, snap)
         UpdatePace()
     end
 
@@ -350,7 +351,11 @@ function addon.CreateQuestXPForecast(menu, width, getSettings)
         showTime = settings.showXPTimeToLevel ~= false
         paceLabel:SetShown(showRate)
         timeLabel:SetShown(showTime)
-        local rowOffset = (showRate or showTime) and 65 or 49
+        questBar:SetShown(showQuests)
+        local paceOffset = barTop + barHeight + (showQuests and barHeight or 0)
+        paceLabel:SetPoint("TOPLEFT", 9, -paceOffset)
+        timeLabel:SetPoint("TOPRIGHT", -9, -paceOffset)
+        local rowOffset = paceOffset + ((showRate or showTime) and 16 or 0)
         divider:SetShown(showQuests or showRested)
         divider:SetPoint("TOPLEFT", 9, -rowOffset)
         rowOffset = rowOffset + 5
@@ -361,9 +366,9 @@ function addon.CreateQuestXPForecast(menu, width, getSettings)
             row:SetPoint("TOPRIGHT", 0, -rowOffset)
             rowOffset = rowOffset + row:GetHeight()
         end
+        PlaceRow(restedRow, showRested)
         PlaceRow(readyRow, showQuests)
         PlaceRow(totalRow, showQuests)
-        PlaceRow(restedRow, showRested)
         local resized = self:GetHeight() ~= rowOffset + 1
         if resized then self:SetHeight(rowOffset + 1) end
         Refresh(true, true, resized)
