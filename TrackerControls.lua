@@ -4,8 +4,8 @@ local colors, colorCodes = addon.JournalColors, addon.JournalColorCodes
 local journalTitles = addon.JournalTitles
 local field = addon.FieldTracker
 
-BINDING_HEADER_QUESTIE_CONTROLLER_DETAILS = "Questie Controller Details"
-BINDING_NAME_QUESTIE_CONTROLLER_TRACKER = "Interact with Tracker"
+BINDING_HEADER_QUESTIE_CONTROLLER_DETAILS = "Console Quest"
+BINDING_NAME_QUESTIE_CONTROLLER_TRACKER = "Tracker"
 BINDING_NAME_QUESTIE_CONTROLLER_JOURNAL = "Open Field Journal"
 
 local trackerMenu = QuestieLoader:ImportModule("TrackerMenu")
@@ -416,7 +416,7 @@ end
 
 local function RestoreDungeonTracker()
     local restored, message = addon.RestoreDungeonTracking()
-    print("Questie Controller Details: " .. message)
+    print("Console Quest: " .. message)
     if restored and mainMenu:IsShown() then panel:Hide() end
 end
 
@@ -645,7 +645,7 @@ do
         end
     end, BackFromDungeonRun, "Back", "singleLine")
 
-    mainMenu = CreatePanelMenu("Questie Field Journal", {
+    mainMenu = CreatePanelMenu("Field Journal", {
         {"Restore quest tracker", "restore", icon = "restore", value = addon.GetDungeonTrackingScope,
             hideWhenEmpty = true, action = "Restore tracker"},
         {BINDING_NAME_QUESTIE_CONTROLLER_TRACKER, icon = "journal", xpForecastAbove = true},
@@ -846,7 +846,6 @@ local function RefreshLegend(entry)
     else
         Add("PADDLEFT", "←", journalTitles.questLog)
     end
-    Add("PADLTRIGGER", "LT", journalTitles.trackedChains)
     if GetTrackedFocusId() then Add("PADRTRIGGER", "RT", "Jump to focus") end
 
     if entry and entry.expandable then
@@ -1065,11 +1064,16 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
         local id = DetailsActionQuestID()
         local pinList = type(details.questList) == "table"
         Add("DIRPADVERTICAL", "↑↓", "Select", not hasChoices)
+        if not pinList then
+            Add("DIRPADHORIZONTAL", "←→", "Change zone", not details:GetAdjacentQuestLogZones())
+        end
         if not details.pinQuestActions then
             Add("PADRSHOULDER", "RB", "Actions", not (id and pinList or CanOpenDetailsActions(id)))
         end
         Add("PAD1", "A", details.pinQuestActions and "Actions" or "Details", not id)
         if not pinList then
+            local canFocus, focused = GetFocusTarget(id)
+            Add("PAD3", "X", focused and "Unfocus" or "Focus", not canFocus, {"Unfocus", "Focus"})
             Add("PAD4", "Y", id and addon.IsControllerQuestTracked(id) and "Hide" or "Show", not id, {"Hide", "Show"})
         end
     elseif details.trackShelf then
@@ -1315,12 +1319,15 @@ end
 
 local function ChangeFocus(id)
     if InCombatLockdown() then return end
-    local quest = GetFocusTarget(id)
+    local quest, wasFocused = GetFocusTarget(id)
     if not quest then return end
     local actions = {}
     trackerMenu.addFocusUnfocusOption(actions, quest)
     if not actions[1] then return end
     actions[1].func()
+    if not wasFocused and Questie.db.char.TrackerFocus == id and not field:IsWatched(id) then
+        field:ToggleWatch(id)
+    end
     RefreshAfterLayout()
 end
 
@@ -1342,7 +1349,7 @@ GetSettingValue = function(key)
 end
 
 function addon.PopulateMapSettingsMenu(root)
-    root:CreateTitle("Questie Controller Details")
+    root:CreateTitle("Console Quest")
     for _, category in ipairs(categories) do
         local submenu = root:CreateButton(category.title)
         submenu:CreateButton("Open settings", function()
@@ -2316,7 +2323,7 @@ local function HandleDetailsButton(button)
         if details:CanExpandQuest(details.focused) then details:Activate() end
     elseif button == "PADRSHOULDER" then
         OpenDetailsActions()
-    elseif button == "PAD3" and details.trackShelf then
+    elseif button == "PAD3" and (details.trackShelf or details.questList == true) then
         ChangeFocus(DetailsActionQuestID())
     elseif button == "PAD4" then
         if details.questList then
@@ -2332,6 +2339,11 @@ local function HandleDetailsButton(button)
         local direction = button == "PADDLEFT" and -1 or 1
         if details.trackShelf then
             details:SwitchTrackedChains(direction)
+        elseif details.questList == true then
+            local previous, following = details:GetAdjacentQuestLogZones()
+            local target = following
+            if direction < 0 then target = previous end
+            if target then details:SelectRow(target, true) end
         elseif details.dungeon then
             details:BrowseDungeons(direction)
         elseif details.lootDungeon then
@@ -2372,8 +2384,6 @@ local function HandleTrackerButton(button)
         OpenQuestLog(entry and entry.id)
     elseif button == "PADRSHOULDER" then
         if HasDungeonRunActions(entry) then OpenDungeonRunMenu(entry) else OpenQuestActions(entry) end
-    elseif button == "PADLTRIGGER" then
-        OpenDetails({text = journalTitles.trackedChains}, {trackShelf = "tracked", scroll = 0})
     elseif button == "PADRTRIGGER" then
         JumpToFocusedQuest()
     elseif button == "PADLSHOULDER" then
@@ -2459,7 +2469,7 @@ panel:SetScript("OnGamePadButtonDown", function(self, button, fromFooter)
     elseif button == "PADRTRIGGER" and details:IsShown() and details:GetSummaryDungeon()
         and details.dungeonTracking and details.dungeonTracking.action then
         addon.ToggleDungeonTracking(details:GetSummaryDungeon())
-    elseif button == "PAD3" and details:IsShown() and not details.trackShelf
+    elseif button == "PAD3" and details:IsShown() and not details.trackShelf and details.questList ~= true
         and QuestMapDestination(SelectedQuestID()) then
         StopDetailScroll()
         showOnMapKey = button
@@ -2518,7 +2528,7 @@ panel:SetScript("OnGamePadButtonUp", function(self, button)
         if row and row.quest and row.quest.dungeon == dungeon then
             local opened, message = addon.OpenDungeonGroupBrowser(dungeon)
             if opened then panel:Hide() end
-            if message then print("Questie Controller Details: " .. message) end
+            if message then print("Console Quest: " .. message) end
         end
     elseif restore and not menuKey and not showOnMapKey and GetActiveMenu() == mainMenu then
         RestoreDungeonTracker()
@@ -2702,19 +2712,19 @@ end)
 OpenTracker = function(state, journal, returnToMenu)
     if state and state.menu then return ShowPanelMenu(state.menu) end
     if not addon.IsQuestieReady() then
-        if not state then print("Questie Controller Details: Questie is still loading. Try again in a moment.") end
+        if not state then print("Console Quest: Questie is still loading. Try again in a moment.") end
         return
     end
     local directJournal = journal ~= nil or state and state.directJournal
     if InCombatLockdown() then
-        if not state then print("Questie Controller Details: Open tracker controls out of combat.") end
+        if not state then print("Console Quest: Open tracker controls out of combat.") end
     elseif not (trackerData.GetQuest and trackerData.ContainsQuest and trackerData.GetColoredQuestName and trackerData.Refresh
         and (directJournal or field:IsAvailable())) then
-        if not state then print("Questie Controller Details: Tracker controls require a compatible Questie version.") end
+        if not state then print("Console Quest: Tracker controls require a compatible Questie version.") end
     else
         local attunement = journal == "attunements" and addon.GetRaidAttunementView()
         if journal == "attunements" and not attunement then
-            print("Questie Controller Details: No raid attunement is available for this character.")
+            print("Console Quest: No raid attunement is available for this character.")
             return
         end
         entries, index = {}, state and state.index or 1
@@ -2815,6 +2825,14 @@ function QuestieControllerDetails_ToggleJournal()
     if panel:IsShown() then panel:Hide() else ShowMainMenu() end
 end
 
+function addon.OpenAddonSettings()
+    if InCombatLockdown() then return end
+    actionReturn, mapReturn = nil, nil
+    CancelResume()
+    if panel:IsShown() then panel:Hide() end
+    ShowPanelMenu(settingsMenu)
+end
+
 ApplyTrackerSetting = function(command, report)
     local xpOption = xpCommands[command]
     if not xpOption and command ~= "autofocus" and command ~= "autocollapse"
@@ -2838,7 +2856,7 @@ ApplyTrackerSetting = function(command, report)
         message = "Tracker border " .. (enabled and "enabled." or "disabled.")
     elseif command == "autofocus" then
         if not canAutoFocus then
-            print("Questie Controller Details: Auto-focus on progress requires a compatible Questie version.")
+            print("Console Quest: Auto-focus on progress requires a compatible Questie version.")
             return true
         end
         settings.autoFocusOnProgress = not settings.autoFocusOnProgress
@@ -2901,24 +2919,21 @@ ApplyTrackerSetting = function(command, report)
     end
     local menu = GetActiveMenu()
     if menu and not (xpOption and menu == mainMenu) then menu:UpdateValues() end
-    if report or command == "reset" then print("Questie Controller Details: " .. message) end
+    if report or command == "reset" then print("Console Quest: " .. message) end
     return true
 end
 
-SLASH_QUESTIECONTROLLERTRACKER1 = "/qct"
+SLASH_QUESTIECONTROLLERTRACKER1 = "/cq"
+SLASH_QUESTIECONTROLLERTRACKER2 = "/qct"
 SlashCmdList.QUESTIECONTROLLERTRACKER = function(message)
     local command = message:match("^%s*(%S+)%s*$")
-    if command == "restore" then
-        RestoreDungeonTracker()
-        return
-    end
     if command == "rundemo" then
         addon.ToggleDungeonRunDemo()
         return
     end
-    if command == "dungeon" or command == "chains" or command == "attunements" then
+    if command == "dungeon" then
         if InCombatLockdown() then
-            print("Questie Controller Details: Open dungeon and chain views after combat.")
+            print("Console Quest: Open Dungeon Overview after combat.")
             return
         end
         actionReturn, mapReturn = nil, nil
@@ -2939,5 +2954,5 @@ SlashCmdList.QUESTIECONTROLLERTRACKER = function(message)
     if panel:IsShown() then
         AnchorTrackerPanel()
     end
-    print("Questie Controller Details: Panel " .. (settings.trackerPanelBelow and "below" or "beside") .. " the tracker.")
+    print("Console Quest: Panel " .. (settings.trackerPanelBelow and "below" or "beside") .. " the tracker.")
 end

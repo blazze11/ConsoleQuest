@@ -1,0 +1,18 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+    <Frame name="ConsoleQuestSettingsTextTemplate" mixin="ConsoleQuestSettingsTextMixin" virtual="true">
+        <Size y="30"/>
+        <Layers>
+            <Layer level="OVERLAY">
+                <FontString parentKey="Text" inherits="GameFontHighlight" justifyH="LEFT" justifyV="MIDDLE">
+                    <Anchors>
+                        <Anchor point="LEFT" x="37"/>
+                        <Anchor point="RIGHT" x="-20"/>
+                    </Anchors>
+                </FontString>
+            </Layer>
+        </Layers>
+        <Scripts>
+            <OnEvent method="RefreshText"/>
+        </Scripts>
+    </Frame>
+</Ui>

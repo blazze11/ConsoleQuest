@@ -324,10 +324,11 @@ local questFocusKey = "PAD3"
 local panKey = "PADRSTICK"
 local panCenterKey = "PAD4"
 local panMarkerKey = "PADLSTICK"
+local panClearKey = "PADLSHOULDER"
 local panTooltipKey = "PADLTRIGGER"
 local panShiftTooltipKey = "PADRTRIGGER"
 local panQuestKeys = {[questFocusKey] = true, [questActionsKey] = true, [questDetailsKey] = true}
-local panKeyDown, panExitKeyDown
+local panButtonDown, panEnteredOnPress
 
 local panButton = CreateFrame("Button", nil, map)
 panButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -577,11 +578,11 @@ local SelectPanExitNode, panFocusRequest, UpdatePanPreview, ClearPanPreview, Tog
 local panTargetNode
 local panDestinationQuest
 local panQuestPresses = {}
+local clearMarkersReadyAt
 local panQuestPanel
 local zoomTilt, zoomLimit = 0, nil
 local zoomRate = 1.8
 local closePanSettings
-local emulatedStickDown
 local panHoverNode, panTooltipMode, nextPanPreview, lastPanScan
 local panQuestieTooltip, panLogTooltip, panHoverKind
 local centeredPinRequest
@@ -657,7 +658,8 @@ local function CenterPanTarget()
 end
 
 local function SetPanControlsEnabled(enabled)
-    if not enabled then panExitKeyDown = nil end
+    if not enabled then clearMarkersReadyAt = nil end
+    if not enabled and panButtonDown then panButtonDown, panEnteredOnPress = nil, nil end
     panInput:EnableGamePadStick(enabled)
     panInput:EnableGamePadButton(enabled)
     panInput:EnableKeyboard(enabled)
@@ -829,9 +831,13 @@ local function CanUsePanShortcut()
     if panInput:IsShown() or not view or GetOpenMenu() or GetCurrentKeyBoardFocus() then return end
     if not cursorAPI then
         return display ~= "pad" or not map.IsCanvasGamepadFocus or map:IsCanvasGamepadFocus()
+            or (HasFreeMapCursor() and map.ScrollContainer and map.ScrollContainer:IsMouseOver())
     end
     if HasFreeMapCursor() and map:IsMouseOver() then return true end
-    local node = CanUseCursor() and ConsolePort:GetCursorNode()
+    if not cursorAPI:IsCursorActive() then
+        return map.IsCanvasMouseFocusOrPinFocus and map:IsCanvasMouseFocusOrPinFocus()
+    end
+    local node = cursorAPI:GetCursorNode()
     return node and node:IsVisible() and IsWithin(node, map)
 end
 
@@ -841,68 +847,47 @@ local function ReadPanButton()
     local state = index and index >= 0 and C_GamePad.GetDeviceMappedState()
     if IsMapValue(state, "table") and IsMapValue(state.buttons, "table") then
         local down = state.buttons[index + 1]
-        if not (issecretvalue and issecretvalue(down)) then return down == true end
+        if IsMapValue(down, "boolean") then return down end
     end
 end
 
-local standaloneButtonDown
-local function UpdateStandaloneButton(down, fromEvent)
-    -- Button events and device polling can report the same release. Toggle once,
-    -- and ignore a stick already held when the map gained focus.
-    if down == nil or (down and standaloneButtonDown == nil and not fromEvent) then return end
-    local released = not down and standaloneButtonDown
-    standaloneButtonDown = down
-    if released then ToggleMapPan() end
-end
-
-local function CheckEmulatedPanShortcut()
-    if not cursorAPI then
-        if panQuestPanel or GetOpenMenu() or GetCurrentKeyBoardFocus()
-            or not (panInput:IsShown() or CanUsePanShortcut()) then
-            standaloneButtonDown = nil
-            return
+-- Mouse emulation can consume either gamepad event. Share the press state with
+-- device polling so switching input frames cannot turn one R3 click into two.
+local function UpdatePanButtonState(down, fromEvent)
+    if down == nil or down == panButtonDown then return end
+    if down and panButtonDown == nil and not fromEvent then return end
+    local wasDown = panButtonDown
+    panButtonDown = down
+    if down then
+        if not panInput:IsShown() and HasFreeMapCursor() then
+            panEnteredOnPress = StartMapPan(true)
         end
-        UpdateStandaloneButton(ReadPanButton())
+    elseif wasDown then
+        if not panEnteredOnPress then ToggleMapPan() end
+        panEnteredOnPress = nil
+    end
+end
+
+local function PollPanButton()
+    if panQuestPanel or GetOpenMenu() or GetCurrentKeyBoardFocus()
+        or not (panInput:IsShown() or CanUsePanShortcut()) then
+        panButtonDown, panEnteredOnPress = nil, nil
         return
     end
-    local getCVar = (C_CVar and C_CVar.GetCVar) or GetCVar
-    if not (HasFreeMapCursor() and CanUsePanShortcut() and getCVar and C_GamePad
-        and C_GamePad.ButtonBindingToIndex and C_GamePad.GetDeviceMappedState and C_GamePad.GetActiveDeviceID)
-        or (getCVar("GamePadCursorRightClick") ~= panKey and getCVar("GamePadCursorLeftClick") ~= panKey) then
-        emulatedStickDown = nil
-        return
-    end
-    -- Mouse emulation can consume the gamepad event for this stick click.
-    local index = C_GamePad.ButtonBindingToIndex(panKey)
-    local state = index and C_GamePad.GetDeviceMappedState(C_GamePad.GetActiveDeviceID())
-    local down = state and state.buttons and state.buttons[index + 1] == true
-    local pressed = down and emulatedStickDown == false
-    emulatedStickDown = down
-    if pressed then StartMapPan(true) end
+    UpdatePanButtonState(ReadPanButton())
 end
 
 panShortcut:EnableGamePadButton(true)
 panShortcut:SetPropagateKeyboardInput(true)
-panShortcut:SetScript("OnHide", function()
-    panKeyDown, emulatedStickDown = nil, nil
-end)
-panShortcut:SetScript("OnGamePadButtonDown", function(self, key)
+local function HandlePanShortcut(self, key, down)
     if InCombatLockdown() then return end
-    if key ~= panKey then return self:SetPropagateKeyboardInput(true) end
-    panKeyDown = CanUsePanShortcut() and true or nil
-    if panKeyDown and not cursorAPI then UpdateStandaloneButton(true, true) end
-    self:SetPropagateKeyboardInput(not panKeyDown)
-end)
-panShortcut:SetScript("OnGamePadButtonUp", function(self, key)
-    if InCombatLockdown() then return end
-    if key ~= panKey then return self:SetPropagateKeyboardInput(true) end
-    local pressed = panKeyDown
-    panKeyDown = nil
-    self:SetPropagateKeyboardInput(not pressed)
-    if pressed and CanUsePanShortcut() then
-        if cursorAPI then ToggleMapPan() else UpdateStandaloneButton(false, true) end
-    end
-end)
+    -- The release may still go to the shortcut that received the initial press.
+    local handled = key == panKey and (CanUsePanShortcut() or (not down and panEnteredOnPress))
+    self:SetPropagateKeyboardInput(not handled)
+    if handled then UpdatePanButtonState(down, true) end
+end
+panShortcut:SetScript("OnGamePadButtonDown", function(self, key) HandlePanShortcut(self, key, true) end)
+panShortcut:SetScript("OnGamePadButtonUp", function(self, key) HandlePanShortcut(self, key, false) end)
 
 local function UpdatePanStick(stick, stickX, stickY, length)
     local deadzone = 0.18
@@ -1032,9 +1017,14 @@ end
 
 panInput:SetScript("OnGamePadButtonDown", function(self, key)
     if InCombatLockdown() or panQuestPanel then return end
-    if key == panKey then
-        panExitKeyDown = true
-        if not cursorAPI then UpdateStandaloneButton(true, true) end
+    if key == panClearKey then
+        self:SetPropagateKeyboardInput(false)
+        if not GetOpenMenu() and not GetCurrentKeyBoardFocus() then
+            clearMarkersReadyAt = clearMarkersReadyAt or GetTime() + 1
+        end
+        return
+    elseif key == panKey then
+        UpdatePanButtonState(true, true)
     end
     if panQuestKeys[key] then
         UpdatePanPreview(true)
@@ -1046,7 +1036,16 @@ panInput:SetScript("OnGamePadButtonDown", function(self, key)
 end)
 panInput:SetScript("OnGamePadButtonUp", function(self, key)
     if InCombatLockdown() or panQuestPanel then return end
-    if key == panMarkerKey then
+    if key == panClearKey then
+        self:SetPropagateKeyboardInput(false)
+        local readyAt = clearMarkersReadyAt
+        clearMarkersReadyAt = nil
+        local view, display = GetPanView()
+        if readyAt and GetTime() >= readyAt and view and (display == "pad") == (padPan ~= nil)
+            and not GetOpenMenu() and not GetCurrentKeyBoardFocus() then
+            addon.ClearAllMapWaypoints(view)
+        end
+    elseif key == panMarkerKey then
         self:SetPropagateKeyboardInput(false)
         TogglePanMarker()
     elseif key == panCenterKey then
@@ -1079,14 +1078,8 @@ panInput:SetScript("OnGamePadButtonUp", function(self, key)
             end)
         end
     elseif key == panKey then
-        -- The emulated mouse press can start pan before its gamepad release arrives.
         self:SetPropagateKeyboardInput(false)
-        if not cursorAPI then
-            UpdateStandaloneButton(false, true)
-        elseif panExitKeyDown then
-            panExitKeyDown = nil
-            StopMapPan(true)
-        end
+        UpdatePanButtonState(false, true)
     else
         PanCancelUp(self, key == mapBackKey)
     end
@@ -1675,17 +1668,17 @@ end
 hooksecurefunc(map, "StartMoving", function() SetMapDragging(true) end)
 hooksecurefunc(map, "StopMovingOrSizing", function() SetMapDragging(false) end)
 
-local function SetMapPrompts(prompts, grouped)
+local function SetMapPrompts(prompts, columns)
     local width = map:GetWidth()
-    local fields = {width, grouped and "grouped" or "flat"}
+    local fields = {width, columns or "auto"}
     for _, prompt in ipairs(prompts) do
         fields[#fields + 1] = table.concat({prompt[1], prompt[2], prompt[3],
-            prompt.disabled and "1" or "0", prompt.reserve or "", prompt.order or ""}, "\031")
+            prompt.disabled and "1" or "0", prompt.reserve or ""}, "\031")
     end
     local signature = table.concat(fields, "\030")
     if signature ~= mapPromptSignature then
         mapPromptSignature = signature
-        hint:SetHeight(mapFooter:SetPrompts(prompts, width, nil, grouped, not grouped) + 7)
+        hint:SetHeight(mapFooter:SetPrompts(prompts, width, columns, true) + 7)
     end
     UpdateHintPosition()
 end
@@ -1693,6 +1686,7 @@ end
 local function UpdatePanHints(view)
     local point, remove = GetPanMarkerAction(view)
     local markerLabel = remove and "Remove marker" or "Place marker"
+    local clearReady = clearMarkersReadyAt and GetTime() >= clearMarkersReadyAt
     local id = GetPinQuest(panTargetNode)
     local focused = GetQuestFocusState(id)
     local dungeon = not id and addon.IsQuestieReady() and GetPinDungeons(panTargetNode)
@@ -1700,11 +1694,13 @@ local function UpdatePanHints(view)
     SetMapPrompts({
         {"PADLSTICKAXIS", "Left stick", "Pan"},
         {"PADRSTICKAXIS", "Right stick", "Zoom"},
-        {panMarkerKey, "L3", markerLabel, order = 9, reserve = "Remove marker", disabled = not point},
+        {panMarkerKey, "L3", markerLabel, reserve = "Remove marker", disabled = not point},
         {panKey, "R3", "Exit pan"},
+        {panClearKey, "LB", clearReady and "Release to clear" or "Hold: clear all pins",
+            reserve = clearReady and "Hold: clear all pins" or "Release to clear"},
+        {questActionsKey, "RB", "Actions", disabled = not CanOpenPinQuestPanel(id)},
         {panTooltipKey, "LT", panTooltipMode == "normal" and "Hide tooltip" or "Tooltip",
             reserve = "Hide tooltip", disabled = not hasTarget},
-        {questActionsKey, "RB", "Actions", disabled = not CanOpenPinQuestPanel(id)},
         {panShiftTooltipKey, "RT", panTooltipMode == "shift" and "Hide expanded" or "Expanded tooltip",
             reserve = "Expanded tooltip", disabled = not HasPanShiftTooltip(panTargetNode)},
         {questDetailsKey, "A", dungeon and journalTitles.dungeons or "Details",
@@ -1712,7 +1708,7 @@ local function UpdatePanHints(view)
         {questFocusKey, "X", QuestFocusLabel(focused), reserve = "Unfocus", disabled = focused == nil},
         {panCenterKey, "Y", "Center pin", disabled = not hasTarget},
         {mapBackKey, "B", "Back"},
-    }, true)
+    }, 4)
 end
 
 local function AddCursorPrompt(prompts, setting, defaultKey, fallback, label)
@@ -1847,11 +1843,11 @@ end
 local hintElapsed = 0
 map:HookScript("OnUpdate", function(_, elapsed)
     if InCombatLockdown() then
-        standaloneButtonDown, emulatedStickDown = nil, nil
+        panButtonDown, panEnteredOnPress = nil, nil
         return
     end
     if mapDragging then return end
-    CheckEmulatedPanShortcut()
+    PollPanButton()
     hintElapsed = hintElapsed + elapsed
     if hintElapsed < 0.1 then return end
     hintElapsed = 0
@@ -1867,7 +1863,7 @@ if InputDeviceIconSetManager and InputDeviceIconSetManager.RegisterActiveInputDe
 end
 map:HookScript("OnHide", function()
     mapDragging = false
-    standaloneButtonDown = nil
+    panButtonDown, panEnteredOnPress = nil, nil
     SetMapCursorBindings(false)
     StopMapPan(false)
     panButton:Hide()
@@ -1896,7 +1892,7 @@ panInput:SetScript("OnEvent", function(_, event)
         end
         return
     end
-    standaloneButtonDown = nil
+    panButtonDown, panEnteredOnPress = nil, nil
     StopMapPan(false)
     panShortcut:Hide()
     panButton:Hide()

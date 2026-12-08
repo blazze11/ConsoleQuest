@@ -1,1 +1,12 @@
-/output/
+# Track the addon and its player-facing documentation.
+*
+!/.gitignore
+!/README.md
+!/*.toc
+!/*.lua
+!/*.xml
+!/Media/
+!/Media/*.tga
+!/docs/
+!/docs/screenshots/
+!/docs/screenshots/*.png

@@ -175,13 +175,13 @@ function addon.ControlPrompt(key, fallback, label)
     return PromptGlyph(key, fallback) .. " " .. label
 end
 
+-- The tens digit identifies the control family and the units digit orders its buttons.
 local orders = {
-    PADLSTICKAXIS = 1, PADRSTICKAXIS = 2,
-    DIRPADVERTICAL = 3, PADDUP = 4, PADDDOWN = 5,
-    DIRPADHORIZONTAL = 6, PADDLEFT = 7, PADDRIGHT = 8,
-    PADLSTICK = 11, PADRSTICK = 12,
-    PADLSHOULDER = 13, PADLTRIGGER = 14, PADRSHOULDER = 15, PADRTRIGGER = 16,
-    PAD1 = 21, PAD3 = 22, PAD4 = 23, PAD2 = 24,
+    PADLSTICKAXIS = 1, PADRSTICKAXIS = 2, PADLSTICK = 3, PADRSTICK = 4,
+    DIRPADVERTICAL = 11, PADDUP = 12, PADDDOWN = 13,
+    DIRPADHORIZONTAL = 14, PADDLEFT = 15, PADDRIGHT = 16,
+    PADLSHOULDER = 21, PADRSHOULDER = 22, PADLTRIGGER = 31, PADRTRIGGER = 32,
+    PAD1 = 41, PAD3 = 42, PAD4 = 43, PAD2 = 44,
 }
 local defaultMaxColumns = 4
 local gap = 15
@@ -210,9 +210,9 @@ local function MeasureReserve(measure, reserve, size)
     return largest
 end
 
--- Prompts use {button, fallback, label} with optional disabled, reserve and order fields.
+-- Prompts use {button, fallback, label} with optional disabled and reserve fields.
 -- reserve is an alternative label or list of labels that the slot must be able to fit.
--- By default the grid fits up to four columns. Grouped footers start a new row for each control group.
+-- Each family starts a row. Bumpers and triggers share a row when they all fit.
 -- Centered rows fit as many prompts as the width allows and balance wrapped rows.
 function addon.CreatePromptFooter(parent, inset, divider, activate)
     local footer = CreateFrame("Frame", nil, parent)
@@ -228,11 +228,13 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
     local measure = footer:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     measure:Hide()
 
-    function footer:SetPrompts(prompts, parentWidth, columns, groupByControl, centerRows)
+    function footer:SetPrompts(prompts, parentWidth, columns, centerRows)
         local width = math.max(1, (parentWidth or parent:GetWidth()) - 2 * inset)
+        local shoulderCount = 0
         for i, prompt in ipairs(prompts) do
             local button = prompt[1]:match("[^-]+$") or prompt[1]
-            prompt.position = prompt.order or orders[button] or 17
+            prompt.position = orders[button] or 50
+            if prompt.position >= 20 and prompt.position < 40 then shoulderCount = shoulderCount + 1 end
             prompt.index = i
         end
         table.sort(prompts, function(firstPrompt, secondPrompt)
@@ -258,7 +260,7 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
             columnCount = math.ceil(#prompts / math.ceil(#prompts / columnCount))
         end
         local columnWidth = math.max(1, math.floor((width - (columnCount - 1) * gap) / columnCount))
-        if not columns then columnWidth = math.min(columnWidth, naturalWidth) end
+        if centerRows or not columns then columnWidth = math.min(columnWidth, naturalWidth) end
         glyphWidth = math.min(glyphWidth, math.max(1, columnWidth - glyphGap - 1))
         local labelOffset = glyphWidth + glyphGap
         local labelWidth = math.max(1, columnWidth - labelOffset)
@@ -266,6 +268,7 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
         measure:SetWordWrap(true)
 
         local rows, row = {}
+        local widestRow = 0
         for i, prompt in ipairs(prompts) do
             local slot = slots[i]
             if not slot then
@@ -315,12 +318,14 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
                 slot.key = not prompt.disabled and prompt[1] or nil
                 slot.button:EnableMouseWheel(directionPairs[slot.key] ~= nil)
             end
-            local group = groupByControl and math.floor(prompt.position / 10)
+            local group = math.floor(prompt.position / 10)
+            if group == 3 and shoulderCount <= columnCount then group = 2 end
             if not row or row.group ~= group or #row == columnCount then
                 row = {group = group, height = minRowHeight}
                 rows[#rows + 1] = row
             end
             row[#row + 1] = slot
+            widestRow = math.max(widestRow, #row)
             local height = math.max(labelHeight, slot.glyph:GetStringHeight())
             height = math.max(height, MeasureReserve(measure, prompt.reserve, measure.GetStringHeight))
             row.height = math.max(row.height, math.ceil(height) + 6)
@@ -336,7 +341,7 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
         local rowOffset = 0
         for _, line in ipairs(rows) do
             local rowCenterY = -rowOffset - line.height / 2
-            local columnsInRow = centerRows and #line or columnCount
+            local columnsInRow = centerRows and #line or widestRow
             local left = (width - columnsInRow * columnWidth - (columnsInRow - 1) * gap) / 2
             for column, slot in ipairs(line) do
                 local columnLeft = left + (column - 1) * (columnWidth + gap)

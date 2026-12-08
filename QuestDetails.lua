@@ -1591,14 +1591,17 @@ local function AddQuestLogRows(addRow)
         return firstQuest.Id < secondQuest.Id
     end)
     local previousZone, ready = nil, 0
+    local focusedId = addon.GetDisplayedTrackerFocusID()
     for _, quest in ipairs(quests) do
         local category = quest.zoneName or "Other quests"
+        local zoneHeading
         if category ~= previousZone then
-            addRow(category, "heading")
+            zoneHeading = addRow(category, "heading")
             previousZone = category
         end
         local tracked = addon.IsControllerQuestTracked(quest.Id)
         local status = tracked and colorCodes.active .. "Shown|r" or colorCodes.muted .. "Hidden|r"
+        if quest.Id == focusedId then status = status .. " · Focused" end
         local complete = quest:IsComplete()
         local state = "active"
         if complete == -1 then
@@ -1611,7 +1614,7 @@ local function AddQuestLogRows(addRow)
         local weekly = weeklyQuests[quest.Id]
         local label = weekly and (text .. " " .. colorCodes.active .. "(Weekly)|r") or text
         addRow(label, "quest", weekly and symbols.weekly or QuestStatusIcon(state), quest.Id, nil,
-            {id = quest.Id, text = text}, nil, status)
+            {id = quest.Id, text = text, zoneName = category, zoneHeading = zoneHeading}, nil, status)
     end
     if #quests == 0 then addRow("No quests in your quest log.") end
     return #quests, ready
@@ -1814,6 +1817,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         end
         index = index + 1
         rowOffset = AddRow(index, rowOffset, text, style, icon, key, reward, nextQuest, description, badges, stepColumns)
+        return rows[index]
     end
     local measuredEntry, stepColumns
     local function AddChainStep(step, style, entry, tracked)
@@ -2067,7 +2071,7 @@ function card:UpdateKeyHint()
             or row.canCompare and (self.compareKey == row.key and "Hide comparison" or "Compare stats")
             or row.quest and (row.quest.boss and "Loot" or "Details"))
         local prompts = self.hint(action, destination, scroll:GetVerticalScrollRange() > 0, #focusRows > 0)
-        local columns = (self.chain or self.trackShelf) and 2 or nil
+        local columns = (self.questList == true or self.chain or self.trackShelf) and 2 or nil
         local bottom = detailFooter:SetPrompts(prompts, addon.QuestPanelWidth, columns) + 10
         if bottom ~= detailBottom then
             detailBottom = bottom
@@ -2189,14 +2193,16 @@ function card:ScrollBy(step)
     return scroll:GetVerticalScroll() ~= position
 end
 
-function card:ScrollToRow(row, lastStep, smooth)
+function card:ScrollToRow(row, lastRow, smooth)
     local top, height = scroll:GetVerticalScroll(), scroll:GetHeight()
-    local bottom = row.y + row:GetHeight()
-    if lastStep then
-        -- Reveal the chain after the footer has resized. Keep its header visible
-        -- and start at the header when the full chain is taller than the viewport.
-        local chainBottom = lastStep.y + lastStep:GetHeight()
-        self:SetScroll(math.min(row.y, math.max(top, chainBottom - height)))
+    if row.quest and row.quest.zoneHeading then
+        lastRow, row = row, row.quest.zoneHeading
+    end
+    local bottomRow = lastRow or row
+    local bottom = bottomRow.y + bottomRow:GetHeight()
+    if lastRow then
+        -- Reveal both rows, keeping the heading visible if the span exceeds the viewport.
+        self:SetScroll(math.min(row.y, math.max(top, bottom - height)))
     elseif row:GetHeight() > height or row.y < top then
         self:SetScroll(row.y, smooth)
     elseif bottom > top + height then
@@ -2229,6 +2235,24 @@ end
 function card:MoveSelection(step)
     local target = SelectionTarget(self.focused, step)
     if target then self:SelectRow(target, true) end
+end
+
+function card:GetAdjacentQuestLogZones()
+    if self.questList ~= true or not self.focused then return end
+    local selectedZone = self.focused.quest.zoneName
+    local zoneStarts, selectedIndex = {}, nil
+    local lastZone
+    for _, row in ipairs(focusRows) do
+        local zoneName = row.quest.zoneName
+        if zoneName ~= lastZone then
+            zoneStarts[#zoneStarts + 1] = row
+            if zoneName == selectedZone then selectedIndex = #zoneStarts end
+            lastZone = zoneName
+        end
+    end
+    if selectedIndex and #zoneStarts > 1 then
+        return zoneStarts[selectedIndex - 1] or zoneStarts[#zoneStarts], zoneStarts[selectedIndex + 1] or zoneStarts[1]
+    end
 end
 
 function card:MoveDungeonPage(direction)

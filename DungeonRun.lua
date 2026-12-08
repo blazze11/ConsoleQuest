@@ -214,13 +214,13 @@ end
 function addon.ToggleDungeonRunDemo()
     if demoRun then StopDemo() return end
     if not (Questie.IsForever and addon.IsQuestieReady()) then
-        print("Questie Controller Details: Wait for Questie to finish loading, then try /qct rundemo again.")
+        print("Console Quest: Wait for Questie to finish loading, then try /cq rundemo again.")
         return
     end
     local _, areas = addon.GetDungeonCatalogue()
     local dungeon = areas.drowned
     if not dungeon or #GetEncounterRoster(dungeon) == 0 then
-        print("Questie Controller Details: Drowned City demo data is unavailable.")
+        print("Console Quest: Drowned City demo data is unavailable.")
         return
     end
     demoRun = {

@@ -88,6 +88,28 @@ function addon.ClearQuestWaypoint()
     return true
 end
 
+function addon.ClearAllMapWaypoints(view)
+    if InCombatLockdown() then return end
+    -- Let OpenMap clear its followed point and any native waypoint queued for map close.
+    if view.ClearPin then
+        view.ClearPin()
+    elseif C_Map and C_Map.ClearUserWaypoint then
+        C_Map.ClearUserWaypoint()
+    end
+
+    -- Use each provider's "remove all" action so saved pins, notes and routes
+    -- are removed with the visible markers. The pan-mode hold confirms both.
+    local pins = StaticPopupDialogs and StaticPopupDialogs.OPENMAP_PINS_CLEAR
+    if pins then pins.OnAccept() end
+    local routes = TomTom and StaticPopupDialogs and StaticPopupDialogs.TOMTOM_REMOVE_ALL_CONFIRM
+    if routes then
+        routes.OnAccept()
+    elseif waypoint and waypoint.uid and not waypoint.removed then
+        RemoveTomTomMarker(waypoint.tomTom, waypoint.uid)
+    end
+    waypoint = nil
+end
+
 local function SyncWaypoint()
     if updatingWaypoint or InCombatLockdown() or not waypoint then return end
     if (waypoint.native and not IsNativeWaypoint(waypoint)) or waypoint.removed or waypoint.arrowCleared

@@ -28,7 +28,7 @@ end
 function addon.CancelQuestSharing(reason)
     if not activeBatch then return end
     activeBatch = nil
-    print("Questie Controller Details: Sharing stopped. " .. reason)
+    print("Console Quest: Sharing stopped. " .. reason)
 end
 
 local function GetShareRecipients()
@@ -58,7 +58,7 @@ local function ShareNextQuest(batch)
     until not id or addon.CanShareQuest(id)
     if not id then
         activeBatch = nil
-        print(("Questie Controller Details: Sharing finished. %d quests offered."):format(batch.sent))
+        print(("Console Quest: Sharing finished. %d quests offered."):format(batch.sent))
         return
     end
     local pending = GetShareRecipients()
@@ -80,7 +80,7 @@ end
 
 function addon.ShareQuests(ids)
     if activeBatch then
-        print("Questie Controller Details: Quest sharing is already in progress.")
+        print("Console Quest: Quest sharing is already in progress.")
         return
     end
     local eligible, seen = {}, {}
@@ -91,7 +91,7 @@ function addon.ShareQuests(ids)
         end
     end
     if #eligible == 0 then
-        print("Questie Controller Details: No shareable quests in your log.")
+        print("Console Quest: No shareable quests in your log.")
         return
     end
     activeBatch = {ids = eligible, index = 0, sent = 0}
