@@ -2,8 +2,8 @@
 ## Title: Questie Controller Details
 ## Notes: Adds controller controls for Questie map pins and the quest tracker.
 ## Version: 1.15.10
-## RequiredDeps: ConsolePort, Questie
-## OptionalDeps: Immersion, TomTom
+## RequiredDeps: Questie
+## OptionalDeps: ConsolePort, Immersion, TomTom
 ## SavedVariables: QuestieControllerDetailsSettings
 ## SavedVariablesPerCharacter: QuestieControllerDetailsTrackedChains, QuestieControllerDetailsDungeonTracker, QuestieControllerDetailsXPSession, QuestieControllerDetailsWeeklyOffer
 

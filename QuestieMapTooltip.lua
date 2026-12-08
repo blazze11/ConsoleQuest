@@ -41,6 +41,8 @@ function addon.RefreshQuestieMapTooltip(pin, shift, tooltip)
     return true
 end
 
+if not (ConsolePort and ConsolePort.GetCursorNode and ConsolePort.IsCursorNode) then return end
+
 local function CanRefreshFocusedTooltip()
     return not InCombatLockdown() and not (addon.IsMapPanning and addon.IsMapPanning())
 end

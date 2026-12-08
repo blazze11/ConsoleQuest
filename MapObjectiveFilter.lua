@@ -2,7 +2,7 @@ local addonName, addon = ...
 local map = WorldMapFrame
 local hbdPins = QuestieLoader and QuestieLoader:ImportModule("HBDPins")
 local questiePinTemplate = hbdPins and hbdPins.worldmapPinTemplate
-if not (map and questiePinTemplate) then
+if not (ConsolePort and map and questiePinTemplate) then
     return
 end
 
