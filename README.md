@@ -13,10 +13,6 @@ Console Quest brings Questie quests, map pins, and dungeon information into a co
 
 **ConsolePort**, **OpenMap**, **TomTom**, and **Immersion** are optional integrations. You can check which addons are loaded under **Settings → AddOns → Console Quest**.
 
-### Upgrading from the QuestieControllerDetails folder
-
-With WoW closed, move the old addon folder out of `Interface/AddOns` and install the new folder as described above. To carry over your settings, look under `_forever_/WTF/Account` in both account and character `SavedVariables` folders. Wherever you find `QuestieControllerDetails.lua`, copy it alongside the original as `ConsoleQuest.lua` before launching WoW. Keep the original as a backup. If you already have settings under the new name, keep the copy you want to use.
-
 ## Quest Log and tracker
 
 Under **Key Bindings → Console Quest**, bind **Open Field Journal** to open the main menu and **Tracker** to go straight to Tracker Controls. The button hints at the bottom of each panel show the actions available for your selection.
