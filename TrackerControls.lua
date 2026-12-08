@@ -5,7 +5,7 @@ local journalTitles = addon.JournalTitles
 local field = addon.FieldTracker
 
 BINDING_HEADER_QUESTIE_CONTROLLER_DETAILS = "Questie Controller Details"
-BINDING_NAME_QUESTIE_CONTROLLER_TRACKER = "Manage Field Journal Tracker"
+BINDING_NAME_QUESTIE_CONTROLLER_TRACKER = "Interact with Tracker"
 BINDING_NAME_QUESTIE_CONTROLLER_JOURNAL = "Open Field Journal"
 
 local trackerMenu = QuestieLoader:ImportModule("TrackerMenu")
@@ -648,7 +648,7 @@ do
     mainMenu = CreatePanelMenu("Questie Field Journal", {
         {"Restore quest tracker", "restore", icon = "restore", value = addon.GetDungeonTrackingScope,
             hideWhenEmpty = true, action = "Restore tracker"},
-        {"Interact with Tracker", icon = "journal", xpForecastAbove = true},
+        {BINDING_NAME_QUESTIE_CONTROLLER_TRACKER, icon = "journal", xpForecastAbove = true},
         {journalTitles.questLog, "quests", icon = "note"},
         {journalTitles.dungeons, "dungeon", icon = "dungeon", value = GetCurrentDungeonName},
         {"Dungeon Run", "run", icon = "watch", value = addon.GetDungeonRunStatus, hideWhenEmpty = true},
