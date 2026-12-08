@@ -86,9 +86,9 @@ local function CreateTrack(parent)
     return bar, area
 end
 
-local function CreateSegment(bar, area, color, height, offsetY, layer)
-    local fill = bar:CreateTexture(nil, "ARTWORK", nil, layer or 1)
-    fill:SetHeight(height or 15)
+local function CreateSegment(bar, area, color)
+    local fill = bar:CreateTexture(nil, "ARTWORK", nil, 1)
+    fill:SetHeight(15)
     if bar.Mask then
         fill:SetAtlas("common-stat-bar-white")
         fill:SetVertexColor(unpack(color))
@@ -105,7 +105,7 @@ local function CreateSegment(bar, area, color, height, offsetY, layer)
         local pixels = width * (right - left)
         fill:SetShown(pixels > 0)
         if pixels > 0 then
-            fill:SetPoint("LEFT", area, "LEFT", width * left, offsetY or 0)
+            fill:SetPoint("LEFT", area, "LEFT", width * left, 0)
             fill:SetWidth(pixels)
             if bar.Mask then fill:SetTexCoord(left, right, 1, 0) end
         end
@@ -123,8 +123,7 @@ local function CreateProgressBar(parent)
     local drawEarned = CreateSegment(bar, area, earnedColor)
     local drawReady = CreateSegment(bar, area, readyColor)
     local drawRested = CreateSegment(bar, area, restedColor)
-    -- The lower edge shows the remaining quest rewards on their own XP scale.
-    local drawIncomplete = CreateSegment(bar, area, incompleteColor, 3, -6, 2)
+    local drawIncomplete = CreateSegment(bar, area, incompleteColor)
     local tick = bar:CreateTexture(nil, "OVERLAY")
     tick:SetSize(1, 15)
     tick:SetTexture("Interface\\Buttons\\WHITE8X8")
@@ -135,11 +134,11 @@ local function CreateProgressBar(parent)
     local current = {0, 0, 0, 0}
     local start, target, elapsed
     local function Draw()
-        local earned, rested, ready, total = unpack(current)
+        local earned, ready, rested, total = unpack(current)
         drawEarned(0, earned)
         drawReady(earned, ready)
         drawRested(ready, rested)
-        drawIncomplete(ready, total)
+        drawIncomplete(rested, total)
         tick:SetShown(area:GetWidth() > 0 and earned > 0 and earned < 1)
         tick:SetPoint("CENTER", area, "LEFT", area:GetWidth() * earned, 0)
     end
@@ -157,11 +156,11 @@ local function CreateProgressBar(parent)
     local function Update(earned, ready, total, restedXP, maximum, snap)
         local earnedEnd = math.min(1, earned / maximum)
         local readyEnd = math.min(1, (earned + ready) / maximum)
-        local totalEnd = math.min(1, (earned + total) / maximum)
         local restedEnd = math.min(1, (earned + ready + restedXP) / maximum)
-        if not snap and target and earnedEnd == target[1] and restedEnd == target[2]
-            and readyEnd == target[3] and totalEnd == target[4] then return end
-        target = {earnedEnd, restedEnd, readyEnd, totalEnd}
+        local totalEnd = math.min(1, (earned + total + restedXP) / maximum)
+        if not snap and target and earnedEnd == target[1] and readyEnd == target[2]
+            and restedEnd == target[3] and totalEnd == target[4] then return end
+        target = {earnedEnd, readyEnd, restedEnd, totalEnd}
         if snap or not start then
             current, start = {unpack(target)}, {unpack(target)}
             bar:SetScript("OnUpdate", nil)
