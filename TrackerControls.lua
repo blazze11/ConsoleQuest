@@ -1128,18 +1128,15 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
             Add("PADLTRIGGER", "LT", "Bosses", not details:GetBossDungeon())
             backReserve = {"Back", "Collapse"}
         end
-        Add("PADLSHOULDER", "LB", "Jump to step", not details:CanJumpToChainStep())
+        local expandable = details:CanExpandQuest(row)
+        Add("PADLSHOULDER", "LB", expandable and details.expandedQuest == quest.id and "Collapse" or "Expand",
+            not expandable, {"Collapse", "Expand"})
         Add("PADRSHOULDER", "RB", "Actions",
             not (quest and (CanOpenDetailsActions(id) or details:GetChainTrackTarget())))
-        local expandable = details:CanExpandQuest(row)
-        local primary = "Details"
-        if expandable then
-            primary = details.expandedQuest == quest.id and "Collapse" or "Expand"
-        end
         local mapLabel = QuestMapLabel(id)
-        Add("PAD1", "A", primary, not quest, {"Details", "Collapse", "Expand"})
+        Add("PAD1", "A", "Details", not quest)
         Add("PAD3", "X", mapLabel or "Show on map", not mapLabel, {"Show on map", "Show turn-in"})
-        Add("PAD4", "Y", "Details", not expandable)
+        Add("PAD4", "Y", "Jump to step", not details:CanJumpToChainStep())
         if dungeon and details.expandedQuest then back = "Collapse" end
     else
         if canScroll and hasChoices then
@@ -2306,7 +2303,7 @@ local function HandleDetailsButton(button)
 
     StopDetailScroll()
     if button == "PAD1" then
-        details:Activate()
+        details:Activate(details.chain ~= nil)
     elseif button == "PADLTRIGGER" then
         if details:GetBossDungeon() then
             details:OpenDungeonBosses()
@@ -2316,7 +2313,7 @@ local function HandleDetailsButton(button)
     elseif button == "PADLSHOULDER" and details.trackShelf then
         details:ChangeTrackedChain("expansion")
     elseif button == "PADLSHOULDER" and details.chain then
-        details:JumpToChainStep()
+        if details:CanExpandQuest(details.focused) then details:Activate() end
     elseif button == "PADRSHOULDER" then
         OpenDetailsActions()
     elseif button == "PAD3" and details.trackShelf then
@@ -2326,8 +2323,8 @@ local function HandleDetailsButton(button)
             if details.questList == true then ChangeVisibility(DetailsActionQuestID()) end
         elseif details.trackShelf then
             details:ChangeTrackedChain("visibility")
-        elseif details:CanExpandQuest(details.focused) then
-            details:Activate(true)
+        elseif details.chain then
+            details:JumpToChainStep()
         else
             details:ToggleQuestText()
         end
