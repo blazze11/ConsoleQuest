@@ -35,6 +35,12 @@ The journal also lists **Quest Chains in Progress** and **Manually Tracked Chain
 
 ![Quest Log grouped by zone, with the selected quest and controller actions](docs/screenshots/quest_log.png)
 
+## Quest object nameplates
+
+When you target a quest object, its nameplate shows your objective progress. During a timed interaction, it also shows how much time is left.
+
+![Gunther's Books with 0/1 collected and 1.9 seconds left on the interaction](docs/screenshots/quest_obj_nameplate.png)
+
 ## Map controls
 
 With **OpenMap**, open the world map and press **R3** to enter pan mode. Move the reticle with the left stick, zoom with the right stick, and press **L3** to place a marker. Press **R3** again to leave pan mode. To clear markers across all zones, hold **LB** until **Release to clear** appears, then release it. This also removes saved OpenMap pins and TomTom waypoints.
