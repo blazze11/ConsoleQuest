@@ -89,15 +89,8 @@ end
 local function CreateSegment(bar, area, color)
     local fill = bar:CreateTexture(nil, "ARTWORK", nil, 1)
     fill:SetHeight(15)
-    if bar.Mask then
-        fill:SetAtlas("common-stat-bar-white")
-        fill:SetVertexColor(unpack(color))
-        fill:AddMaskTexture(bar.Mask)
-    else
-        local red, green, blue = unpack(color)
-        fill:SetColorTexture(1, 1, 1)
-        fill:SetGradient("VERTICAL", CreateColor(red * 0.72, green * 0.72, blue * 0.72), CreateColor(red, green, blue))
-    end
+    fill:SetColorTexture(unpack(color))
+    if bar.Mask then fill:AddMaskTexture(bar.Mask) end
     fill:Hide()
 
     return function(left, right)
@@ -107,7 +100,6 @@ local function CreateSegment(bar, area, color)
         if pixels > 0 then
             fill:SetPoint("LEFT", area, "LEFT", width * left, 0)
             fill:SetWidth(pixels)
-            if bar.Mask then fill:SetTexCoord(left, right, 1, 0) end
         end
     end
 end
