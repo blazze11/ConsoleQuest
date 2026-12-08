@@ -2,7 +2,7 @@ local _, addon = ...
 
 local questLog = C_QuestLog or {}
 local readyForTurnIn = questLog.ReadyForTurnIn or questLog.IsComplete
-local atMaxLevel = CPAPI and CPAPI.IsPlayerAtEffectiveMaxLevel or IsPlayerAtEffectiveMaxLevel
+local atMaxLevel = GameRulesUtil and GameRulesUtil.IsPlayerAtEffectiveMaxLevel or IsPlayerAtEffectiveMaxLevel
 local xpDisabled = CPAPI and CPAPI.IsXPUserDisabled or IsXPUserDisabled
 local formatNumber = BreakUpLargeNumbers or tostring
 local colors = addon.JournalColors
