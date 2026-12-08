@@ -1,4 +1,4 @@
-local _, addon = ...
+local addonName, addon = ...
 
 local colors, colorCodes = addon.JournalColors, addon.JournalColorCodes
 local questDB = QuestieLoader:ImportModule("QuestieDB")
@@ -378,7 +378,7 @@ local journalTitles = {
 }
 addon.JournalTitles = journalTitles
 
-local symbolSheet = "Interface\\AddOns\\QuestieControllerDetails\\Media\\JournalSymbols.tga"
+local symbolSheet = "Interface\\AddOns\\" .. addonName .. "\\Media\\JournalSymbols.tga"
 local symbolSize, sheetWidth, sheetHeight = 64, 256, 512
 local questBang = {x = 0, y = 0}
 local symbols = {

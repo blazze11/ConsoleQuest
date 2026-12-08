@@ -8,10 +8,14 @@ Console Quest brings Questie quests, map pins, and dungeon information into a co
 
 1. Install and enable **Questie** and **QuestieDB** for Forever.
 2. On this repository’s main page, choose **Code → Download ZIP** and extract it.
-3. Rename the extracted folder containing `QuestieControllerDetails.toc` to `QuestieControllerDetails`. Place it in the Forever client’s `Interface/AddOns` directory. The manifest should be at `_forever_/Interface/AddOns/QuestieControllerDetails/QuestieControllerDetails.toc`.
+3. Rename the extracted folder containing `ConsoleQuest.toc` to `ConsoleQuest`. Place it in the Forever client’s `Interface/AddOns` directory. The manifest should be at `_forever_/Interface/AddOns/ConsoleQuest/ConsoleQuest.toc`.
 4. Start WoW and enable **Console Quest** in the AddOns list. Type `/cq` in game to open the Field Journal.
 
 **ConsolePort**, **OpenMap**, **TomTom**, and **Immersion** are optional integrations. You can check which addons are loaded under **Settings → AddOns → Console Quest**.
+
+### Upgrading from the QuestieControllerDetails folder
+
+With WoW closed, move the old addon folder out of `Interface/AddOns` and install the new folder as described above. To carry over your settings, look under `_forever_/WTF/Account` in both account and character `SavedVariables` folders. Wherever you find `QuestieControllerDetails.lua`, copy it alongside the original as `ConsoleQuest.lua` before launching WoW. Keep the original as a backup. If you already have settings under the new name, keep the copy you want to use.
 
 ## Quest Log and tracker
 

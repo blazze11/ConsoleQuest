@@ -1,4 +1,4 @@
-local _, addon = ...
+local addonName, addon = ...
 local map = WorldMapFrame
 local cursorAPI = ConsolePort and ConsolePort.GetCursorNode and ConsolePort.SetCursorNodeIfActive
     and ConsolePort.IsCursorActive and ConsolePort
@@ -181,7 +181,7 @@ function addon.IsMapPanning()
     return panInput:IsShown()
 end
 
-local panMedia = "Interface\\AddOns\\QuestieControllerDetails\\Media\\"
+local panMedia = "Interface\\AddOns\\" .. addonName .. "\\Media\\"
 local panTarget = CreateFrame("Frame", nil, panInput)
 local targetGlow = panTarget:CreateTexture(nil, "BACKGROUND")
 targetGlow:SetAllPoints()
@@ -340,7 +340,7 @@ panButtonBackground:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
 panButtonBackground:SetPoint("TOPLEFT", 2, -4)
 panButtonBackground:SetSize(25, 25)
 local panButtonIcon = panButton:CreateTexture(nil, "ARTWORK")
-panButtonIcon:SetTexture("Interface\\AddOns\\QuestieControllerDetails\\Media\\Gamepad.tga")
+panButtonIcon:SetTexture(panMedia .. "Gamepad.tga")
 panButtonIcon:SetPoint("CENTER", panButtonBackground, "CENTER")
 panButtonIcon:SetSize(22, 22)
 addon.SnapJournalTexture(panButtonIcon)

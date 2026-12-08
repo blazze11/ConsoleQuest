@@ -1,4 +1,4 @@
-local _, addon = ...
+local addonName, addon = ...
 
 local unit = "softinteract"
 local questLog = C_QuestLog
@@ -126,7 +126,7 @@ label:SetFrameStrata("MEDIUM")
 label:EnableMouse(false)
 label:Hide()
 
-local texture = "Interface\\AddOns\\QuestieControllerDetails\\Media\\QuestObjectPlate.tga"
+local texture = "Interface\\AddOns\\" .. addonName .. "\\Media\\QuestObjectPlate.tga"
 local objectText = label:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 local objectFont, _, objectFlags = objectText:GetFont()
 local nameSize = numericTextSettings.nameSize.default
