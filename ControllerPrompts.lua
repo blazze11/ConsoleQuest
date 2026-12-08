@@ -212,8 +212,8 @@ end
 
 -- Prompts use {button, fallback, label} with optional disabled and reserve fields.
 -- reserve is an alternative label or list of labels that the slot must be able to fit.
--- Each family starts a row. Bumpers and triggers share a row when they all fit.
--- Centered rows fit as many prompts as the width allows and balance wrapped rows.
+-- Centered footers with automatic columns wrap by width. Other layouts start a row
+-- for each family, with bumpers and triggers together when they fit.
 function addon.CreatePromptFooter(parent, inset, divider, activate)
     local footer = CreateFrame("Frame", nil, parent)
     footer:SetPoint("BOTTOMLEFT", inset, bottomPadding)
@@ -256,7 +256,8 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
         local compactColumns = width >= 2 * (glyphWidth + glyphGap + compactLabelWidth) + gap and 2 or 1
         local columnLimit = centerRows and #prompts or defaultMaxColumns
         local columnCount = columns or math.max(1, math.min(columnLimit, #prompts, math.max(compactColumns, fittingColumns)))
-        if centerRows and not columns and #prompts > columnCount then
+        local wrapByWidth = centerRows and not columns
+        if wrapByWidth and #prompts > columnCount then
             columnCount = math.ceil(#prompts / math.ceil(#prompts / columnCount))
         end
         local columnWidth = math.max(1, math.floor((width - (columnCount - 1) * gap) / columnCount))
@@ -320,7 +321,7 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
             end
             local group = math.floor(prompt.position / 10)
             if group == 3 and shoulderCount <= columnCount then group = 2 end
-            if not row or row.group ~= group or #row == columnCount then
+            if not row or #row == columnCount or (not wrapByWidth and row.group ~= group) then
                 row = {group = group, height = minRowHeight}
                 rows[#rows + 1] = row
             end
