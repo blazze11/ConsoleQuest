@@ -247,6 +247,7 @@ panZoneName:SetTextColor(unpack(colors.heading))
 local panFishing = panZoneLabel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 panFishing:SetPoint("TOP", panZoneName, "BOTTOM", 0, -4)
 panZoneLabel:Hide()
+panZoneLabel:SetScript("OnHide", function() readouts.SuppressZoneHover(map, false) end)
 
 local function IsMapValue(value, expectedType)
     return not (issecretvalue and issecretvalue(value)) and type(value) == expectedType
@@ -317,6 +318,7 @@ local function ShowZone(title, fishing)
         panFishing:SetShown(showFishing)
         local height = showFishing and 54 or 34
         if panZoneLabel:GetHeight() ~= height then panZoneLabel:SetHeight(height) end
+        readouts.SuppressZoneHover(map, true)
         panZoneLabel:Show()
     else
         panZoneLabel:Hide()

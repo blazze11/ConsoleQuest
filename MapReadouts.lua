@@ -60,18 +60,71 @@ function readouts.OtherPlayerCoords(map)
     end
 end
 
--- Leave OpenMap's own show/hide state and saved options intact. Release our
--- temporary alpha override when the map closes or the footer yields to combat.
-local suppressed, previousAlpha
+-- Only change opacity. A provider can still update or hide its own frame.
+local function AlphaOverride()
+    local current, previous
+    return function(frame, keepHidden)
+        if current and current ~= frame then
+            if not keepHidden and current:GetAlpha() == 0 then current:SetAlpha(previous) end
+            current, previous = nil, nil
+        end
+        if frame then
+            local alpha = frame:GetAlpha()
+            if alpha ~= 0 then
+                current, previous = frame, alpha
+                frame:SetAlpha(0)
+            end
+        end
+    end
+end
+
+local muteCoords = AlphaOverride()
 function readouts.SuppressOpenMap(enable)
     local view = enable and OpenMap and OpenMap.GetModule and OpenMap:GetModule("worldmap")
     local bar = view and view.CoordsBar and view.CoordsBar()
-    if suppressed and suppressed ~= bar then
-        if suppressed:GetAlpha() == 0 then suppressed:SetAlpha(previousAlpha) end
-        suppressed, previousAlpha = nil, nil
+    muteCoords(bar and bar:IsShown() and bar or nil)
+end
+
+-- OpenMap uses the map's area-label provider in its mouse view. Its separate
+-- pad view has an unnamed frame with two font strings for the place and fishing.
+local muteArea, mutePad = AlphaOverride(), AlphaOverride()
+local padLabel, checkedChildren
+local function PadPlaceLabel(map)
+    if padLabel then return padLabel end
+    local count = map:GetNumChildren()
+    if checkedChildren == count then return end
+    checkedChildren = count
+    for _, frame in ipairs({map:GetChildren()}) do
+        local view = not frame:IsForbidden() and frame:GetNumRegions() == 2 and select(2, frame:GetPoint(1))
+        if view and not view:IsForbidden() and view:GetParent() == map
+            and select(2, view:GetPoint(1)) == map.ScrollContainer then
+            local title, detail = frame:GetRegions()
+            if title:IsObjectType("FontString") and detail:IsObjectType("FontString") then
+                local point, parent, edge, x, y = title:GetPoint(1)
+                local point2, parent2, edge2, x2, y2 = detail:GetPoint(1)
+                if point == "TOP" and parent == frame and edge == "TOP" and x == 0 and y == -24
+                    and point2 == "TOP" and parent2 == title and edge2 == "BOTTOM" and x2 == 0 and y2 == -4 then
+                    padLabel = frame
+                    return frame
+                end
+            end
+        end
     end
-    if bar and bar:IsShown() and bar:GetAlpha() ~= 0 then
-        suppressed, previousAlpha = bar, bar:GetAlpha()
-        bar:SetAlpha(0)
+end
+
+function readouts.SuppressZoneHover(map, enabled)
+    local pad = addon.GetOpenMapDisplay(OpenMapAPI) == "pad"
+    local area
+    if enabled and not pad then
+        for provider in pairs(map.dataProviders or {}) do
+            local label = type(provider) == "table" and provider.Label
+            if label and label.SetLabel and label.EvaluateLabels then
+                area = label
+                break
+            end
+        end
     end
+    -- OpenMap itself sets the native area's alpha to zero when it opens pad view.
+    muteArea(area, pad)
+    mutePad(enabled and pad and PadPlaceLabel(map) or nil)
 end
