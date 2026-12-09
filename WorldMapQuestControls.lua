@@ -211,9 +211,28 @@ local function CreateCoordinatePill(parent)
     return pill
 end
 
+-- NeedRoll's map button spans x=10..36. Keep an eight-unit gap after its hit area.
+local coordinateCanvas, coordinateInset, coordinateGap = map.ScrollContainer or map, 44, 5
+local playerCoordinates = CreateCoordinatePill(map)
+playerCoordinates:SetFrameStrata("FULLSCREEN_DIALOG")
+playerCoordinates:SetPoint("BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", coordinateInset, 11)
+playerCoordinates:Hide()
+
 local diamondCoordinates = CreateCoordinatePill(panInput)
 diamondCoordinates:SetFrameStrata("FULLSCREEN_DIALOG")
-diamondCoordinates:SetPoint("BOTTOMLEFT", map.ScrollContainer or map, "BOTTOMLEFT", 12, 8)
+
+local function AnchorDiamond()
+    local besidePlayer = playerCoordinates:IsShown()
+    if diamondCoordinates.besidePlayer == besidePlayer then return end
+    diamondCoordinates.besidePlayer = besidePlayer
+    diamondCoordinates:ClearAllPoints()
+    if besidePlayer then
+        diamondCoordinates:SetPoint("LEFT", playerCoordinates, "RIGHT", coordinateGap, 0)
+    else
+        diamondCoordinates:SetPoint("BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", coordinateInset, 11)
+    end
+end
+AnchorDiamond()
 
 local panZoneLabel = CreateFrame("Frame", nil, map, "BackdropTemplate")
 panZoneLabel:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -315,7 +334,10 @@ local function UpdatePanMapInfo(view)
         panZoneInfo.view, panZoneInfo.worldX, panZoneInfo.worldY = view, worldX, worldY
         panZoneInfo.retryAt = now + 0.8
     end
-    WriteCoordinates(diamondCoordinates, panZoneInfo.name or "Diamond", panZoneInfo.mapX, panZoneInfo.mapY)
+    AnchorDiamond()
+    local room = coordinateCanvas:GetWidth() - 2 * coordinateInset
+    if playerCoordinates:IsShown() then room = room - playerCoordinates:GetWidth() - coordinateGap end
+    WriteCoordinates(diamondCoordinates, panZoneInfo.name or "Diamond", panZoneInfo.mapX, panZoneInfo.mapY, math.max(1, room))
     ShowZone(panZoneInfo.title, panZoneInfo.fishing)
 end
 
@@ -1634,39 +1656,24 @@ local hint = CreateFrame("Frame", nil, map, "BackdropTemplate")
 hint:EnableMouse(false)
 hint:SetHeight(32)
 addon.StyleQuestPanel(hint, 28)
-local promptArea = CreateFrame("Frame", nil, hint)
-local mapFooter = addon.CreatePromptFooter(promptArea, 14)
-local playerCoordinates = CreateCoordinatePill(hint)
-playerCoordinates:Hide()
-local sideInset, playerRow
+local mapFooter = addon.CreatePromptFooter(hint, 14)
 
 local function UpdatePlayerReadout(mapID)
     local mode = readouts.Mode("playerMapCoords")
     local playerID, x, y
     if mode ~= "Off" then playerID, x, y = GetPanPlayerPosition() end
     local visible = mode == "Always" or (mode == "Auto" and playerID and not readouts.OtherPlayerCoords(map))
-    local width = map:GetWidth()
-    local side, row = 0, 0
     if visible then
         local label = PLAYER or "Player"
         if playerID and IsMapValue(mapID, "number") and playerID ~= mapID then
             local info = C_Map.GetMapInfo(playerID)
             if IsMapValue(info, "table") and IsMapValue(info.name, "string") then label = label .. " (" .. info.name .. ")" end
         end
-        WriteCoordinates(playerCoordinates, label, x, y, math.max(1, width - 28))
-        side = playerCoordinates:GetWidth() + 14
-        if width - 2 * side < 500 then side, row = 0, playerCoordinates:GetHeight() + 6 end
+        local room = coordinateCanvas:GetWidth() - 2 * coordinateInset
+        if panInput:IsShown() then room = (room - coordinateGap) / 2 end
+        WriteCoordinates(playerCoordinates, label, x, y, math.max(1, math.floor(room)))
     end
     playerCoordinates:SetShown(not not visible)
-    if side ~= sideInset or row ~= playerRow then
-        sideInset, playerRow = side, row
-        playerCoordinates:ClearAllPoints()
-        if row > 0 then playerCoordinates:SetPoint("TOPLEFT", hint, "TOPLEFT", 14, -4)
-        else playerCoordinates:SetPoint("LEFT", hint, "LEFT", 14, 0) end
-        promptArea:ClearAllPoints()
-        promptArea:SetPoint("TOPLEFT", hint, "TOPLEFT", side, -row)
-        promptArea:SetPoint("BOTTOMRIGHT", hint, "BOTTOMRIGHT", -side, 0)
-    end
 end
 local islandNotice = hint:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 islandNotice:SetPoint("CENTER")
@@ -1714,8 +1721,8 @@ hooksecurefunc(map, "StartMoving", function() SetMapDragging(true) end)
 hooksecurefunc(map, "StopMovingOrSizing", function() SetMapDragging(false) end)
 
 local function SetMapPrompts(prompts, columns)
-    local width = map:GetWidth() - 2 * sideInset
-    local fields = {width, playerRow, columns or "auto"}
+    local width = map:GetWidth()
+    local fields = {width, columns or "auto"}
     for _, prompt in ipairs(prompts) do
         fields[#fields + 1] = table.concat({prompt[1], prompt[2], prompt[3],
             prompt.disabled and "1" or "0", prompt.reserve or ""}, "\031")
@@ -1723,7 +1730,7 @@ local function SetMapPrompts(prompts, columns)
     local signature = table.concat(fields, "\030")
     if signature ~= mapPromptSignature then
         mapPromptSignature = signature
-        hint:SetHeight(mapFooter:SetPrompts(prompts, width, columns, true) + 7 + playerRow)
+        hint:SetHeight(mapFooter:SetPrompts(prompts, width, columns, true) + 7)
     end
     UpdateHintPosition()
 end
@@ -1857,6 +1864,7 @@ local function UpdateHint()
     if panQuestPanel then
         SetMapCursorBindings(nil)
         panZoneLabel:Hide()
+        playerCoordinates:Hide()
         hint:Hide()
         return
     end
@@ -1886,15 +1894,13 @@ local function UpdateHint()
     end
     if IsMapValue(mapID, "number") and mapID == 2521 and not addon.GetOpenMapDisplay(OpenMapAPI) then
         SetMapCursorBindings(nil)
-        local width = math.max(1, map:GetWidth() - 28 - 2 * sideInset)
-        if not islandNotice:IsShown() or islandNotice:GetWidth() ~= width or islandNotice.row ~= playerRow then
-            islandNotice.row = playerRow
-            islandNotice:SetPoint("CENTER", hint, "CENTER", 0, -playerRow / 2)
+        local width = math.max(1, map:GetWidth() - 28)
+        if not islandNotice:IsShown() or islandNotice:GetWidth() ~= width then
             mapFooter:Hide()
             islandNotice:SetWidth(width)
             islandNotice:Show()
             mapPromptSignature = nil
-            hint:SetHeight(math.max(32, islandNotice:GetStringHeight() + 12) + playerRow)
+            hint:SetHeight(math.max(32, islandNotice:GetStringHeight() + 12))
         end
         UpdateHintPosition()
         hint:Show()
@@ -1938,14 +1944,8 @@ local function UpdateHint()
     end
     if panAvailable then prompts[#prompts + 1] = {panKey, "R3", "Pan mode"} end
     mapFooter:SetShown(#prompts > 0)
-    if #prompts > 0 then
-        SetMapPrompts(prompts)
-    elseif playerCoordinates:IsShown() then
-        mapPromptSignature = nil
-        hint:SetHeight(math.max(32, playerRow + 4))
-        UpdateHintPosition()
-    end
-    hint:SetShown(#prompts > 0 or playerCoordinates:IsShown())
+    if #prompts > 0 then SetMapPrompts(prompts) end
+    hint:SetShown(#prompts > 0)
 end
 
 local hintElapsed = 0
@@ -1971,6 +1971,7 @@ if InputDeviceIconSetManager and InputDeviceIconSetManager.RegisterActiveInputDe
 end
 map:HookScript("OnHide", function()
     readouts.SuppressOpenMap(false)
+    playerCoordinates:Hide()
     panZoneLabel:Hide()
     mapDragging = false
     panButtonDown, panEnteredOnPress = nil, nil
@@ -2003,6 +2004,7 @@ panInput:SetScript("OnEvent", function(_, event)
         return
     end
     readouts.SuppressOpenMap(false)
+    playerCoordinates:Hide()
     panZoneLabel:Hide()
     panButtonDown, panEnteredOnPress = nil, nil
     StopMapPan(false)
