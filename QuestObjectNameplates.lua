@@ -191,15 +191,15 @@ local barVisible, timerVisible = true, true
 local lastX, lastY, leavingRange
 local enabled = true
 local alpha, castAlpha, pickupAlpha = 0, 0, 0
-local shownTenths, underlineWidth, rangeBlend, completionUntil
+local shownTenths, underlineWidth, rangeBlend, completionUntil, castProgress
 local interaction, sentCast, recentCast, activeCast, pulseAt
 local castWindow = 0.4
 local castResultGrace = 0.12
 
 local function SetCastAlpha(value)
     castAlpha = value
-    castFill:SetAlpha(barVisible and value or 0)
-    castEdge:SetAlpha(barVisible and value or 0)
+    castFill:SetAlpha(value)
+    castEdge:SetAlpha(value)
     timer:SetAlpha(value)
 end
 
@@ -213,10 +213,12 @@ local function ClearCastDisplay()
     castFill:Hide()
     castEdge:Hide()
     ClearCastTimer()
-    completionUntil = nil
+    completionUntil, castProgress = nil, nil
 end
 
 local function SetCastProgress(progress)
+    castProgress = progress
+    if not barVisible then return end
     local width = underlineWidth * progress
     local solid = math.max(0, width - 14)
     local split = solid / underlineWidth
@@ -304,7 +306,12 @@ local function ShowLabel(plate, token, guid, name, details, record, count, inRan
     local newTimerSize = ReadTextNumber(saved, "timerSize")
     if showBar ~= barVisible then
         barVisible = showBar
-        SetCastAlpha(castAlpha)
+        if not showBar then
+            castFill:Hide()
+            castEdge:Hide()
+        elseif castProgress then
+            SetCastProgress(castProgress)
+        end
     end
     if name ~= shownName or details ~= shownDetails or showName ~= nameVisible
         or newNameSize ~= nameSize or newDetailsSize ~= detailsSize
