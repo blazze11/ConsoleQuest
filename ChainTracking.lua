@@ -52,8 +52,7 @@ function addon.UpdateChainTracking(target, change)
     elseif record and change == "expansion" then
         record.collapsed = not record.collapsed or nil
     end
-    local attunementKey = change == "track" and target.area == "onyxia" and target.key or nil
-    addon.RefreshChainTracker(true, attunementKey)
+    addon.RefreshChainTracker(true, change == "track" and target or nil)
 end
 
 function addon.GetJournalQuestLogIDs()
@@ -181,7 +180,7 @@ function addon.GetCurrentChains()
     return SortChains(list)
 end
 
-function addon.RefreshChainTracker(changed, attunementKey)
+function addon.RefreshChainTracker(changed, newChain)
     if addon.IsQuestieReady() then
         local records = GetSavedChains()
         for key, record in pairs(records) do
@@ -194,7 +193,7 @@ function addon.RefreshChainTracker(changed, attunementKey)
     local field = addon.FieldTracker
     if changed and field and field:IsAvailable() then
         field:InvalidateChains()
-        if attunementKey then field:RevealAttunement(attunementKey) end
+        if newChain then field:RevealChain(newChain) end
         field:QueueRefresh()
     end
 end

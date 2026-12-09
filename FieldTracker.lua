@@ -775,10 +775,11 @@ function field:RevealQuest(id)
     self:Refresh()
 end
 
-function field:RevealAttunement(key)
+function field:RevealChain(chain)
+    local section = chain.area == "onyxia" and "field:attunements" or "field:chains"
     collapsed["field:all"] = false
-    collapsed["field:attunements"] = false
-    collapsed["field:chain:" .. key] = false
+    collapsed[section] = false
+    collapsed["field:chain:" .. chain.key] = false
     self:Refresh()
 end
 
