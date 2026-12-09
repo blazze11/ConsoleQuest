@@ -665,7 +665,7 @@ local function CenterPanTarget()
 end
 
 local function SetPanControlsEnabled(enabled)
-    if not enabled then clearMarkersReadyAt, panInput.legendPressed = nil, nil end
+    if not enabled then clearMarkersReadyAt = nil end
     if not enabled and panButtonDown then panButtonDown, panEnteredOnPress = nil, nil end
     panInput:EnableGamePadStick(enabled)
     panInput:EnableGamePadButton(enabled)
@@ -1025,11 +1025,7 @@ end
 
 panInput:SetScript("OnGamePadButtonDown", function(self, key)
     if InCombatLockdown() or panQuestPanel then return end
-    if key == "PADDDOWN" then
-        self.legendPressed = not GetOpenMenu() and not GetCurrentKeyBoardFocus()
-        self:SetPropagateKeyboardInput(not self.legendPressed)
-        return
-    elseif key == panClearKey then
+    if key == panClearKey then
         self:SetPropagateKeyboardInput(false)
         if not GetOpenMenu() and not GetCurrentKeyBoardFocus() then
             clearMarkersReadyAt = clearMarkersReadyAt or GetTime() + 1
@@ -1048,12 +1044,7 @@ panInput:SetScript("OnGamePadButtonDown", function(self, key)
 end)
 panInput:SetScript("OnGamePadButtonUp", function(self, key)
     if InCombatLockdown() or panQuestPanel then return end
-    if key == "PADDDOWN" then
-        local pressed = self.legendPressed
-        self.legendPressed = nil
-        self:SetPropagateKeyboardInput(not pressed)
-        if pressed and not GetOpenMenu() and not GetCurrentKeyBoardFocus() then self.ToggleLegend() end
-    elseif key == panClearKey then
+    if key == panClearKey then
         self:SetPropagateKeyboardInput(false)
         local readyAt = clearMarkersReadyAt
         clearMarkersReadyAt = nil
@@ -1650,11 +1641,6 @@ addon.StyleQuestPanel(hint.panel, 28)
 local mapFooter = addon.CreatePromptFooter(hint, 14)
 
 mapFooter:SetFrameLevel(hint.panel:GetFrameLevel() + 1)
--- Only the final legend row takes clicks. The other rows leave the map interactive.
-local legendRow = addon.CreateFrame("Button", "MapLegendRow", mapFooter)
-legendRow:SetPoint("BOTTOMLEFT", mapFooter, "BOTTOMLEFT")
-legendRow:SetPoint("BOTTOMRIGHT", mapFooter, "BOTTOMRIGHT")
-legendRow:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
 
 local function UpdatePlayerReadout()
     local mode = readouts.Mode("playerMapCoords")
@@ -1742,17 +1728,12 @@ hooksecurefunc(map, "StartMoving", function() mapDragging = true end)
 hooksecurefunc(map, "StopMovingOrSizing", function() mapDragging = false end)
 
 local function SetMapPrompts(prompts)
-    local hidden = QuestieControllerDetailsSettings and QuestieControllerDetailsSettings.mapLegendHidden == true
-    if hidden then prompts = {} end
-    local toggle = {"PADDDOWN", "Down", hidden and "Show legend" or "Hide legend", last = true}
-    if not panInput:IsShown() then toggle.glyph = hidden and "+" or "−" end
-    prompts[#prompts + 1] = toggle
     local edge = VisibleCanvasWidth()
     local canvasHeight = coordinateCanvas:GetHeight() * coordinateCanvas:GetEffectiveScale() / hint:GetEffectiveScale()
     local top = (panZoneLabel.headerDepth or 0) + 6
     local listBottom = 40
     local heightLimit = math.max(1, canvasHeight - top - listBottom)
-    local fields = {edge, heightLimit, toggle.glyph or "pad"}
+    local fields = {edge, heightLimit}
     for _, prompt in ipairs(prompts) do
         fields[#fields + 1] = table.concat({prompt[1], prompt[2], prompt[3],
             prompt.disabled and "1" or "0", prompt.reserve or ""}, "\031")
@@ -1761,11 +1742,10 @@ local function SetMapPrompts(prompts)
     if signature ~= mapPromptSignature then
         mapPromptSignature = signature
         local maxWidth = math.max(1, edge - 2 * coordinateInset)
-        local height, used, lastRowHeight = mapFooter:SetPrompts(prompts, maxWidth, 1, true, "list")
+        local height, used = mapFooter:SetPrompts(prompts, maxWidth, 1, true, "list")
         height = height + 7 -- match the bottom padding above the first row
         local scale = math.min(1, heightLimit / height)
         mapFooter:SetScale(scale)
-        legendRow:SetHeight(lastRowHeight)
         hint:SetSize(used * scale, height * scale)
     end
     if hint.dockX ~= "list" then
@@ -1993,20 +1973,14 @@ local function UpdateHint()
             AddCursorPrompt(prompts, "UICursorSpecial", "PAD4", "Y", journalTitles.dungeons)
         end
     end
-    if panAvailable then prompts[#prompts + 1] = {panKey, "R3", "Pan mode"} end
-    local show = #prompts > 0 or view ~= nil
+    if panAvailable or (view and #prompts == 0) then
+        prompts[#prompts + 1] = {panKey, "R3", "Pan mode", disabled = not panAvailable}
+    end
+    local show = #prompts > 0
     mapFooter:SetShown(show)
     if show then SetMapPrompts(prompts) end
     hint:SetShown(not not show)
 end
-
-function panInput.ToggleLegend()
-    if InCombatLockdown() or panQuestPanel or not legendRow:IsVisible() then return end
-    if type(QuestieControllerDetailsSettings) ~= "table" then QuestieControllerDetailsSettings = {} end
-    QuestieControllerDetailsSettings.mapLegendHidden = not QuestieControllerDetailsSettings.mapLegendHidden or nil
-    UpdateHint()
-end
-legendRow:SetScript("OnClick", panInput.ToggleLegend)
 
 local hintElapsed = 0
 map:HookScript("OnUpdate", function(_, elapsed)
