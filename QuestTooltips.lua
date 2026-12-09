@@ -50,6 +50,11 @@ local questIcons = {
     itemFromObject = "available_mobdrop.png", Object = "available_object.png",
 }
 
+local function GetTooltipQuestTitle(id, profile, showState)
+    local ids = profile.showQuestIDs
+    return questLib:GetColoredQuestName(id, profile.enableTooltipsQuestLevel, showState, type(ids) == "table" and ids.tooltip)
+end
+
 local function GetNPCQuests(records, profile)
     local byTitle = {}
     for _, record in pairs(records) do
@@ -61,7 +66,7 @@ local function GetNPCQuests(records, profile)
             local objective = not record.name and record.objective and not record.objective.IsPartyObjective
                 and addon.IsQuestInLog(id)
             if named or objective then
-                local title = questLib:GetColoredQuestName(id, profile.enableTooltipsQuestLevel, true)
+                local title = GetTooltipQuestTitle(id, profile, true)
                 AddTitleLookup(byTitle, (icon or "") .. title, id)
             end
         end
@@ -123,7 +128,7 @@ end
 function addon.AddQuestTooltipDetails(tooltip, ids)
     local single = #ids == 1
     local details = addon.GetQuestTooltipDetails(ids, single)
-    local showLevel = Questie.db.profile.enableTooltipsQuestLevel
+    local profile = Questie.db.profile
     local byTitle = {}
     for id, quest in pairs(details) do
         if not tooltip.ShownAsMapIcon then
@@ -133,7 +138,7 @@ function addon.AddQuestTooltipDetails(tooltip, ids)
             if not IsSecret(title) and type(title) == "string" then AddTitleLookup(byTitle, title, id) end
         end
         for _, showState in ipairs({true, false}) do
-            local title = questLib:GetColoredQuestName(id, showLevel, showState)
+            local title = GetTooltipQuestTitle(id, profile, showState)
             AddTitleLookup(byTitle, MapTitleKey(title, tooltip.ShownAsMapIcon), id)
         end
     end
