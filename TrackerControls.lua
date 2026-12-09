@@ -331,7 +331,7 @@ local mouse = {
     }},
     headers = {title = "Tracker Headers", icon = "tools", settingsKey = "trackerHeaderMouseBindings", actions = {
         {"toggle", "Expand / collapse", "LeftButton", icon = "watch"},
-        {"journal", "Open QCT menu", "RightButton", icon = "journal"},
+        {"journal", "Open Field Journal", "RightButton", icon = "journal"},
     }},
     bindings = {{"none", "Unassigned"}},
     labels = {none = "Unassigned"},
@@ -452,7 +452,14 @@ do
         local hintAction, hintAdjust, hintRestore, hintHeight
 
         function menu:UpdateHint(fromHover)
-            local choice = visibleRows[selected].choice
+            local row = visibleRows[selected]
+            local choice = row.choice
+            local noteHeight = 0
+            if self.note then
+                local text = addon.GetSettingDescription(choice, row.settingValue)
+                if self.note:GetText() ~= text then self.note:SetText(text) end
+                noteHeight = math.max(self.noteMinHeight, math.ceil(self.note:GetStringHeight())) + 8
+            end
             if self.previewAppearance then field:SetAppearanceOutlineShown(not choice.previewBackdrop) end
             local action = choice.action or "Open"
             if choice[3] then
@@ -472,7 +479,7 @@ do
                 hintHeight = footer:SetPrompts(prompts, panelWidth)
                 hintAction, hintAdjust, hintRestore = action, adjust, restore
             end
-            local height = self.rowsBottom + 11 + hintHeight
+            local height = self.rowsBottom + noteHeight + 11 + hintHeight
             if self:IsShown() and panel:GetHeight() ~= height then
                 panel:SetHeight(height)
             end
@@ -528,8 +535,10 @@ do
                     rowOffset = rowOffset + rowStep
                     if row == previous then selected = index end
                     if choice.label then row.label:SetText(choice.label()) end
+                    row.settingValue = value
                     if choice[3] then
                         local enabled = self:GetValue(choice[3])
+                        row.settingValue = enabled
                         value = enabled == nil and "Unavailable" or (enabled and colorCodes.completed .. "On|r" or "Off")
                     end
                     if row.value then
@@ -555,7 +564,6 @@ do
             end
             if self.note then
                 self.note:SetPoint("TOPLEFT", menu, "TOPLEFT", 20, -rowOffset - 5)
-                rowOffset = rowOffset + math.ceil(self.note:GetStringHeight()) + 8
             end
             self.rowsBottom = rowOffset
             self:MoveSelection(0)
@@ -675,6 +683,21 @@ do
     end, function() panel:Hide() end, "Close", "singleLine")
     mainMenu.xpForecast = addon.CreateQuestXPForecast(mainMenu, panelWidth - 34, function() return GetJournalSettings() end)
 
+    local function CreateSettingsMenu(...)
+        local menu = CreatePanelMenu(...)
+        local note = menu:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        note:SetWidth(panelWidth - 40)
+        note:SetJustifyH("LEFT")
+        note:SetWordWrap(true)
+        note:SetTextColor(unpack(colors.secondary))
+        -- Reserve two lines at the current font size so ordinary wrapping doesn't move the footer.
+        note:SetText("Ag\nAg")
+        menu.noteMinHeight = math.ceil(note:GetStringHeight())
+        note:SetText("")
+        menu.note = note
+        return menu
+    end
+
     local function SettingsPageChoice(page)
         return {page.title, page, icon = page.icon,
             value = function() return "|TInterface\\ChatFrame\\ChatFrameExpandArrow:12:12|t" end}
@@ -718,7 +741,7 @@ do
 
     for _, page in ipairs(appearancePages) do
         AddCategoryReset(page)
-        page.menu = CreatePanelMenu(page.title, page.choices, function(choice) ApplyTrackerSetting(choice) end,
+        page.menu = CreateSettingsMenu(page.title, page.choices, function(choice) ApplyTrackerSetting(choice) end,
             BackToAppearance, "Back")
         page.menu.previewAppearance = true
         page.menu.GetValue = function(_, key) return field:GetSetting(key) end
@@ -727,7 +750,7 @@ do
     end
 
     AddCategoryReset(appearance)
-    appearance.menu = CreatePanelMenu(appearance.title, appearance.choices, ChooseSetting,
+    appearance.menu = CreateSettingsMenu(appearance.title, appearance.choices, ChooseSetting,
         function() ShowPanelMenu(trackerCategory.menu) end, "Back")
     table.insert(trackerCategory.choices, 1, SettingsPageChoice(appearance))
 
@@ -737,13 +760,23 @@ do
     local function BackToBindingScope() ShowPanelMenu(bindingScope.menu) end
     local bindingChoices = {}
     for _, binding in ipairs(mouse.bindings) do
-        bindingChoices[#bindingChoices + 1] = {binding[2], binding[1], action = "Assign", value = function()
+        bindingChoices[#bindingChoices + 1] = {binding[2], binding[1], action = "Assign", description = function()
+            local key = binding[1]
+            if key == "none" then return "Leave this action without a mouse shortcut." end
+            if bindingScope == mouse.quests and key == "Shift-LeftButton" then
+                return "With chat open, this click inserts the quest link."
+            end
+            local other = mouse.FindBoundAction(bindingScope, key)
+            if other == bindingAction then return "This click is already assigned to this action." end
+            if other then return "Assigning this click removes it from “" .. other[2] .. "”." end
+            return "Assign " .. binding[2] .. " to “" .. bindingAction[2] .. "”."
+        end, value = function()
             if mouse.GetActionBinding(bindingScope, bindingAction) == binding[1] then return "Assigned" end
             local other = mouse.FindBoundAction(bindingScope, binding[1])
             if other then return "Replaces " .. other[2]:gsub("^Open ", ""):gsub("^Toggle quest focus$", "Quest focus") end
         end}
     end
-    bindingMenu = CreatePanelMenu("Mouse Bindings", bindingChoices, function(binding)
+    bindingMenu = CreateSettingsMenu("Mouse Bindings", bindingChoices, function(binding)
         mouse.SetActionBinding(bindingScope, bindingAction, binding)
         BackToBindingScope()
     end, BackToBindingScope, "Back", "compact")
@@ -758,8 +791,10 @@ do
             choices[#choices + 1] = {action[2], action, action = "Choose binding", icon = action.icon, group = action.group,
                 value = function() return mouse.labels[mouse.GetActionBinding(scope, action)] .. "  " .. dropdownArrow end}
         end
-        choices[#choices + 1] = {"Reset bindings", "reset", icon = "restore", action = "Reset bindings", gapBefore = true}
-        scope.menu = CreatePanelMenu(scope.title, choices, function(choice)
+        choices[#choices + 1] = {"Reset bindings", "reset", icon = "restore", action = "Reset bindings", gapBefore = true,
+            description = scope == mouse.quests and "Restore the default clicks for quest rows."
+                or "Restore the default clicks for tracker headers."}
+        scope.menu = CreateSettingsMenu(scope.title, choices, function(choice)
             if choice == "reset" then
                 GetJournalSettings()[scope.settingsKey] = nil
                 scope.menu:UpdateValues()
@@ -775,22 +810,14 @@ do
     local categoryChoices = {}
     for _, category in ipairs(categories) do
         AddCategoryReset(category)
-        category.menu = CreatePanelMenu(category.title, category.choices, ChooseSetting, BackToSettings, "Back")
+        category.menu = CreateSettingsMenu(category.title, category.choices, ChooseSetting, BackToSettings, "Back")
         category.menu.GetValue = function(_, key) return GetSettingValue(key) end
         categoryChoices[#categoryChoices + 1] = SettingsPageChoice(category)
     end
     categoryChoices[#categoryChoices + 1] = {
         "Reset all window positions", "reset", icon = "restore", action = "Reset positions", gapBefore = true,
     }
-    settingsMenu = CreatePanelMenu(journalTitles.settings, categoryChoices, ChooseSetting, ShowMainMenu, "Back")
-    local mouseMenu = mouse.quests.menu
-    local note = mouseMenu:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    note:SetWidth(panelWidth - 40)
-    note:SetJustifyH("LEFT")
-    note:SetWordWrap(true)
-    note:SetTextColor(unpack(colors.secondary))
-    note:SetText("Shift + left-click inserts the quest link when chat is open.")
-    mouseMenu.note = note
+    settingsMenu = CreateSettingsMenu(journalTitles.settings, categoryChoices, ChooseSetting, ShowMainMenu, "Back")
 end
 
 function addon.RefreshDungeonTrackerMenu()

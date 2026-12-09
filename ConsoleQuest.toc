@@ -35,6 +35,7 @@ QuestObjectNameplates.lua
 QuestSharing.lua
 MapReadouts.lua
 MapZoneQuests.lua
+SettingsDescriptions.lua
 TrackerControls.lua
 AddonSettings.lua
 AddonSettings.xml
