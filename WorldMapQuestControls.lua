@@ -2,7 +2,8 @@ local addonName, addon = ...
 local map = WorldMapFrame
 local cursorAPI = ConsolePort and ConsolePort.GetCursorNode and ConsolePort.SetCursorNodeIfActive
     and ConsolePort.IsCursorActive and ConsolePort
-if not map or not (cursorAPI or OpenMapAPI) then return end
+if not map then return end
+local readouts = addon.MapReadouts
 local colors = addon.JournalColors
 local journalTitles = addon.JournalTitles
 local hbdPins = QuestieLoader and QuestieLoader:ImportModule("HBDPins")
@@ -213,10 +214,8 @@ end
 
 local diamondCoordinates = CreatePanCoordinatePill()
 diamondCoordinates:SetPoint("BOTTOMLEFT", map.ScrollContainer or map, "BOTTOMLEFT", 12, 8)
-local playerCoordinates = CreatePanCoordinatePill()
-playerCoordinates:SetPoint("LEFT", diamondCoordinates, "RIGHT", 5, 0)
 
-local panZoneLabel = CreateFrame("Frame", nil, panInput, "BackdropTemplate")
+local panZoneLabel = CreateFrame("Frame", nil, map, "BackdropTemplate")
 panZoneLabel:SetFrameStrata("FULLSCREEN_DIALOG")
 panZoneLabel:SetPoint("TOP", map.ScrollContainer or map, "TOP", 0, -8)
 panZoneLabel:SetSize(320, 34)
@@ -285,6 +284,20 @@ local function GetPanPosition()
     return OpenMapAPI.GetView()
 end
 
+local function ShowZone(title, fishing)
+    if readouts.Mode("mapZoneText") ~= "Off" and IsMapValue(title, "string") and title ~= "" then
+        local showFishing = IsMapValue(fishing, "string") and fishing ~= ""
+        if panZoneName:GetText() ~= title then panZoneName:SetText(title) end
+        if showFishing and panFishing:GetText() ~= fishing then panFishing:SetText(fishing) end
+        panFishing:SetShown(showFishing)
+        local height = showFishing and 54 or 34
+        if panZoneLabel:GetHeight() ~= height then panZoneLabel:SetHeight(height) end
+        panZoneLabel:Show()
+    else
+        panZoneLabel:Hide()
+    end
+end
+
 local panZoneInfo
 local function UpdatePanMapInfo(view)
     local worldX, worldY = GetPanPosition()
@@ -297,21 +310,7 @@ local function UpdatePanMapInfo(view)
         panZoneInfo.retryAt = now + 0.8
     end
     WritePanCoordinates(diamondCoordinates, panZoneInfo.name or "Diamond", panZoneInfo.mapX, panZoneInfo.mapY)
-    local title, fishing = panZoneInfo.title, panZoneInfo.fishing
-    if IsMapValue(title, "string") and title ~= "" then
-        local showFishing = IsMapValue(fishing, "string") and fishing ~= ""
-        if panZoneName:GetText() ~= title then panZoneName:SetText(title) end
-        if showFishing and panFishing:GetText() ~= fishing then panFishing:SetText(fishing) end
-        panFishing:SetShown(showFishing)
-        local height = showFishing and 54 or 34
-        if panZoneLabel:GetHeight() ~= height then panZoneLabel:SetHeight(height) end
-        panZoneLabel:Show()
-    else
-        panZoneLabel:Hide()
-    end
-
-    local _, playerX, playerY = GetPanPlayerPosition()
-    WritePanCoordinates(playerCoordinates, PLAYER or "Player", playerX, playerY)
+    ShowZone(panZoneInfo.title, panZoneInfo.fishing)
 end
 
 local panShortcut = CreateFrame("Frame", nil, map)
@@ -678,6 +677,7 @@ local function StopMapPan(restoreCursor)
     SetPanControlsEnabled(false)
     ClearPanPreview()
     panInput:Hide()
+    panZoneLabel:Hide()
     local followZone = panSettings and panStartedMoving
     panStickX, panStickY, panStartedMoving = nil, nil, nil
     panQuestPresses = {}
@@ -1628,7 +1628,50 @@ local hint = CreateFrame("Frame", nil, map, "BackdropTemplate")
 hint:EnableMouse(false)
 hint:SetHeight(32)
 addon.StyleQuestPanel(hint, 28)
-local mapFooter = addon.CreatePromptFooter(hint, 14)
+local promptArea = CreateFrame("Frame", nil, hint)
+local mapFooter = addon.CreatePromptFooter(promptArea, 14)
+local playerText = hint:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+playerText:SetJustifyH("LEFT")
+playerText:Hide()
+local sideInset, playerRow
+
+local function UpdatePlayerReadout(mapID)
+    local mode = readouts.Mode("playerMapCoords")
+    local playerID, x, y
+    if mode ~= "Off" then playerID, x, y = GetPanPlayerPosition() end
+    local visible = mode == "Always" or (mode == "Auto" and playerID and not readouts.OtherPlayerCoords(map))
+    local width = map:GetWidth()
+    local side, row = 0, 0
+    if visible then
+        local label = PLAYER or "Player"
+        if playerID and IsMapValue(mapID, "number") and playerID ~= mapID then
+            local info = C_Map.GetMapInfo(playerID)
+            if IsMapValue(info, "table") and IsMapValue(info.name, "string") then label = label .. " (" .. info.name .. ")" end
+        end
+        -- Reserve a stable width as the numbers change. Narrow maps give the player a separate row.
+        if playerText.label ~= label then
+            playerText.label = label
+            playerText:SetText(label .. "  100.0, 100.0")
+            playerText.reserve = math.ceil(playerText:GetUnboundedStringWidth()) + 4
+        end
+        local value = label .. "  " .. (x and ("%.1f, %.1f"):format(x * 100, y * 100) or "--")
+        if playerText:GetText() ~= value then playerText:SetText(value) end
+        local w = math.max(1, math.min(width - 28, playerText.reserve))
+        playerText:SetWidth(w)
+        side = w + 14
+        if width - 2 * side < 500 then side, row = 0, math.ceil(playerText:GetStringHeight()) + 9 end
+    end
+    playerText:SetShown(not not visible)
+    if side ~= sideInset or row ~= playerRow then
+        sideInset, playerRow = side, row
+        playerText:ClearAllPoints()
+        if row > 0 then playerText:SetPoint("TOPLEFT", hint, "TOPLEFT", 14, -5)
+        else playerText:SetPoint("LEFT", hint, "LEFT", 14, 0) end
+        promptArea:ClearAllPoints()
+        promptArea:SetPoint("TOPLEFT", hint, "TOPLEFT", side, -row)
+        promptArea:SetPoint("BOTTOMRIGHT", hint, "BOTTOMRIGHT", -side, 0)
+    end
+end
 local islandNotice = hint:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 islandNotice:SetPoint("CENTER")
 islandNotice:SetJustifyH("CENTER")
@@ -1675,8 +1718,8 @@ hooksecurefunc(map, "StartMoving", function() SetMapDragging(true) end)
 hooksecurefunc(map, "StopMovingOrSizing", function() SetMapDragging(false) end)
 
 local function SetMapPrompts(prompts, columns)
-    local width = map:GetWidth()
-    local fields = {width, columns or "auto"}
+    local width = map:GetWidth() - 2 * sideInset
+    local fields = {width, playerRow, columns or "auto"}
     for _, prompt in ipairs(prompts) do
         fields[#fields + 1] = table.concat({prompt[1], prompt[2], prompt[3],
             prompt.disabled and "1" or "0", prompt.reserve or ""}, "\031")
@@ -1684,7 +1727,7 @@ local function SetMapPrompts(prompts, columns)
     local signature = table.concat(fields, "\030")
     if signature ~= mapPromptSignature then
         mapPromptSignature = signature
-        hint:SetHeight(mapFooter:SetPrompts(prompts, width, columns, true) + 7)
+        hint:SetHeight(mapFooter:SetPrompts(prompts, width, columns, true) + 7 + playerRow)
     end
     UpdateHintPosition()
 end
@@ -1809,6 +1852,7 @@ end
 
 local function UpdateHint()
     if mapDragging or InCombatLockdown() then return end
+    readouts.SuppressOpenMap(true)
     local view = GetPanView()
     if view then AnchorPanButton() end
     panButton:SetShown(view ~= nil and not panQuestPanel)
@@ -1822,15 +1866,39 @@ local function UpdateHint()
     end
 
     local mapID = map:GetMapID()
+    UpdatePlayerReadout(mapID)
+    if not (panInput:IsShown() and view) then
+        local title
+        if readouts.Mode("mapZoneText") == "On" then
+            local display = addon.GetOpenMapDisplay(OpenMapAPI)
+            local module = OpenMap and OpenMap.GetModule and OpenMap:GetModule("worldmap")
+            local camera = display == "stitched" and OpenMapAPI.GetView or display == "pad" and module and module.ViewNow
+            local zoneID = mapID
+            if camera and OpenMapAPI.MapAt then
+                local x, y = camera()
+                if IsMapValue(x, "number") and IsMapValue(y, "number") then
+                    local centerID = OpenMapAPI.MapAt(x, y)
+                    if IsMapValue(centerID, "number") then zoneID = centerID end
+                end
+            end
+            if IsMapValue(zoneID, "number") and C_Map and C_Map.GetMapInfo then
+                local info = C_Map.GetMapInfo(zoneID)
+                if IsMapValue(info, "table") then title = info.name end
+            end
+        end
+        ShowZone(title)
+    end
     if IsMapValue(mapID, "number") and mapID == 2521 and not addon.GetOpenMapDisplay(OpenMapAPI) then
         SetMapCursorBindings(nil)
-        local width = math.max(1, map:GetWidth() - 28)
-        if not islandNotice:IsShown() or islandNotice:GetWidth() ~= width then
+        local width = math.max(1, map:GetWidth() - 28 - 2 * sideInset)
+        if not islandNotice:IsShown() or islandNotice:GetWidth() ~= width or islandNotice.row ~= playerRow then
+            islandNotice.row = playerRow
+            islandNotice:SetPoint("CENTER", hint, "CENTER", 0, -playerRow / 2)
             mapFooter:Hide()
             islandNotice:SetWidth(width)
             islandNotice:Show()
             mapPromptSignature = nil
-            hint:SetHeight(math.max(32, islandNotice:GetStringHeight() + 12))
+            hint:SetHeight(math.max(32, islandNotice:GetStringHeight() + 12) + playerRow)
         end
         UpdateHintPosition()
         hint:Show()
@@ -1842,6 +1910,7 @@ local function UpdateHint()
     if panInput:IsShown() and view then
         SetMapCursorBindings(nil)
         UpdatePanMapInfo(view)
+        mapFooter:Show()
         UpdatePanHints(view)
         hint:Show()
         return
@@ -1872,8 +1941,15 @@ local function UpdateHint()
         end
     end
     if panAvailable then prompts[#prompts + 1] = {panKey, "R3", "Pan mode"} end
-    if #prompts > 0 then SetMapPrompts(prompts) end
-    hint:SetShown(#prompts > 0)
+    mapFooter:SetShown(#prompts > 0)
+    if #prompts > 0 then
+        SetMapPrompts(prompts)
+    elseif playerText:IsShown() then
+        mapPromptSignature = nil
+        hint:SetHeight(math.max(32, playerRow + 4))
+        UpdateHintPosition()
+    end
+    hint:SetShown(#prompts > 0 or playerText:IsShown())
 end
 
 local hintElapsed = 0
@@ -1898,6 +1974,8 @@ if InputDeviceIconSetManager and InputDeviceIconSetManager.RegisterActiveInputDe
     end)
 end
 map:HookScript("OnHide", function()
+    readouts.SuppressOpenMap(false)
+    panZoneLabel:Hide()
     mapDragging = false
     panButtonDown, panEnteredOnPress = nil, nil
     SetMapCursorBindings(nil)
@@ -1928,6 +2006,8 @@ panInput:SetScript("OnEvent", function(_, event)
         end
         return
     end
+    readouts.SuppressOpenMap(false)
+    panZoneLabel:Hide()
     panButtonDown, panEnteredOnPress = nil, nil
     StopMapPan(false)
     panShortcut:Hide()

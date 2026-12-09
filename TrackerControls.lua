@@ -310,6 +310,8 @@ local categories = {
         {"Reopen journal after combat", "resume", "resumeAfterCombat", icon = "restore", group = "Journal"},
         {"Skip Questie objectives with map cursor", "skipobjectives", "skipObjectives", icon = "skip", group = "Map Cursor"},
         panStartChoice,
+        addon.MapReadouts.Choice("Player coordinates", "playerMapCoords", "Map display"),
+        addon.MapReadouts.Choice("Zone text", "mapZoneText"),
         {"Waypoint provider", icon = "waypoint", action = "Next provider", group = "Waypoints",
             value = function() return addon.AdjustWaypointProvider() end,
             adjust = function(direction) addon.AdjustWaypointProvider(direction) end},
@@ -1374,6 +1376,12 @@ function addon.PopulateMapSettingsMenu(root)
                 for index, option in ipairs(panStartModes) do
                     start:CreateRadio(option[2], function(selected) return GetPanStartIndex() == selected end,
                         SetPanStartIndex, index)
+                end
+            elseif choice.modes then
+                local submenuMode = submenu:CreateButton(label)
+                for index, option in ipairs(choice.modes) do
+                    submenuMode:CreateRadio(option, function(i) return choice.value() == choice.modes[i] end,
+                        choice.selectMode, index)
                 end
             elseif command == category.reset then
                 submenu:CreateButton(label, function()
@@ -2870,6 +2878,7 @@ local categoryResets = {
     resetjournalmap = function(settings)
         settings.resumeAfterCombat, settings.skipObjectives = nil, nil
         settings.panStartMode, settings.waypointProvider = nil, nil
+        settings.playerMapCoords, settings.mapZoneText = nil, nil
         CancelResume()
         if addon.ApplyObjectiveFilter then addon.ApplyObjectiveFilter() end
     end,

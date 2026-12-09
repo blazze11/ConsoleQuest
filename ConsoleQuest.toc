@@ -32,6 +32,7 @@ DungeonRun.lua
 QuestTooltips.lua
 QuestObjectNameplates.lua
 QuestSharing.lua
+MapReadouts.lua
 TrackerControls.lua
 AddonSettings.lua
 AddonSettings.xml
