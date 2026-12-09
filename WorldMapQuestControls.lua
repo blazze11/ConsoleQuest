@@ -88,7 +88,7 @@ local function AddMapMenuCancel(description, restoreCursor)
     return CloseMenu
 end
 
-local padPan
+local padPan, stickCamera
 local function IsPadQuestieIcon(pin)
     return padPan and hbdPins and hbdPins.worldmapPins and hbdPins.worldmapPins[pin]
         and pin.miniMapIcon == false and pin.data and not pin.hidden and IsWithin(pin, map)
@@ -263,11 +263,46 @@ local function WritePanCoordinates(pill, label, mapX, mapY)
     if pill.values:GetText() ~= values then pill.values:SetText(values) end
 end
 
+-- OpenMap opens its away destinations (such as Zephras Isle) on Blizzard's
+-- canvas. Camera and marker coordinates on this view are local to the zone.
+local awayView = {}
+function awayView.Available()
+    local sc = map.ScrollContainer
+    local away = OpenMap.MapStitch and OpenMap.MapStitch.AWAY_MAP
+    if not (away and sc and sc.Child and sc.InstantPanAndZoom and sc.HasZoomLevels and sc:HasZoomLevels()
+        and sc.Child:GetWidth() > 0 and sc.Child:GetHeight() > 0) then return end
+    local id = map:GetMapID()
+    for _, zone in pairs(away) do
+        if id == zone then return true end
+    end
+end
+function awayView.ViewNow()
+    local sc = map.ScrollContainer
+    return sc:GetCurrentScrollX(), sc:GetCurrentScrollY(), sc:GetCanvasScale()
+end
+function awayView.ViewHalfExtents(zoom)
+    local sc = map.ScrollContainer
+    return sc:GetWidth() / (2 * zoom * sc.Child:GetWidth()), sc:GetHeight() / (2 * zoom * sc.Child:GetHeight())
+end
+function awayView.ShowNow(x, y, zoom)
+    local sc = map.ScrollContainer
+    zoom = math.max(sc:GetScaleForMinZoom(), math.min(sc:GetScaleForMaxZoom(), zoom))
+    sc:InstantPanAndZoom(zoom, x, y, true)
+end
+function awayView.MapAt(x, y)
+    if IsNormalizedMapPoint(x, y) then return map:GetMapID() end
+end
+function awayView.MapFromWorld(id, x, y)
+    if id == map:GetMapID() and IsNormalizedMapPoint(x, y) then return x, y end
+end
+awayView.WorldFromMap = awayView.MapFromWorld
+
 local function ReadPanZone(view, worldX, worldY)
-    local mapID = worldX and worldY and OpenMapAPI.MapAt and OpenMapAPI.MapAt(worldX, worldY)
+    local api = view == awayView and awayView or OpenMapAPI
+    local mapID = worldX and worldY and api.MapAt and api.MapAt(worldX, worldY)
     local name, mapX, mapY
     if IsMapValue(mapID, "number") then
-        if OpenMapAPI.MapFromWorld then mapX, mapY = OpenMapAPI.MapFromWorld(mapID, worldX, worldY) end
+        if api.MapFromWorld then mapX, mapY = api.MapFromWorld(mapID, worldX, worldY) end
         local info = C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(mapID)
         if IsMapValue(info, "table") and IsMapValue(info.name, "string") then name = info.name end
     end
@@ -281,7 +316,7 @@ local function ReadPanZone(view, worldX, worldY)
 end
 
 local function GetPanPosition()
-    if padPan then return padPan.x, padPan.y, padPan.zoom end
+    if stickCamera then return stickCamera.x, stickCamera.y, stickCamera.zoom end
     return OpenMapAPI.GetView()
 end
 
@@ -409,11 +444,17 @@ local function GetPanView()
     if InCombatLockdown() or not map:IsShown() or not (OpenMap and OpenMap.GetModule and OpenMapAPI)
         or (GameMenuFrame and GameMenuFrame:IsShown()) then return end
     local display = addon.GetOpenMapDisplay(OpenMapAPI)
-    if display ~= "stitched" and (cursorAPI or display ~= "pad") then return end
     local view = OpenMap:GetModule("worldmap")
-    if not (view and view.ShowNow and view.ViewHalfExtents) or (view.DungeonViewShown and view.DungeonViewShown())
+    if not view or (view.DungeonViewShown and view.DungeonViewShown())
         or (not cursorAPI and view.MenuShown and view.MenuShown()) then return end
-    if display == "pad" and view.ViewNow then return view, display end
+    if not display and awayView.Available() then display = "away" end
+    if panInput:IsShown() then
+        local activeDisplay = stickCamera and stickCamera.display or "stitched"
+        if display ~= activeDisplay or (display == "away" and map:GetMapID() ~= stickCamera.mapID) then return end
+    end
+    if display == "away" then return awayView, display end
+    if not (view.ShowNow and view.ViewHalfExtents) then return end
+    if display == "pad" and not cursorAPI and view.ViewNow then return view, display end
     if display == "stitched" and view.PanTo and OpenMapAPI.GetView then return view, display end
 end
 
@@ -534,8 +575,9 @@ end
 
 local function IsPanMarkerUnderReticle(view, worldX, worldY, zoom, marker)
     local scroll = map.ScrollContainer
-    if not (scroll and zoom and OpenMapAPI.WorldFromMap) then return false end
-    local markerWorldX, markerWorldY = OpenMapAPI.WorldFromMap(marker.mapID, marker.x, marker.y)
+    local api = view == awayView and awayView or OpenMapAPI
+    if not (scroll and zoom and api.WorldFromMap) then return false end
+    local markerWorldX, markerWorldY = api.WorldFromMap(marker.mapID, marker.x, marker.y)
     if not (markerWorldX and markerWorldY) then return false end
     local halfWidth, halfHeight = view.ViewHalfExtents(zoom)
     local width, height = scroll:GetWidth(), scroll:GetHeight()
@@ -548,15 +590,16 @@ local function IsPanMarkerUnderReticle(view, worldX, worldY, zoom, marker)
 end
 
 local function GetPanMarkerAction(view)
-    if not (view and OpenMapAPI.MapAt and OpenMapAPI.MapFromWorld) then return end
+    local api = view == awayView and awayView or OpenMapAPI
+    if not (view and api.MapAt and api.MapFromWorld) then return end
     local worldX, worldY, zoom = GetPanPosition()
     if not (worldX and worldY) then return end
     local marker = addon.GetQuestWaypoint()
     if marker and IsPanMarkerUnderReticle(view, worldX, worldY, zoom, marker) then return marker, true end
-    local mapID = OpenMapAPI.MapAt(worldX, worldY)
+    local mapID = api.MapAt(worldX, worldY)
     local worldMapID = OpenMap.MapStitch and OpenMap.MapStitch.WORLD
     if not mapID or mapID == worldMapID then return end
-    local mapX, mapY = OpenMapAPI.MapFromWorld(mapID, worldX, worldY)
+    local mapX, mapY = api.MapFromWorld(mapID, worldX, worldY)
     local point = {mapID = mapID, x = mapX, y = mapY}
     if addon.CanSetQuestWaypoint(point) then return point end
 end
@@ -639,9 +682,9 @@ local function CenterPanOnNode(view, node, instant)
     local targetWorldX = worldX + (nodeCenterX * scale - centerX) * 2 * halfWidth / width
     local targetWorldY = worldY - (nodeCenterY * scale - centerY) * 2 * halfHeight / height
     panStickX, panStickY, zoomTilt, zoomLimit = nil, nil, 0, nil
-    if instant or padPan then
+    if instant or stickCamera then
         view.ShowNow(targetWorldX, targetWorldY, zoom)
-        if padPan then padPan.x, padPan.y, padPan.zoom = view.ViewNow() end
+        if stickCamera then stickCamera.x, stickCamera.y, stickCamera.zoom = view.ViewNow() end
         panStartedMoving = true
     else
         BeginPanMovement(view, worldX, worldY, zoom)
@@ -673,7 +716,7 @@ local function StopMapPan(restoreCursor)
         and panTargetNode
     if panDestinationQuest then addon.CancelCenteredQuestPin() end
     panDestinationQuest = nil
-    padPan = nil
+    padPan, stickCamera = nil, nil
     panZoneInfo = nil
     SetPanControlsEnabled(false)
     ClearPanPreview()
@@ -724,10 +767,11 @@ local function ReleaseFreeMapCursor()
 end
 
 local function CenterPanOnPlayer(view)
-    if not OpenMapAPI.WorldFromMap then return end
+    local api = view == awayView and awayView or OpenMapAPI
+    if not api.WorldFromMap then return end
     local mapID, mapX, mapY = GetPanPlayerPosition()
     if not mapID then return end
-    local worldX, worldY = OpenMapAPI.WorldFromMap(mapID, mapX, mapY)
+    local worldX, worldY = api.WorldFromMap(mapID, mapX, mapY)
     local _, _, zoom = GetPanPosition()
     if not (IsMapValue(worldX, "number") and IsMapValue(worldY, "number") and IsMapValue(zoom, "number")) then return end
     view.ShowNow(worldX, worldY, zoom)
@@ -736,6 +780,7 @@ end
 
 local function GetSelectedMapPin(view, display)
     if not cursorAPI then
+        if display == "away" then return map.GetHoveredPin and map:GetHoveredPin() end
         local stitch = OpenMap.MapStitch
         if not (stitch and stitch.PinAt) then return end
         local x, y
@@ -763,10 +808,11 @@ local function StartMapPan(useStartMode)
     if panInput:IsShown() then return true end
     local mode = useStartMode and not addon.IsQuestMapCenterPending() and addon.GetPanStartMode()
     local selectedPin = mode == "pin" and GetSelectedMapPin(view, display)
-    if display == "pad" then
+    if display == "pad" or display == "away" then
         local x, y, zoom = view.ViewNow()
         if not (x and y and zoom) then return end
-        padPan = {x = x, y = y, zoom = zoom}
+        stickCamera = {x = x, y = y, zoom = zoom, display = display, mapID = map:GetMapID()}
+        if display == "pad" then padPan = stickCamera end
     elseif view.db and view.db.autoSwitch == true then
         -- Keep the host map and quest list stable until panning stops.
         panSettings = view.db
@@ -791,7 +837,7 @@ local function StartMapPan(useStartMode)
     elseif selectedPin then
         CenterPanOnNode(view, selectedPin, true)
     end
-    if padPan then padPan.x, padPan.y, padPan.zoom = view.ViewNow() end
+    if stickCamera then stickCamera.x, stickCamera.y, stickCamera.zoom = view.ViewNow() end
     UpdatePanMapInfo(view)
     UpdatePanPreview()
     return true
@@ -950,17 +996,17 @@ end
 
 panInput:SetScript("OnUpdate", function(_, elapsed)
     if panQuestPanel then return end
-    local view, display = GetPanView()
-    if not view or (display == "pad") ~= (padPan ~= nil) or GetOpenMenu() or GetCurrentKeyBoardFocus() then
+    local view = GetPanView()
+    if not view or GetOpenMenu() or GetCurrentKeyBoardFocus() then
         return StopMapPan(false)
     end
     UpdatePanPreview()
-    if padPan then ReadPadViewSticks() end
+    if stickCamera then ReadPadViewSticks() end
     local moving = panStickX and (panStickX ~= 0 or panStickY ~= 0)
-    if padPan then
-        -- OpenMap also polls the native sticks. Keep the reticle's center and zoom
+    if stickCamera then
+        -- The underlying map also polls the native sticks. Keep the reticle's center and zoom
         -- between frames so native edge scrolling and zoom are not applied twice.
-        local x, y, zoom = padPan.x, padPan.y, padPan.zoom
+        local x, y, zoom = stickCamera.x, stickCamera.y, stickCamera.zoom
         local dt = math.min(elapsed, 0.05)
         if moving then
             local halfWidth, halfHeight = view.ViewHalfExtents(zoom)
@@ -971,7 +1017,7 @@ panInput:SetScript("OnUpdate", function(_, elapsed)
         local currentX, currentY, currentZoom = view.ViewNow()
         if x ~= currentX or y ~= currentY or zoom ~= currentZoom then
             view.ShowNow(x, y, zoom)
-            padPan.x, padPan.y, padPan.zoom = view.ViewNow()
+            stickCamera.x, stickCamera.y, stickCamera.zoom = view.ViewNow()
         end
         return
     end
@@ -1041,10 +1087,10 @@ panInput:SetScript("OnGamePadButtonUp", function(self, key)
         self:SetPropagateKeyboardInput(false)
         local readyAt = clearMarkersReadyAt
         clearMarkersReadyAt = nil
-        local view, display = GetPanView()
-        if readyAt and GetTime() >= readyAt and view and (display == "pad") == (padPan ~= nil)
+        local view = GetPanView()
+        if readyAt and GetTime() >= readyAt and view
             and not GetOpenMenu() and not GetCurrentKeyBoardFocus() then
-            addon.ClearAllMapWaypoints(view)
+            addon.ClearAllMapWaypoints(view == awayView and OpenMap:GetModule("worldmap") or view)
         end
     elseif key == panMarkerKey then
         self:SetPropagateKeyboardInput(false)
@@ -1216,7 +1262,7 @@ local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId
         end
     end
 
-    if inPan and not cursorAPI then
+    if inPan and not cursorAPI and not (stickCamera and stickCamera.display == "away") then
         local stitch = OpenMap and OpenMap.MapStitch
         local pin = stitch and stitch.PinAt and stitch.PinAt(targetX, targetY, 24 * viewScale)
         if pin and (not questId or GetPinQuest(pin) == questId) then AddNode(pin) end
@@ -1451,7 +1497,7 @@ ClearPanPreview = function()
 end
 
 UpdatePanPreview = function(force)
-    if not (padPan or (OpenMapAPI and OpenMapAPI.GetView)) then return end
+    if not (stickCamera or (OpenMapAPI and OpenMapAPI.GetView)) then return end
     local now = GetTime()
     if not force and nextPanPreview and now < nextPanPreview then return end
     nextPanPreview = now + 0.18
