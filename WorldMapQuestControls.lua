@@ -1665,7 +1665,8 @@ local mapDragging = false
 local function VisibleCanvasWidth()
     local scale = hint:GetEffectiveScale()
     local canvasScale = coordinateCanvas:GetEffectiveScale()
-    local edge = coordinateCanvas:GetWidth() * canvasScale / scale
+    local fullWidth = coordinateCanvas:GetWidth() * canvasScale / scale
+    local edge = fullWidth
     local log = GetQuestLog()
     if log and log:IsVisible() then
         local left, logLeft = coordinateCanvas:GetLeft(), log:GetLeft()
@@ -1674,7 +1675,7 @@ local function VisibleCanvasWidth()
             if boundary > 0 then edge = math.min(edge, boundary) end
         end
     end
-    return edge
+    return edge, fullWidth
 end
 
 local function AnchorMapFrame(frame, point, relative, to, x, y)
@@ -1685,7 +1686,7 @@ local function AnchorMapFrame(frame, point, relative, to, x, y)
 end
 
 local function LayoutMapHeader()
-    local edge = VisibleCanvasWidth()
+    local edge, fullWidth = VisibleCanvasWidth()
     local room = math.max(1, edge - 2 * coordinateInset)
     local width = math.min(320, room)
     if panZoneLabel:GetWidth() ~= width then
@@ -1693,7 +1694,11 @@ local function LayoutMapHeader()
         panZoneName:SetWidth(math.max(1, width - 22))
         panQuestSummary:SetWidth(math.max(1, width - 22))
     end
-    AnchorMapFrame(panZoneLabel, "TOP", coordinateCanvas, "TOPLEFT", edge / 2, -8)
+    if edge == fullWidth then
+        AnchorMapFrame(panZoneLabel, "TOP", coordinateCanvas, "TOP", 0, -8)
+    else
+        AnchorMapFrame(panZoneLabel, "TOP", coordinateCanvas, "TOPLEFT", edge / 2, -8)
+    end
     local zone = panZoneLabel:IsShown()
     local player = playerCoordinates:IsShown() and playerCoordinates:GetWidth() or 0
     local cursor = panInput:IsShown() and diamondCoordinates:GetWidth() or 0
@@ -1711,10 +1716,11 @@ local function LayoutMapHeader()
         AnchorMapFrame(playerCoordinates, "RIGHT", panZoneLabel, "LEFT", -gap, 0)
         AnchorMapFrame(diamondCoordinates, "LEFT", panZoneLabel, "RIGHT", gap, 0)
     else
-        local x = (edge / scale - total) / 2
-        AnchorMapFrame(playerCoordinates, "TOPLEFT", coordinateCanvas, "TOPLEFT", x, y / scale)
-        AnchorMapFrame(diamondCoordinates, "TOPLEFT", coordinateCanvas, "TOPLEFT",
-            x + (player > 0 and player + gap or 0), y / scale)
+        -- Both readouts follow the same center even when zone text is hidden.
+        local x, dy = -total / 2, (y + 8) / scale
+        AnchorMapFrame(playerCoordinates, "TOPLEFT", panZoneLabel, "TOP", x, dy)
+        AnchorMapFrame(diamondCoordinates, "TOPLEFT", panZoneLabel, "TOP",
+            x + (player > 0 and player + gap or 0), dy)
     end
     panZoneLabel.headerDepth = (beside or total == 0) and (zone and panZoneLabel:GetHeight() + 8 or 0)
         or -y + playerCoordinates:GetHeight() * scale
@@ -1727,6 +1733,7 @@ hooksecurefunc(map, "StartMoving", function() mapDragging = true end)
 hooksecurefunc(map, "StopMovingOrSizing", function() mapDragging = false end)
 
 local function SetMapPrompts(prompts, columns)
+    hint.prompts, hint.columns = prompts, columns
     local scale = hint:GetEffectiveScale()
     local width = map:GetWidth() * map:GetEffectiveScale() / scale
     local bottom, screenBottom = map:GetBottom(), UIParent:GetBottom()
@@ -1746,8 +1753,13 @@ local function SetMapPrompts(prompts, columns)
     local height = mapFooter:SetPrompts(prompts, width, columns, true) + 7
     if not room or room >= height + 6 then
         mapFooter:SetScale(1)
-        hint:SetSize(width, height)
-        AnchorMapFrame(hint, "TOP", map, "BOTTOM", 0, -6)
+        hint:SetHeight(height)
+        -- Let the frame anchors track both map edges during the sidebar animation.
+        if hint:GetPoint(1) ~= "TOPLEFT" then
+            hint:ClearAllPoints()
+            hint:SetPoint("TOPLEFT", map, "BOTTOMLEFT", 0, -6)
+            hint:SetPoint("TOPRIGHT", map, "BOTTOMRIGHT", 0, -6)
+        end
     else
         -- Keep the same grid at the canvas edge, clear of the quest list and corner buttons.
         local innerWidth = math.max(1, edge - 2 * coordinateInset)
@@ -1878,6 +1890,23 @@ local function OpenPinDungeonQuests(node)
     end)
 end
 
+local function LayoutIslandNotice()
+    local natural = math.ceil(islandNotice:GetUnboundedStringWidth())
+    local edge = VisibleCanvasWidth()
+    local room = math.max(1, edge - 2 * coordinateInset)
+    local width = math.max(1, math.min(natural, room - 28))
+    if not islandNotice:IsShown() or islandNotice:GetWidth() ~= width then
+        hint.panel:Show()
+        mapFooter:Hide()
+        islandNotice:SetWidth(width)
+        islandNotice:Show()
+        mapPromptSignature = nil
+        hint:SetSize(math.min(room, width + 28), math.max(32, islandNotice:GetStringHeight() + 12))
+    end
+    local x = (edge - math.min(room, width + 28)) / 2
+    AnchorMapFrame(hint, "BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", x, 0)
+end
+
 local function UpdateHint()
     if mapDragging or InCombatLockdown() then return end
     readouts.SuppressOpenMap(true)
@@ -1920,20 +1949,7 @@ local function UpdateHint()
     end
     if IsMapValue(mapID, "number") and mapID == 2521 and not addon.GetOpenMapDisplay(OpenMapAPI) then
         SetMapCursorBindings(nil)
-        local natural = math.ceil(islandNotice:GetUnboundedStringWidth())
-        local edge = VisibleCanvasWidth()
-        local room = math.max(1, edge - 2 * coordinateInset)
-        local width = math.max(1, math.min(natural, room - 28))
-        if not islandNotice:IsShown() or islandNotice:GetWidth() ~= width then
-            hint.panel:Show()
-            mapFooter:Hide()
-            islandNotice:SetWidth(width)
-            islandNotice:Show()
-            mapPromptSignature = nil
-            hint:SetSize(math.min(room, width + 28), math.max(32, islandNotice:GetStringHeight() + 12))
-        end
-        local x = (edge - hint:GetWidth()) / 2
-        AnchorMapFrame(hint, "BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", x, 0)
+        LayoutIslandNotice()
         hint:Show()
         return
     elseif islandNotice:IsShown() then
@@ -1983,11 +1999,36 @@ local function UpdateHint()
     hint:SetShown(not not show)
 end
 
+-- Resize notifications can arrive in batches before the map and its canvas finish layout.
+local resizePending = false
+local function QueueMapLayout()
+    resizePending = true
+end
+map:HookScript("OnSizeChanged", QueueMapLayout)
+if coordinateCanvas ~= map then coordinateCanvas:HookScript("OnSizeChanged", QueueMapLayout) end
+local log = GetQuestLog()
+if log then
+    log:HookScript("OnShow", QueueMapLayout)
+    log:HookScript("OnHide", QueueMapLayout)
+    log:HookScript("OnSizeChanged", QueueMapLayout)
+end
+
 local hintElapsed = 0
 map:HookScript("OnUpdate", function(_, elapsed)
     if InCombatLockdown() then
         panButtonDown, panEnteredOnPress = nil, nil
         return
+    end
+    if resizePending then
+        resizePending = false
+        if not panQuestPanel then LayoutMapHeader() end
+        if hint:IsShown() then
+            if islandNotice:IsShown() then
+                LayoutIslandNotice()
+            elseif hint.prompts then
+                SetMapPrompts(hint.prompts, hint.columns)
+            end
+        end
     end
     if mapDragging then return end
     PollPanButton()
