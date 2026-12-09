@@ -2,16 +2,17 @@
 
 Console Quest brings Questie quests, map pins, and dungeon information into a controller-friendly Field Journal for **WoW Forever**. Open the journal with `/cq` to choose a quest, follow its chain, or check which bosses and quests are waiting in a dungeon.
 
-![The Field Journal beside the on-screen quest tracker](docs/screenshots/tracker.png)
-
 ## Install
 
-1. Install and enable **Questie** and **QuestieDB** for Forever.
-2. On this repository’s main page, choose **Code → Download ZIP** and extract it.
-3. Rename the extracted folder containing `ConsoleQuest.toc` to `ConsoleQuest`. Place it in the Forever client’s `Interface/AddOns` directory. The manifest should be at `_forever_/Interface/AddOns/ConsoleQuest/ConsoleQuest.toc`.
-4. Start WoW and enable **Console Quest** in the AddOns list. Type `/cq` in game to open the Field Journal.
+Console Quest requires the **WoW Forever** versions of [Questie](https://www.curseforge.com/wow/addons/questie) and [QuestieDB](https://www.curseforge.com/wow/addons/questiedb). Install both, then choose one way to install Console Quest.
 
-**ConsolePort**, **OpenMap**, **TomTom**, and **Immersion** are optional integrations. You can check which addons are loaded under **Settings → AddOns → Console Quest**.
+- **WowUp.** Select your WoW Forever installation, open **Get Addons → Install from URL**, and paste the repository URL `https://github.com/blazze11/ConsoleQuest`. Using the repository URL lets WowUp check for updates.
+- **Manual install.** Open the [latest GitHub release](https://github.com/blazze11/ConsoleQuest/releases/latest). Under **Assets**, download the ZIP ending in `-forever.zip`. Extract it into `_forever_/Interface/AddOns/`. The ZIP already contains the `ConsoleQuest` folder. You should see `_forever_/Interface/AddOns/ConsoleQuest/ConsoleQuest.toc`.
+- **CurseForge app.** Select WoW Forever and search for **Console Quest** by **blazze_tv**. If it does not appear yet, use WowUp or the GitHub release above.
+
+Start WoW and enable **Console Quest**, **Questie**, and **QuestieDB** in the AddOns list. Type `/cq` in game to open the Field Journal. **ConsolePort**, **OpenMap**, **TomTom**, and **Immersion** are optional. You can check which addons are loaded under **Settings → AddOns → Console Quest**.
+
+![The Field Journal beside the on-screen quest tracker](docs/screenshots/tracker.png)
 
 ## Quest Log and tracker
 
