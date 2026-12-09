@@ -618,11 +618,15 @@ function addon.GetJournalTopInset(frame, preferredInset)
     return math.max(journalMargin, math.min(preferredInset, lastInset))
 end
 
+local function WindowPositionKey(card)
+    return card.dungeonBrowser and "dungeonPanelPosition" or "questPanelPosition"
+end
+
 function card:UpdatePosition()
-    if not self.preview or self.draggingDungeon then return end
+    if not self.preview or self.draggingWindow then return end
     local settings = QuestieControllerDetailsSettings
-    local position = not self.anchorToPreview and not self.movePreview and self.dungeonBrowser
-        and type(settings) == "table" and settings.dungeonPanelPosition
+    local position = not self.anchorToPreview and not self.movePreview
+        and type(settings) == "table" and settings[WindowPositionKey(self)]
     self:ClearAllPoints()
     if type(position) == "table" and type(position.x) == "number" and type(position.y) == "number"
         and position.x >= 0 and position.x <= 1 and position.y >= 0 and position.y <= 1 then
@@ -640,9 +644,9 @@ function card:UpdatePosition()
     end
 end
 
-local function FinishDungeonDrag(self)
-    if not self.draggingDungeon then return end
-    self.draggingDungeon = nil
+local function FinishWindowDrag(self)
+    if not self.draggingWindow then return end
+    self.draggingWindow = nil
     self:StopMovingOrSizing()
     self:SetUserPlaced(false)
     local left, top = self:GetLeft(), self:GetTop()
@@ -658,24 +662,26 @@ local function FinishDungeonDrag(self)
         self.movePreview(position)
     else
         if type(QuestieControllerDetailsSettings) ~= "table" then QuestieControllerDetailsSettings = {} end
-        QuestieControllerDetailsSettings.dungeonPanelPosition = position
+        QuestieControllerDetailsSettings[WindowPositionKey(self)] = position
     end
     self:UpdatePosition()
 end
 
 dragHeader:SetScript("OnDragStart", function()
-    card.draggingDungeon = true
+    card.draggingWindow = true
     card:StartMoving()
 end)
 dragHeader:SetScript("OnDragStop", function()
-    FinishDungeonDrag(card)
+    FinishWindowDrag(card)
     if card.movePreview then card:Refresh() end
 end)
 
 function card:ResetPosition()
-    FinishDungeonDrag(self)
+    FinishWindowDrag(self)
     local settings = QuestieControllerDetailsSettings
-    if type(settings) == "table" then settings.dungeonPanelPosition = nil end
+    if type(settings) == "table" then
+        settings.dungeonPanelPosition, settings.questPanelPosition = nil, nil
+    end
     self:UpdatePosition()
 end
 
@@ -2058,8 +2064,7 @@ function card:UpdateKeyHint()
     local showBoss = self.boss ~= nil
     bossMeta:SetShown(showBoss)
     bossRule:SetShown(showBoss)
-    dragHeader:SetShown(not self.anchorToPreview
-        and not not (self.dungeons or self.dungeon or self.lootDungeon or self.trackShelf or self.dungeonFilterMenu))
+    dragHeader:SetShown(not self.anchorToPreview)
     bossHeaderPortrait:SetShown(showBoss)
     showBossHeaderBorder(showBoss)
     dungeonSummary:SetShown(not not dungeon)
@@ -2311,7 +2316,7 @@ function card:ReleaseBossLootScroll()
 end
 
 function card:LoadQuest(id, name, previous)
-    FinishDungeonDrag(self)
+    FinishWindowDrag(self)
     self.request, self.compareKey = nil, nil
     self.questId = id
     self.questName = name
@@ -2459,6 +2464,7 @@ function card:FitToContent()
 end
 
 function card:Open(id, name, preview, alignLeft, hint, state, movePreview, anchorToPreview)
+    FinishWindowDrag(self)
     if self:IsShown() then
         self.focused = nil
         HideReward()
@@ -2815,7 +2821,7 @@ end
 
 card:SetScript("OnHide", function(self)
     lootScroll:Hide()
-    FinishDungeonDrag(self)
+    FinishWindowDrag(self)
     self:UpdateVisibleArtwork()
     if self.suspended then
         HideReward()

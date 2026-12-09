@@ -196,9 +196,9 @@ end
 
 addon.CreateQuestPanelCloseButton(chrome, function() panel:Hide() end)
 local dragHeader = CreateFrame("Frame", nil, chrome)
-dragHeader:SetPoint("TOPLEFT", 4, -4)
-dragHeader:SetPoint("TOPRIGHT", -28, -4)
-dragHeader:SetHeight(44)
+dragHeader:SetPoint("TOPLEFT", panel, "TOPLEFT", 4, -4)
+dragHeader:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -28, -4)
+dragHeader:SetHeight(40)
 addon.EnableJournalBack(dragHeader)
 dragHeader:RegisterForDrag("LeftButton")
 details:HookScript("OnShow", function() chrome:Hide() end)
@@ -381,6 +381,7 @@ end
 local function HideActiveMenu()
     if not activeMenu then return end
     activeMenu:Hide()
+    dragHeader:SetParent(chrome)
     activeMenu = nil
 end
 
@@ -393,6 +394,7 @@ local function ShowPanelMenu(menu)
     chrome:Hide()
     if activeMenu ~= menu then HideActiveMenu() end
     activeMenu = menu
+    dragHeader:SetParent(menu)
     menu:Show()
     menu:UpdateValues(menu == mainMenu and addon.GetDungeonTrackingScope() ~= nil)
     ShowControllerPanel()
@@ -972,6 +974,7 @@ dragHeader:SetScript("OnDragStart", function()
     panel:StartMoving()
 end)
 dragHeader:SetScript("OnDragStop", FinishDrag)
+dragHeader:SetScript("OnHide", FinishDrag)
 
 local function QuestTurnInDestination(id)
     if not id then return end
