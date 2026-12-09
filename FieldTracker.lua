@@ -1414,7 +1414,7 @@ local questDataEvents = {
 for _, event in ipairs({"ADDON_LOADED", "PLAYER_ENTERING_WORLD", "QUEST_ACCEPTED", "QUEST_LOG_UPDATE",
     "QUEST_WATCH_UPDATE", "QUEST_WATCH_LIST_CHANGED", "QUEST_REMOVED", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP", "UPDATE_FACTION",
     "BAG_UPDATE_DELAYED", "ZONE_CHANGED_NEW_AREA", "SUPER_TRACKING_CHANGED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "PLAYER_REGEN_DISABLED",
-    "PLAYER_REGEN_ENABLED"}) do
+    "PLAYER_REGEN_ENABLED", "EDIT_MODE_LAYOUTS_UPDATED"}) do
     pcall(events.RegisterEvent, events, event)
 end
 events:SetScript("OnEvent", function(_, event, name)
@@ -1446,6 +1446,12 @@ events:SetScript("OnEvent", function(_, event, name)
     end
     field:QueueRefresh()
 end)
+-- Edit Mode can restore the native tracker's parent while applying or leaving a layout.
+-- Queue the refresh so Blizzard finishes positioning its frames first.
+if EventRegistry then
+    EventRegistry:RegisterCallback("EditMode.SavedLayouts", field.QueueRefresh, field)
+    EventRegistry:RegisterCallback("EditMode.Exit", field.QueueRefresh, field)
+end
 if Questie.API and Questie.API.RegisterOnReady then
     Questie.API.RegisterOnReady(function() field:QueueRefresh() end)
 end
