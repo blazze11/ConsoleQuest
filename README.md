@@ -52,3 +52,7 @@ Open **Dungeon Overview** from the journal, or type `/cq dungeon`. Choose a dung
 | ![Dungeon list with levels and quest progress](docs/screenshots/dungeon_overview.png) | ![Boss drops with an expanded item](docs/screenshots/boss_loot.png) |
 
 [Browse all screenshots](docs/screenshots)
+
+## License
+
+Console Quest is licensed under the [GNU General Public License, version 3](LICENSE).
