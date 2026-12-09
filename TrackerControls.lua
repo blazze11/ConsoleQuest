@@ -234,7 +234,7 @@ local function GetPanStartIndex()
     for index, option in ipairs(panStartModes) do
         if option[1] == mode then return index end
     end
-    return 1
+    return 2 -- Current view
 end
 
 local function SetPanStartIndex(index)
@@ -324,10 +324,10 @@ local mouse = {
     quests = {title = "Quest Rows", icon = "journal", settingsKey = "trackerMouseBindings", actions = {
         {"details", "Open Quest Details", "LeftButton", icon = "journal", group = "Quest Windows"},
         {"actions", "Open Quest Actions", "RightButton", icon = "tools"},
-        {"objectives", "Toggle objectives", icon = "watch", group = "Tracker Actions"},
-        {"map", "Show on map", icon = "waypoint"},
-        {"focus", "Toggle quest focus", icon = "focus"},
-        {"hide", "Hide quest", icon = "conceal"},
+        {"objectives", "Toggle objectives", "Shift-LeftButton", icon = "watch", group = "Tracker Actions"},
+        {"map", "Show on map", "MiddleButton", icon = "waypoint"},
+        {"focus", "Toggle quest focus", "Shift-MiddleButton", icon = "focus"},
+        {"hide", "Hide quest", "Shift-RightButton", icon = "conceal"},
     }},
     headers = {title = "Tracker Headers", icon = "tools", settingsKey = "trackerHeaderMouseBindings", actions = {
         {"toggle", "Expand / collapse", "LeftButton", icon = "watch"},
@@ -350,7 +350,15 @@ end
 function mouse.GetActionBinding(scope, action)
     local bindings = GetJournalSettings()[scope.settingsKey]
     local value = type(bindings) == "table" and bindings[action[1]]
-    return value and mouse.labels[value] and value or action[3] or "none"
+    if value and mouse.labels[value] then return value end
+    local default = action[3]
+    -- An existing custom binding takes precedence over a newly introduced default.
+    if default and type(bindings) == "table" then
+        for _, other in ipairs(scope.actions) do
+            if bindings[other[1]] == default then return "none" end
+        end
+    end
+    return default or "none"
 end
 
 function mouse.FindBoundAction(scope, binding)
@@ -1225,7 +1233,7 @@ local function OpenDungeonCatalogue(skipAuto)
     OpenDetails({text = journalTitles.dungeons}, {
         dungeons = dungeons, filterDungeonList = true, focus = "dungeon:" .. first.id, scroll = 0,
     })
-    if not skipAuto and GetJournalSettings().autoSelectDungeon then details:OpenCurrentDungeon() end
+    if not skipAuto and GetSettingValue("autoSelectDungeon") then details:OpenCurrentDungeon() end
 end
 
 local function UpdateTrackerHighlight(reveal)
@@ -1382,7 +1390,8 @@ GetSettingValue = function(key)
     if key == "skipObjectives" and not addon.ApplyObjectiveFilter then return end
     if key == "showQuestObjectNameplates" and not addon.RefreshQuestObjectNameplate then return end
     if xpDefaultsOn[key] or key == "trackCurrentDungeonQuests" or key == "showDungeonRun"
-        or key == "showQuestObjectNameplates" then
+        or key == "showQuestObjectNameplates" or key == "autoFocusOnProgress" or key == "autoCollapseCompletedQuests"
+        or key == "autoSelectDungeon" or key == "skipObjectives" then
         return GetJournalSettings()[key] ~= false
     end
     return GetJournalSettings()[key] == true
@@ -1455,7 +1464,7 @@ local function ScheduleAutoFocus()
         if InCombatLockdown() then return end
         local candidates = pendingAutoFocus
         pendingAutoFocus = nil
-        if not candidates or not GetJournalSettings().autoFocusOnProgress then return end
+        if not candidates or not GetSettingValue("autoFocusOnProgress") then return end
 
         local current = GetDisplayedFocusId()
         for _, id in ipairs(candidates) do
@@ -1490,7 +1499,7 @@ end
 
 if canAutoFocus then
     hooksecurefunc(questCache, "CheckForChanges", function()
-        if GetJournalSettings().autoFocusOnProgress then ScanQuestProgress() end
+        if GetSettingValue("autoFocusOnProgress") then ScanQuestProgress() end
     end)
     if questCache.RemoveQuest then
         hooksecurefunc(questCache, "RemoveQuest", function(id)
@@ -2952,7 +2961,7 @@ ApplyTrackerSetting = function(command, report)
             print("Console Quest: Auto-focus on progress requires a compatible Questie version.")
             return true
         end
-        settings.autoFocusOnProgress = not settings.autoFocusOnProgress
+        settings.autoFocusOnProgress = not GetSettingValue("autoFocusOnProgress")
         pendingAutoFocus = nil
         if settings.autoFocusOnProgress then
             ScanQuestProgress(true)
@@ -2961,11 +2970,11 @@ ApplyTrackerSetting = function(command, report)
         end
         message = "Auto-focus on progress " .. (settings.autoFocusOnProgress and "enabled." or "disabled.")
     elseif command == "autocollapse" then
-        settings.autoCollapseCompletedQuests = not settings.autoCollapseCompletedQuests
+        settings.autoCollapseCompletedQuests = not GetSettingValue("autoCollapseCompletedQuests")
         field:QueueRefresh()
         message = "Auto-collapse completed quests " .. (settings.autoCollapseCompletedQuests and "enabled." or "disabled.")
     elseif command == "autodungeon" then
-        settings.autoSelectDungeon = not settings.autoSelectDungeon
+        settings.autoSelectDungeon = not GetSettingValue("autoSelectDungeon")
         if details:IsShown() and details.dungeons then
             if settings.autoSelectDungeon then details:OpenCurrentDungeon() end
             details:UpdateKeyHint()
@@ -2986,7 +2995,7 @@ ApplyTrackerSetting = function(command, report)
         message = "Hide completed dungeon quests " .. (settings.hideCompletedDungeonQuests and "enabled." or "disabled.")
     elseif command == "skipobjectives" then
         if not addon.ApplyObjectiveFilter then return true end
-        settings.skipObjectives = settings.skipObjectives ~= true
+        settings.skipObjectives = not GetSettingValue("skipObjectives")
         addon.ApplyObjectiveFilter()
         message = "Skip Questie objectives " .. (settings.skipObjectives and "enabled." or "disabled.")
     elseif command == "objectplates" then

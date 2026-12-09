@@ -35,7 +35,10 @@ end
 
 local positions = {"TOPRIGHT", "TOPLEFT", "BOTTOMLEFT", "BOTTOMRIGHT"}
 local positionNames = {TOPRIGHT = "Top right", TOPLEFT = "Top left", BOTTOMLEFT = "Bottom left", BOTTOMRIGHT = "Bottom right"}
-local defaults = {width = 375, height = 470, font = 14, backgroundOpacity = 96, position = "TOPRIGHT", sort = "byZone"}
+local defaults = {
+    width = 345, height = 720, headerFont = 14, categoryHeadingFont = 13, questNameFont = 12, objectiveFont = 11,
+    backgroundOpacity = 96, position = "TOPRIGHT", sort = "byZone",
+}
 local cornerMargin = 8
 local offsetStep = 8
 local fontRange = {8, 24, 1}
@@ -113,10 +116,9 @@ local function GetNumericLayoutSetting(key)
     end
     if type(value) ~= "number" then
         local offset = legacyFontOffsets[key]
-        if not offset then return defaults[key] end
+        if not offset or type(layout.font) ~= "number" then return defaults[key] end
         -- Preserve the old title and body sizes until each size is adjusted separately.
-        local legacy = type(layout.font) == "number" and layout.font or defaults.font
-        legacy = math.max(12, math.min(22, math.floor(legacy + 0.5)))
+        local legacy = math.max(12, math.min(22, math.floor(layout.font + 0.5)))
         value = legacy + offset
         if key == "objectiveFont" then value = math.max(11, value) end
     end
@@ -539,7 +541,7 @@ end
 
 local function BuildQuests(sort)
     local watched = {}
-    local autoCollapse = QuestieControllerDetailsSettings.autoCollapseCompletedQuests == true
+    local autoCollapse = QuestieControllerDetailsSettings.autoCollapseCompletedQuests ~= false
     local timedQuests
     if autoCollapse and questLog.GetQuestTimers then
         timedQuests = {}

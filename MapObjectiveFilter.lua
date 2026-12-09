@@ -61,7 +61,7 @@ function addon.ApplyObjectiveFilter()
     end
     refreshPending = nil
     local settings = QuestieControllerDetailsSettings
-    skipObjectives = type(settings) == "table" and settings.skipObjectives == true
+    skipObjectives = type(settings) ~= "table" or settings.skipObjectives ~= false
     if skipObjectives then
         -- Recheck the live pool after combat since Questie can recycle the wrappers.
         for pin in pairs(ignoredPins) do

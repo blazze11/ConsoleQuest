@@ -13,6 +13,7 @@ function readouts.Mode(key)
     for i, value in ipairs(modes[key]) do
         if value == saved then return value, i end
     end
+    if key == "mapZoneText" then return "On", 2 end
     return "Auto", 1
 end
 
