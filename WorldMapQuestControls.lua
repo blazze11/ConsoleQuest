@@ -320,9 +320,27 @@ local function GetPanPosition()
     return OpenMapAPI.GetView()
 end
 
+-- Only Zephras Isle uses a movable reticle. Its aim stays in island coordinates
+-- even when the native canvas cannot scroll any farther.
+local function GetReticlePosition()
+    if stickCamera and stickCamera.aimX then return stickCamera.aimX, stickCamera.aimY, stickCamera.zoom end
+    return GetPanPosition()
+end
+
+local function PositionIslandReticle(camera)
+    local sc = map.ScrollContainer
+    local scale = camera.zoom * sc:GetEffectiveScale() / panCrosshair:GetEffectiveScale()
+    local dx = (camera.aimX - camera.x) * sc.Child:GetWidth() * scale
+    local dy = (camera.y - camera.aimY) * sc.Child:GetHeight() * scale
+    if dx ~= camera.offsetX or dy ~= camera.offsetY then
+        panCrosshair:SetPoint("CENTER", sc, "CENTER", dx, dy)
+        camera.offsetX, camera.offsetY = dx, dy
+    end
+end
+
 local panZoneInfo
 local function UpdatePanMapInfo(view)
-    local worldX, worldY = GetPanPosition()
+    local worldX, worldY = GetReticlePosition()
     worldX, worldY = IsMapValue(worldX, "number") and worldX or nil, IsMapValue(worldY, "number") and worldY or nil
     local now = GetTime()
     if not panZoneInfo or panZoneInfo.view ~= view or panZoneInfo.worldX ~= worldX or panZoneInfo.worldY ~= worldY
@@ -592,7 +610,7 @@ end
 local function GetPanMarkerAction(view)
     local api = view == awayView and awayView or OpenMapAPI
     if not (view and api.MapAt and api.MapFromWorld) then return end
-    local worldX, worldY, zoom = GetPanPosition()
+    local worldX, worldY, zoom = GetReticlePosition()
     if not (worldX and worldY) then return end
     local marker = addon.GetQuestWaypoint()
     if marker and IsPanMarkerUnderReticle(view, worldX, worldY, zoom, marker) then return marker, true end
@@ -684,7 +702,14 @@ local function CenterPanOnNode(view, node, instant)
     panStickX, panStickY, zoomTilt, zoomLimit = nil, nil, 0, nil
     if instant or stickCamera then
         view.ShowNow(targetWorldX, targetWorldY, zoom)
-        if stickCamera then stickCamera.x, stickCamera.y, stickCamera.zoom = view.ViewNow() end
+        if stickCamera then
+            stickCamera.x, stickCamera.y, stickCamera.zoom = view.ViewNow()
+            if stickCamera.aimX then
+                stickCamera.aimX = math.max(0, math.min(1, targetWorldX))
+                stickCamera.aimY = math.max(0, math.min(1, targetWorldY))
+                PositionIslandReticle(stickCamera)
+            end
+        end
         panStartedMoving = true
     else
         BeginPanMovement(view, worldX, worldY, zoom)
@@ -716,6 +741,7 @@ local function StopMapPan(restoreCursor)
         and panTargetNode
     if panDestinationQuest then addon.CancelCenteredQuestPin() end
     panDestinationQuest = nil
+    if stickCamera and stickCamera.aimX then panCrosshair:SetPoint("CENTER", map.ScrollContainer, "CENTER", 0, 0) end
     padPan, stickCamera = nil, nil
     panZoneInfo = nil
     SetPanControlsEnabled(false)
@@ -775,6 +801,7 @@ local function CenterPanOnPlayer(view)
     local _, _, zoom = GetPanPosition()
     if not (IsMapValue(worldX, "number") and IsMapValue(worldY, "number") and IsMapValue(zoom, "number")) then return end
     view.ShowNow(worldX, worldY, zoom)
+    if stickCamera and stickCamera.aimX then stickCamera.aimX, stickCamera.aimY = worldX, worldY end
     panStartedMoving = true
 end
 
@@ -813,6 +840,7 @@ local function StartMapPan(useStartMode)
         if not (x and y and zoom) then return end
         stickCamera = {x = x, y = y, zoom = zoom, display = display, mapID = map:GetMapID()}
         if display == "pad" then padPan = stickCamera end
+        if display == "away" and stickCamera.mapID == 2521 then stickCamera.aimX, stickCamera.aimY = x, y end
     elseif view.db and view.db.autoSwitch == true then
         -- Keep the host map and quest list stable until panning stops.
         panSettings = view.db
@@ -837,7 +865,10 @@ local function StartMapPan(useStartMode)
     elseif selectedPin then
         CenterPanOnNode(view, selectedPin, true)
     end
-    if stickCamera then stickCamera.x, stickCamera.y, stickCamera.zoom = view.ViewNow() end
+    if stickCamera then
+        stickCamera.x, stickCamera.y, stickCamera.zoom = view.ViewNow()
+        if stickCamera.aimX then PositionIslandReticle(stickCamera) end
+    end
     UpdatePanMapInfo(view)
     UpdatePanPreview()
     return true
@@ -994,14 +1025,53 @@ local function ZoomPanView(view, worldX, worldY, zoom, elapsed)
     return newWorldX, newWorldY, newZoom
 end
 
+local function MoveIslandReticle(camera, elapsed)
+    local sc = map.ScrollContainer
+    local dt = math.min(elapsed, 0.05)
+    local zoom = math.max(sc:GetScaleForMinZoom(), math.min(sc:GetScaleForMaxZoom(),
+        camera.zoom * math.exp(zoomTilt * zoomRate * dt)))
+    -- Keep the aimed point under the diamond while zooming.
+    local x = camera.x + (camera.aimX - camera.x) * (1 - camera.zoom / zoom)
+    local y = camera.y + (camera.aimY - camera.y) * (1 - camera.zoom / zoom)
+    local hw, hh = awayView.ViewHalfExtents(zoom)
+    local sx, sy = panStickX or 0, panStickY or 0
+    if sx ~= 0 or sy ~= 0 then
+        -- Equal screen speed on both axes, with extra precision at light deflection.
+        local speed = sc:GetHeight() * 0.85 * dt * (0.35 + 0.65 * math.min(1, math.sqrt(sx * sx + sy * sy)))
+        camera.aimX = math.max(0, math.min(1, camera.aimX + sx * speed / (zoom * sc.Child:GetWidth())))
+        camera.aimY = math.max(0, math.min(1, camera.aimY - sy * speed / (zoom * sc.Child:GetHeight())))
+        -- The camera follows in the outer 12.5% of the viewport, while pushing outward.
+        if sx > 0 then x = math.max(x, camera.aimX - 0.75 * hw)
+        elseif sx < 0 then x = math.min(x, camera.aimX + 0.75 * hw) end
+        if sy < 0 then y = math.max(y, camera.aimY - 0.75 * hh)
+        elseif sy > 0 then y = math.min(y, camera.aimY + 0.75 * hh) end
+    end
+    -- If the window shrinks while the stick is at rest, keep the same map point visible.
+    x = math.max(camera.aimX - hw, math.min(camera.aimX + hw, x))
+    y = math.max(camera.aimY - hh, math.min(camera.aimY + hh, y))
+    local currentX, currentY, currentZoom = awayView.ViewNow()
+    if zoom == currentZoom and sc.scrollXExtentsMin and sc.scrollYExtentsMin then
+        x = math.max(sc.scrollXExtentsMin, math.min(sc.scrollXExtentsMax, x))
+        y = math.max(sc.scrollYExtentsMin, math.min(sc.scrollYExtentsMax, y))
+    end
+    if x ~= currentX or y ~= currentY or zoom ~= currentZoom then awayView.ShowNow(x, y, zoom) end
+    camera.x, camera.y, camera.zoom = awayView.ViewNow()
+    PositionIslandReticle(camera)
+end
+
 panInput:SetScript("OnUpdate", function(_, elapsed)
     if panQuestPanel then return end
     local view = GetPanView()
     if not view or GetOpenMenu() or GetCurrentKeyBoardFocus() then
         return StopMapPan(false)
     end
-    UpdatePanPreview()
     if stickCamera then ReadPadViewSticks() end
+    if stickCamera and stickCamera.aimX then
+        MoveIslandReticle(stickCamera, elapsed)
+        UpdatePanPreview()
+        return
+    end
+    UpdatePanPreview()
     local moving = panStickX and (panStickX ~= 0 or panStickY ~= 0)
     if stickCamera then
         -- The underlying map also polls the native sticks. Keep the reticle's center and zoom
@@ -1502,7 +1572,7 @@ UpdatePanPreview = function(force)
     if not force and nextPanPreview and now < nextPanPreview then return end
     nextPanPreview = now + 0.18
     local scroll = map.ScrollContainer
-    local worldX, worldY, zoom = GetPanPosition()
+    local worldX, worldY, zoom = GetReticlePosition()
     local mapId = map:GetMapID()
     local viewportLeft, viewportBottom, width, height
     if scroll then viewportLeft, viewportBottom, width, height = scroll:GetRect() end
@@ -1518,7 +1588,14 @@ UpdatePanPreview = function(force)
     -- Pool changes from other addons can happen even when the view does not move.
     lastPanScan = {retryAt = now + 0.8, scroll = scroll, mapId = mapId, worldX = worldX, worldY = worldY, zoom = zoom,
         viewportLeft = viewportLeft, viewportBottom = viewportBottom, width = width, height = height, quest = panDestinationQuest}
-    local candidates = scroll and GetMapCandidates(scroll, nil, nil, nil, panDestinationQuest, true)
+    local targetX, targetY
+    if stickCamera and stickCamera.aimX then
+        local x, y = panCrosshair:GetCenter()
+        if not (x and y) then return end
+        local scale = panCrosshair:GetEffectiveScale()
+        targetX, targetY = x * scale, y * scale
+    end
+    local candidates = scroll and GetMapCandidates(scroll, targetX, targetY, nil, panDestinationQuest, true)
     local candidate = candidates and candidates[1]
     local node = candidate and candidate.node
     local changed = panTargetNode ~= node
@@ -1739,7 +1816,7 @@ local function UpdatePanHints(view)
     local dungeon = not id and addon.IsQuestieReady() and GetPinDungeons(panTargetNode)
     local hasTarget = panTargetNode ~= nil
     SetMapPrompts({
-        {"PADLSTICKAXIS", "Left stick", "Pan"},
+        {"PADLSTICKAXIS", "Left stick", stickCamera and stickCamera.aimX and "Move reticle" or "Pan"},
         {"PADRSTICKAXIS", "Right stick", "Zoom"},
         {panMarkerKey, "L3", markerLabel, reserve = "Remove marker", disabled = not point},
         {panKey, "R3", "Exit pan"},
