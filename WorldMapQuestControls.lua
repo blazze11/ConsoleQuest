@@ -211,33 +211,17 @@ local function CreateCoordinatePill(parent, role)
     return pill
 end
 
--- NeedRoll's map button spans x=10..36. Keep an eight-unit gap after its hit area.
+-- Leave the map's side controls clear when centering readouts and notices.
 local coordinateCanvas, coordinateInset, coordinateGap = map.ScrollContainer or map, 44, 5
 local playerCoordinates = CreateCoordinatePill(map, "MapPlayerCoordinates")
 playerCoordinates:SetFrameStrata("FULLSCREEN_DIALOG")
-playerCoordinates:SetPoint("BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", coordinateInset, 11)
 playerCoordinates:Hide()
 
 local diamondCoordinates = CreateCoordinatePill(panInput, "MapCursorCoordinates")
 diamondCoordinates:SetFrameStrata("FULLSCREEN_DIALOG")
 
-local coordinateBottom = 11
-local function AnchorDiamond()
-    local besidePlayer = playerCoordinates:IsShown()
-    if diamondCoordinates.besidePlayer == besidePlayer and diamondCoordinates.bottom == coordinateBottom then return end
-    diamondCoordinates.besidePlayer, diamondCoordinates.bottom = besidePlayer, coordinateBottom
-    diamondCoordinates:ClearAllPoints()
-    if besidePlayer then
-        diamondCoordinates:SetPoint("LEFT", playerCoordinates, "RIGHT", coordinateGap, 0)
-    else
-        diamondCoordinates:SetPoint("BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", coordinateInset, coordinateBottom)
-    end
-end
-AnchorDiamond()
-
 local panZoneLabel = addon.CreateFrame("Frame", "MapZoneBanner", map, "BackdropTemplate")
 panZoneLabel:SetFrameStrata("FULLSCREEN_DIALOG")
-panZoneLabel:SetPoint("TOP", map.ScrollContainer or map, "TOP", 0, -8)
 panZoneLabel:SetSize(320, 34)
 addon.StyleQuestPanel(panZoneLabel, 18)
 local panZoneName = panZoneLabel:CreateFontString(nil, "OVERLAY", GameFontNormalHuge and "GameFontNormalHuge" or "GameFontNormalLarge")
@@ -247,6 +231,7 @@ panZoneName:SetWordWrap(false)
 panZoneName:SetTextColor(unpack(colors.heading))
 local panQuestSummary = panZoneLabel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 panQuestSummary:SetPoint("TOP", panZoneName, "BOTTOM", 0, -4)
+panQuestSummary:SetWidth(298)
 panZoneLabel:Hide()
 panZoneLabel:SetScript("OnHide", function() readouts.SuppressZoneHover(map, false) end)
 
@@ -271,16 +256,10 @@ local function GetPanPlayerPosition()
     end
 end
 
-local function WriteCoordinates(pill, label, mapX, mapY, maxWidth)
-    if pill.label:GetText() ~= label or pill.maxWidth ~= maxWidth then
-        pill.maxWidth = maxWidth
+local function WriteCoordinates(pill, label, mapX, mapY)
+    if pill.label:GetText() ~= label then
         pill.label:SetText(label)
-        local width = math.ceil(pill.label:GetUnboundedStringWidth()) + 102
-        if maxWidth then
-            width = math.min(width, maxWidth)
-            pill.label:SetWidth(math.max(1, width - 102))
-        end
-        pill:SetWidth(width)
+        pill:SetWidth(math.ceil(pill.label:GetUnboundedStringWidth()) + 102)
     end
     local values = "--"
     if IsNormalizedMapPoint(mapX, mapY) then
@@ -337,10 +316,7 @@ local function UpdatePanMapInfo(view)
         panZoneInfo.view, panZoneInfo.worldX, panZoneInfo.worldY = view, worldX, worldY
         panZoneInfo.retryAt = now + 0.8
     end
-    AnchorDiamond()
-    local room = coordinateCanvas:GetWidth() - 2 * coordinateInset
-    if playerCoordinates:IsShown() then room = room - playerCoordinates:GetWidth() - coordinateGap end
-    WriteCoordinates(diamondCoordinates, "Cursor", panZoneInfo.mapX, panZoneInfo.mapY, math.max(1, room))
+    WriteCoordinates(diamondCoordinates, "Cursor", panZoneInfo.mapX, panZoneInfo.mapY)
     ShowZone(panZoneInfo.title, panZoneInfo.mapID)
 end
 
@@ -1686,9 +1662,7 @@ local function UpdatePlayerReadout()
     if mode ~= "Off" then playerID, x, y = GetPanPlayerPosition() end
     local visible = mode == "Always" or (mode == "Auto" and playerID and not readouts.OtherPlayerCoords(map))
     if visible then
-        local room = coordinateCanvas:GetWidth() - 2 * coordinateInset
-        if panInput:IsShown() then room = (room - coordinateGap) / 2 end
-        WriteCoordinates(playerCoordinates, PLAYER or "Player", x, y, math.max(1, math.floor(room)))
+        WriteCoordinates(playerCoordinates, PLAYER or "Player", x, y)
     end
     playerCoordinates:SetShown(not not visible)
 end
@@ -1703,7 +1677,7 @@ local mapPromptSignature
 local mapDragging = false
 -- OpenMap can place its quest list beside or over the canvas. Compare frame
 -- edges in the banner's units so differing effective scales don't shift it.
-local function BannerSpace(preferredWidth)
+local function VisibleCanvasWidth()
     local scale = hint:GetEffectiveScale()
     local canvasScale = coordinateCanvas:GetEffectiveScale()
     local edge = coordinateCanvas:GetWidth() * canvasScale / scale
@@ -1715,36 +1689,54 @@ local function BannerSpace(preferredWidth)
             if boundary > 0 then edge = math.min(edge, boundary) end
         end
     end
-    local right = edge - coordinateInset
-    local left = coordinateInset
-    if playerCoordinates:IsShown() then left = left + playerCoordinates:GetWidth() + coordinateGap end
-    if panInput:IsShown() then left = left + diamondCoordinates:GetWidth() + coordinateGap end
-    local stack = right - left < preferredWidth
-    if stack then left = coordinateInset end
-    return math.max(1, math.floor(right - left)), left, edge, stack
+    return edge
 end
 
-local function SetCoordinateBottom(y)
-    if coordinateBottom == y then return end
-    coordinateBottom = y
-    playerCoordinates:ClearAllPoints()
-    playerCoordinates:SetPoint("BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", coordinateInset, y)
-    AnchorDiamond()
+local function AnchorHeader(frame, point, relative, to, x, y)
+    local p, r, a, dx, dy = frame:GetPoint(1)
+    if p == point and r == relative and a == to and dx == x and dy == y then return end
+    frame:ClearAllPoints()
+    frame:SetPoint(point, relative, to, x, y)
 end
 
-local function DockBanner(left, edge, stack)
-    local w = hint:GetWidth()
-    local x = math.max(left, math.min((edge - w) / 2, edge - coordinateInset - w))
-    if hint.dockX ~= x then
-        hint.dockX = x
-        hint:ClearAllPoints()
-        hint:SetPoint("BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", x, 0)
+local function LayoutMapHeader()
+    local edge = VisibleCanvasWidth()
+    local room = math.max(1, edge - 2 * coordinateInset)
+    local width = math.min(320, room)
+    if panZoneLabel:GetWidth() ~= width then
+        panZoneLabel:SetWidth(width)
+        panZoneName:SetWidth(math.max(1, width - 22))
+        panQuestSummary:SetWidth(math.max(1, width - 22))
     end
-    SetCoordinateBottom(stack and (hint:GetHeight() + coordinateGap) or 11)
+    AnchorHeader(panZoneLabel, "TOP", coordinateCanvas, "TOPLEFT", edge / 2, -8)
+    local zone = panZoneLabel:IsShown()
+    local player = playerCoordinates:IsShown() and playerCoordinates:GetWidth() or 0
+    local cursor = panInput:IsShown() and diamondCoordinates:GetWidth() or 0
+    local gap = coordinateGap
+    local beside = zone and (width + 2 * (gap + math.max(player, cursor)) <= room)
+    local total = player + cursor + (player > 0 and cursor > 0 and gap or 0)
+    local scale = math.min(1, room / math.max(1, total))
+    local y = zone and -(8 + panZoneLabel:GetHeight() + gap) or -8
+    if panZoneLabel.coordinateScale ~= scale then
+        playerCoordinates:SetScale(scale)
+        diamondCoordinates:SetScale(scale)
+        panZoneLabel.coordinateScale = scale
+    end
+    if beside then
+        AnchorHeader(playerCoordinates, "RIGHT", panZoneLabel, "LEFT", -gap, 0)
+        AnchorHeader(diamondCoordinates, "LEFT", panZoneLabel, "RIGHT", gap, 0)
+    else
+        local x = (edge / scale - total) / 2
+        AnchorHeader(playerCoordinates, "TOPLEFT", coordinateCanvas, "TOPLEFT", x, y / scale)
+        AnchorHeader(diamondCoordinates, "TOPLEFT", coordinateCanvas, "TOPLEFT",
+            x + (player > 0 and player + gap or 0), y / scale)
+    end
+    panZoneLabel.headerDepth = (beside or total == 0) and (zone and panZoneLabel:GetHeight() + 8 or 0)
+        or -y + playerCoordinates:GetHeight() * scale
 end
+
 hint:SetFrameStrata("DIALOG")
 hint:SetFrameLevel(map:GetFrameLevel() + 5)
-hint:SetScript("OnHide", function() SetCoordinateBottom(11) end)
 
 hooksecurefunc(map, "StartMoving", function() mapDragging = true end)
 hooksecurefunc(map, "StopMovingOrSizing", function() mapDragging = false end)
@@ -1755,9 +1747,9 @@ local function SetMapPrompts(prompts)
     local toggle = {"PADDDOWN", "Down", hidden and "Show legend" or "Hide legend", last = true}
     if not panInput:IsShown() then toggle.glyph = hidden and "+" or "−" end
     prompts[#prompts + 1] = toggle
-    local _, _, edge = BannerSpace(0)
+    local edge = VisibleCanvasWidth()
     local canvasHeight = coordinateCanvas:GetHeight() * coordinateCanvas:GetEffectiveScale() / hint:GetEffectiveScale()
-    local top = panZoneLabel:IsShown() and panZoneLabel:GetHeight() + 10 or 6
+    local top = (panZoneLabel.headerDepth or 0) + 6
     local listBottom = 40
     local heightLimit = math.max(1, canvasHeight - top - listBottom)
     local fields = {edge, heightLimit, toggle.glyph or "pad"}
@@ -1781,7 +1773,6 @@ local function SetMapPrompts(prompts)
         hint:ClearAllPoints()
         hint:SetPoint("BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", 4, listBottom)
     end
-    SetCoordinateBottom(11)
 end
 
 local function UpdatePanHints(view)
@@ -1940,11 +1931,13 @@ local function UpdateHint()
             end
         end
         ShowZone(title, zoneID)
+        LayoutMapHeader()
     end
     if IsMapValue(mapID, "number") and mapID == 2521 and not addon.GetOpenMapDisplay(OpenMapAPI) then
         SetMapCursorBindings(nil)
         local natural = math.ceil(islandNotice:GetUnboundedStringWidth())
-        local room, left, edge, stack = BannerSpace(natural + 28)
+        local edge = VisibleCanvasWidth()
+        local room = math.max(1, edge - 2 * coordinateInset)
         local width = math.max(1, math.min(natural, room - 28))
         if not islandNotice:IsShown() or islandNotice:GetWidth() ~= width then
             hint.panel:Show()
@@ -1954,7 +1947,12 @@ local function UpdateHint()
             mapPromptSignature = nil
             hint:SetSize(math.min(room, width + 28), math.max(32, islandNotice:GetStringHeight() + 12))
         end
-        DockBanner(left, edge, stack)
+        local x = (edge - hint:GetWidth()) / 2
+        if hint.dockX ~= x then
+            hint.dockX = x
+            hint:ClearAllPoints()
+            hint:SetPoint("BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", x, 0)
+        end
         hint:Show()
         return
     elseif islandNotice:IsShown() then
@@ -1964,6 +1962,7 @@ local function UpdateHint()
     if panInput:IsShown() and view then
         SetMapCursorBindings(nil)
         UpdatePanMapInfo(view)
+        LayoutMapHeader()
         mapFooter:Show()
         UpdatePanHints(view)
         hint:Show()
