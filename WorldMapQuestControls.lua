@@ -174,7 +174,7 @@ local function QuestFocusLabel(focused)
     return focused and "Unfocus" or "Focus"
 end
 
-local panInput = CreateFrame("Frame", nil, map)
+local panInput = addon.CreateFrame("Frame", "MapPanInput", map)
 panInput:SetFrameStrata("DIALOG")
 panInput:Hide()
 
@@ -183,13 +183,13 @@ function addon.IsMapPanning()
 end
 
 local panMedia = "Interface\\AddOns\\" .. addonName .. "\\Media\\"
-local panTarget = CreateFrame("Frame", nil, panInput)
+local panTarget = addon.CreateFrame("Frame", "MapPanTarget", panInput)
 local targetGlow = panTarget:CreateTexture(nil, "BACKGROUND")
 targetGlow:SetAllPoints()
 targetGlow:SetTexture(panMedia .. "PanTargetGlow.tga")
 panTarget:Hide()
 
-local panCrosshair = CreateFrame("Frame", nil, panInput)
+local panCrosshair = addon.CreateFrame("Frame", "MapPanReticle", panInput)
 panCrosshair:SetFrameStrata("FULLSCREEN_DIALOG")
 panCrosshair:SetSize(32, 32)
 panCrosshair:SetPoint("CENTER", map.ScrollContainer or map, "CENTER")
@@ -197,8 +197,8 @@ local reticle = panCrosshair:CreateTexture(nil, "ARTWORK")
 reticle:SetAllPoints()
 reticle:SetTexture(panMedia .. "PanReticle.tga")
 
-local function CreateCoordinatePill(parent)
-    local pill = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+local function CreateCoordinatePill(parent, role)
+    local pill = addon.CreateFrame("Frame", role, parent, "BackdropTemplate")
     pill:SetHeight(24)
     addon.StyleQuestPanel(pill, 12)
     pill.label = pill:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -213,12 +213,12 @@ end
 
 -- NeedRoll's map button spans x=10..36. Keep an eight-unit gap after its hit area.
 local coordinateCanvas, coordinateInset, coordinateGap = map.ScrollContainer or map, 44, 5
-local playerCoordinates = CreateCoordinatePill(map)
+local playerCoordinates = CreateCoordinatePill(map, "MapPlayerCoordinates")
 playerCoordinates:SetFrameStrata("FULLSCREEN_DIALOG")
 playerCoordinates:SetPoint("BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", coordinateInset, 11)
 playerCoordinates:Hide()
 
-local diamondCoordinates = CreateCoordinatePill(panInput)
+local diamondCoordinates = CreateCoordinatePill(panInput, "MapCursorCoordinates")
 diamondCoordinates:SetFrameStrata("FULLSCREEN_DIALOG")
 
 local function AnchorDiamond()
@@ -234,7 +234,7 @@ local function AnchorDiamond()
 end
 AnchorDiamond()
 
-local panZoneLabel = CreateFrame("Frame", nil, map, "BackdropTemplate")
+local panZoneLabel = addon.CreateFrame("Frame", "MapZoneBanner", map, "BackdropTemplate")
 panZoneLabel:SetFrameStrata("FULLSCREEN_DIALOG")
 panZoneLabel:SetPoint("TOP", map.ScrollContainer or map, "TOP", 0, -8)
 panZoneLabel:SetSize(320, 34)
@@ -343,7 +343,7 @@ local function UpdatePanMapInfo(view)
     ShowZone(panZoneInfo.title, panZoneInfo.mapID)
 end
 
-local panShortcut = CreateFrame("Frame", nil, map)
+local panShortcut = addon.CreateFrame("Frame", "MapPanShortcut", map)
 panShortcut:SetFrameStrata("DIALOG")
 panShortcut:Hide()
 local mapBackKey = "PAD2"
@@ -360,7 +360,7 @@ local panShiftTooltipKey = "PADRTRIGGER"
 local panQuestKeys = {[questFocusKey] = true, [questActionsKey] = true, [questDetailsKey] = true}
 local panButtonDown, panEnteredOnPress
 
-local panButton = CreateFrame("Button", nil, map)
+local panButton = addon.CreateFrame("Button", "MapPanButton", map)
 panButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 panButton:SetSize(32, 32)
 panButton:SetFrameStrata("HIGH")
@@ -1316,8 +1316,8 @@ local function HasPanShiftTooltip(node)
     return IsPadQuestieIcon(node) or (parent and parent.pinTemplate == questiePinTemplate and parent.icon == node)
 end
 
-local function CreatePanTooltip(name)
-    local tooltip = CreateFrame("GameTooltip", name, panInput, "GameTooltipTemplate")
+local function CreatePanTooltip(role)
+    local tooltip = addon.CreateFrame("GameTooltip", role, panInput, "GameTooltipTemplate")
     tooltip:SetClampedToScreen(true)
     tooltip:EnableMouse(false)
     tooltip:Hide()
@@ -1325,9 +1325,11 @@ local function CreatePanTooltip(name)
     return tooltip
 end
 
+panQuestieTooltip = CreatePanTooltip("MapPanTooltip")
+panLogTooltip = CreatePanTooltip("MapPanQuestLogTooltip")
+
 local function ShowPanQuestieTooltip(node)
     -- Questie's modifier event rebuilds the shared GameTooltip.
-    panQuestieTooltip = panQuestieTooltip or CreatePanTooltip("QuestieControllerDetailsPanTooltip")
     questieMapTooltip.ShowOnTooltip(node, panQuestieTooltip, nil, IsPadQuestieIcon(node) and {node} or nil)
     if panQuestieTooltip:IsShown() then panQuestieTooltip:SetAnchorType("ANCHOR_RIGHT", 8, 0) end
 end
@@ -1338,7 +1340,6 @@ local function ShowPanQuestLogTooltip(node, id)
     if not IsMapValue(title, "string") or title == "" then return end
     -- Native hover handlers own GameTooltip and may also refresh the quest pins.
     -- Use a separate tooltip so mouse hover cannot move or dismiss this one.
-    panLogTooltip = panLogTooltip or CreatePanTooltip("QuestieControllerDetailsPanQuestLogTooltip")
     panLogTooltip:SetOwner(node, "ANCHOR_RIGHT", 8, 0)
     panLogTooltip:ClearLines()
     local decorated = SetQuestTitleLevelAndDifficultyColor and SetQuestTitleLevelAndDifficultyColor(id, title)
@@ -1654,7 +1655,7 @@ function addon.ShowQuestInMapPan(id, api, worldX, worldY)
     return true
 end
 
-local hint = CreateFrame("Frame", nil, map, "BackdropTemplate")
+local hint = addon.CreateFrame("Frame", "MapCommandBanner", map, "BackdropTemplate")
 hint:EnableMouse(false)
 hint:SetHeight(32)
 addon.StyleQuestPanel(hint, 28)
@@ -2014,7 +2015,7 @@ end)
 if not cursorAPI then return end
 
 -- Own the temporary bindings so ConsolePort's cursor bindings can resume when focus leaves a quest row or pin.
-mapCursorBindings = CreateFrame("Button", "QuestieControllerDetailsMapCursorBindings", UIParent,
+mapCursorBindings = addon.CreateFrame("Button", "MapCursorBindings", UIParent,
     "SecureHandlerStateTemplate")
 mapCursorBindings:Hide()
 mapCursorBindings:RegisterForClicks("AnyUp")

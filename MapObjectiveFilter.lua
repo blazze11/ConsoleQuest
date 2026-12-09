@@ -77,7 +77,7 @@ function addon.ApplyObjectiveFilter()
     end
 end
 
-local loader = CreateFrame("Frame")
+local loader = addon.CreateFrame("Frame", "MapObjectiveFilterEvents")
 loader:RegisterEvent("ADDON_LOADED")
 loader:RegisterEvent("PLAYER_REGEN_DISABLED")
 loader:RegisterEvent("PLAYER_REGEN_ENABLED")

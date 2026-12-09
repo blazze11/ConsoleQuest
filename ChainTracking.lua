@@ -207,7 +207,7 @@ function addon.QueueChainTrackerRefresh()
     end)
 end
 
-local events = CreateFrame("Frame")
+local events = addon.CreateFrame("Frame", "ChainTrackingEvents")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("QUEST_LOG_UPDATE")
 events:RegisterEvent("QUEST_TURNED_IN")

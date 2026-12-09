@@ -483,7 +483,7 @@ function addon.StyleQuestPanel(frame, headerHeight, footerHeight)
 end
 
 function addon.CreateQuestPanelCloseButton(frame, onClick)
-    local button = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
+    local button = addon.CreateFrame("Button", "PanelCloseButton", frame, "UIPanelCloseButton")
     button:SetSize(22, 22)
     button:SetPoint("TOPRIGHT", -3, -2)
     button:SetScript("OnClick", onClick)
@@ -507,7 +507,7 @@ local function CreateBossPortraitBorder(anchor)
     end
 end
 
-local card = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+local card = addon.CreateFrame("Frame", "QuestDetails", UIParent, "BackdropTemplate")
 local detailTop, detailBottom, detailContentWidth = 87, 65, 351
 local dungeonListTop, dungeonListHeight = 49, 500
 local dungeonSummaryTop, dungeonFactsHeight, dungeonFactsSecondRow = 52, 78, 42
@@ -568,7 +568,7 @@ bossRule:SetPoint("TOPRIGHT", -33, -98)
 bossRule:SetHeight(1)
 bossRule:SetColorTexture(0.65, 0.48, 0.26, 0.42)
 
-local dungeonSummary = CreateFrame("Frame", nil, card)
+local dungeonSummary = addon.CreateFrame("Frame", "DungeonSummary", card)
 dungeonSummary:SetPoint("TOPLEFT", 20, -dungeonSummaryTop)
 dungeonSummary:SetSize(detailContentWidth, dungeonFactsHeight)
 dungeonSummary:Hide()
@@ -598,7 +598,7 @@ local dungeonBanner = addon.CreateDungeonArtwork(dungeonSummary, detailContentWi
 dungeonBanner:SetPoint("TOPLEFT", 0, -dungeonFactsHeight - dungeonBannerGap)
 
 addon.CreateQuestPanelCloseButton(card, function() card:Close() end)
-local dragHeader = CreateFrame("Frame", nil, card)
+local dragHeader = addon.CreateFrame("Frame", "QuestDetailsDragHeader", card)
 dragHeader:SetPoint("TOPLEFT", 4, -4)
 dragHeader:SetPoint("TOPRIGHT", -28, -4)
 dragHeader:SetHeight(37)
@@ -686,10 +686,10 @@ end
 
 local function CreateDetailScroll(parent)
     if ScrollUtil and ScrollUtil.InitScrollFrameWithScrollBar then
-        local ok, bar = pcall(CreateFrame, "EventFrame", nil, parent, "MinimalScrollBar")
+        local ok, bar = pcall(addon.CreateFrame, "EventFrame", "QuestDetailsScrollBar", parent, "MinimalScrollBar")
         if ok and bar then
             -- ScrollFrameTemplate adds its own scrollbar on some clients.
-            local frame = CreateFrame("ScrollFrame", nil, parent)
+            local frame = addon.CreateFrame("ScrollFrame", "QuestDetailsScroll", parent)
             bar:SetPoint("TOPLEFT", frame, "TOPRIGHT", 8, -2)
             bar:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", 8, 2)
             if pcall(ScrollUtil.InitScrollFrameWithScrollBar, frame, bar) then
@@ -706,7 +706,7 @@ local function CreateDetailScroll(parent)
             bar:Hide()
         end
     end
-    local frame = CreateFrame("ScrollFrame", nil, parent, "UIPanelScrollFrameTemplate")
+    local frame = addon.CreateFrame("ScrollFrame", "QuestDetailsLegacyScroll", parent, "UIPanelScrollFrameTemplate")
     addon.EnableJournalBack(frame)
     return frame
 end
@@ -715,9 +715,9 @@ local scroll, scrollBar = CreateDetailScroll(card)
 scroll:SetPoint("TOPLEFT", 20, -detailTop)
 scroll:SetPoint("BOTTOMRIGHT", -33, detailBottom)
 local lootScrollSpeed, lootScrollTapDistance = 540, 80
-local lootScroll = CreateFrame("Frame", nil, card)
+local lootScroll = addon.CreateFrame("Frame", "QuestLootScroll", card)
 lootScroll:Hide()
-local content = CreateFrame("Frame", nil, scroll)
+local content = addon.CreateFrame("Frame", "QuestDetailsContent", scroll)
 content:SetSize(detailContentWidth, 1)
 scroll:SetScrollChild(content)
 
@@ -733,11 +733,11 @@ end
 
 local function AddReputationProgress(rowOffset, progress)
     if not reputationBlock then
-        local block = CreateFrame("Frame", nil, content)
+        local block = addon.CreateFrame("Frame", "QuestReputation", content)
         local width, barWidth = detailContentWidth, 160
         block:SetWidth(width)
 
-        local bar = CreateFrame("Frame", nil, block, "ColoredProgressBarTemplate")
+        local bar = addon.CreateFrame("Frame", "QuestReputationBar", block, "ColoredProgressBarTemplate")
         bar:SetPoint("TOPRIGHT")
         bar:SetSize(barWidth, 29)
         block.bar = bar
@@ -888,11 +888,9 @@ local function HideReward()
     end
 end
 
-local rewardTextSourceName = "QuestieControllerDetailsRewardTextSource"
-
 local function RewardTextSource()
     if not rewardTextSource then
-        rewardTextSource = CreateFrame("GameTooltip", rewardTextSourceName, UIParent, "GameTooltipTemplate")
+        rewardTextSource = addon.CreateFrame("GameTooltip", "RewardTextSource", UIParent, "GameTooltipTemplate")
         rewardTextSource:SetAlpha(0)
         rewardTextSource:EnableMouse(false)
     end
@@ -968,6 +966,7 @@ local function InlineItemStats(item, questId, compare)
     local loading = item.slot and item.itemId and not ReadAPIResult(itemInfo, item.itemId)
     if loading then RequestItem(item.itemId) end
     local lines, count, gap = {}, 0, false
+    local rewardTextSourceName = tip:GetName()
     for i = 2, tip:NumLines() do
         local leftSource = _G[rewardTextSourceName .. "TextLeft" .. i]
         local rightSource = _G[rewardTextSourceName .. "TextRight" .. i]
@@ -1000,12 +999,13 @@ local function InlineItemStats(item, questId, compare)
     return table.concat(lines, "\n"), canCompare
 end
 
+-- Make the tooltip available to skins that discover named frames at login.
+rewardTooltip = addon.CreateFrame("GameTooltip", "RewardTooltip", UIParent, "GameTooltipTemplate")
+rewardTooltip:SetClampedToScreen(true)
+rewardTooltip:Hide()
+
 local function ShowReward(row)
     local item = row.reward
-    if not rewardTooltip then
-        rewardTooltip = CreateFrame("GameTooltip", "QuestieControllerDetailsRewardTooltip", UIParent, "GameTooltipTemplate")
-        rewardTooltip:SetClampedToScreen(true)
-    end
     local tip = rewardTooltip
     tip:SetOwner(card, card.alignLeft and "ANCHOR_RIGHT" or "ANCHOR_LEFT")
     local link = SetRewardTooltipItem(tip, item, card.questId)
@@ -1175,7 +1175,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     local trackedChain = rows == trackedChainRows
     local row = rows[index]
     if not row then
-        row = CreateFrame("Button", nil, content)
+        row = addon.CreateFrame("Button", "QuestDetailsRow", content)
         row:SetWidth(detailContentWidth)
         row.text = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
         row.text:SetJustifyH("LEFT")

@@ -145,7 +145,7 @@ local function TrackerDimensions()
     return width, math.max(1, math.min(height, UIParent:GetHeight() - topOffset - cornerMargin)), topOffset
 end
 
-local frame = CreateFrame("Frame", "QuestieFieldJournalTracker", UIParent, "BackdropTemplate")
+local frame = addon.CreateFrame("Frame", "FieldTracker", UIParent, "BackdropTemplate")
 frame:SetClampedToScreen(true)
 frame:SetMovable(true)
 frame:SetFrameStrata("LOW")
@@ -154,9 +154,9 @@ frame:SetBackdrop({
     edgeSize = 14, insets = {left = 3, right = 3, top = 3, bottom = 3},
 })
 frame:Hide()
-local scroll = CreateFrame("ScrollFrame", nil, frame)
+local scroll = addon.CreateFrame("ScrollFrame", "FieldTrackerScroll", frame)
 scroll:EnableMouseWheel(true)
-local content = CreateFrame("Frame", nil, scroll)
+local content = addon.CreateFrame("Frame", "FieldTrackerContent", scroll)
 scroll:SetScrollChild(content)
 
 local function ScrollBy(value)
@@ -183,7 +183,7 @@ end
 
 function field:SetAppearanceOutlineShown(shown)
     if shown and not appearanceOutline then
-        local outline = CreateFrame("Frame", nil, frame)
+        local outline = addon.CreateFrame("Frame", "FieldTrackerOutline", frame)
         outline:SetClampedToScreen(true)
         outline:SetFrameStrata("MEDIUM")
         outline:EnableMouse(false)
@@ -455,7 +455,7 @@ local function SetRowMouseEnabled(row, combat)
 end
 
 local function NewRow(parent)
-    local row = CreateFrame("Button", nil, parent)
+    local row = addon.CreateFrame("Button", "FieldTrackerRow", parent)
     addon.CreateJournalSelection(row)
     row.title = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
     row.title:SetJustifyH("LEFT")
@@ -811,7 +811,7 @@ end
 
 local function DrawRowCount(row, entry, font, size, flags, top, maxWidth)
     if not row.progress then
-        local button = CreateFrame("Button", nil, row)
+        local button = addon.CreateFrame("Button", "FieldTrackerRowProgress", row)
         button:RegisterForClicks("LeftButtonUp")
         button:SetScript("OnClick", function(self)
             field:ToggleCompleted(self:GetParent().entry)
@@ -844,7 +844,7 @@ local function DrawRowCount(row, entry, font, size, flags, top, maxWidth)
 end
 
 local function NewChainStep(row)
-    local line = CreateFrame("Button", nil, row)
+    local line = addon.CreateFrame("Button", "FieldTrackerChainStep", row)
     line:SetScript("OnClick", function(self, button)
         if self.entry.id then
             if field.OnQuestClick then field.OnQuestClick(self.entry, button) end
@@ -1125,7 +1125,7 @@ local function SetRarePortraitBlink(button, active)
 end
 
 local function NewBossPortrait()
-    local button = CreateFrame("Button", nil, content)
+    local button = addon.CreateFrame("Button", "FieldTrackerBossPortrait", content)
     button:SetSize(portraitSize, portraitSize)
     button:RegisterForClicks("LeftButtonUp")
     local maskPath = "Interface\\Masks\\CircleMaskScalable"
@@ -1156,7 +1156,7 @@ local function NewBossPortrait()
     selected:AddMaskTexture(rimMask)
     selected:Hide()
     button.selectionFill = selected
-    local badge = CreateFrame("Frame", nil, button)
+    local badge = addon.CreateFrame("Frame", "FieldTrackerBossBadge", button)
     badge:SetSize(18, 18)
     badge:SetPoint("BOTTOMRIGHT", 0, 0)
     local badgeMask = badge:CreateMaskTexture()
@@ -1252,7 +1252,7 @@ local hiddenTrackerParent
 local function SuppressTracker(tracker)
     if not tracker then return end
     if not hiddenTrackerParent then
-        hiddenTrackerParent = CreateFrame("Frame", nil, UIParent)
+        hiddenTrackerParent = addon.CreateFrame("Frame", "HiddenTrackerHost", UIParent)
         hiddenTrackerParent:SetAllPoints(UIParent)
         hiddenTrackerParent:Hide()
     end
@@ -1436,7 +1436,7 @@ local function RecheckAcceptedQuests()
     end
 end
 
-local events = CreateFrame("Frame")
+local events = addon.CreateFrame("Frame", "FieldTrackerEvents")
 local questDataEvents = {
     PLAYER_ENTERING_WORLD = true,
     QUEST_ACCEPTED = true,

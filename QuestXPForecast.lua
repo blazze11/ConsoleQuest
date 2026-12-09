@@ -57,7 +57,7 @@ end
 
 local function CreateTrack(parent)
     if ColoredProgressBarMixin then
-        local bar = CreateFrame("Frame", nil, parent, "ColoredProgressBarTemplate")
+        local bar = addon.CreateFrame("Frame", "QuestXPBar", parent, "ColoredProgressBarTemplate")
         for _, region in ipairs({bar:GetRegions()}) do
             if bar.FillArea and bar.Mask and region.SetTextureSliceMargins and region.GetAtlas
                 and region:GetAtlas() == "common-stat-bar-BG" then
@@ -69,13 +69,13 @@ local function CreateTrack(parent)
         bar:Hide()
     end
 
-    local bar = CreateFrame("Frame", nil, parent)
+    local bar = addon.CreateFrame("Frame", "QuestXPBar", parent)
     local track = bar:CreateTexture(nil, "BACKGROUND")
     track:SetPoint("LEFT", 5, 0)
     track:SetPoint("RIGHT", -5, 0)
     track:SetHeight(17)
     track:SetColorTexture(0.35, 0.24, 0.13)
-    local area = CreateFrame("Frame", nil, bar)
+    local area = addon.CreateFrame("Frame", "QuestXPFill", bar)
     area:SetPoint("TOPLEFT", 6, 0)
     area:SetPoint("BOTTOMRIGHT", -6, 0)
     local background = bar:CreateTexture(nil, "BACKGROUND", nil, 1)
@@ -201,7 +201,7 @@ local function CreateLegendSwatch(frame, offsetY, color)
 end
 
 local function CreateForecastRow(frame, text, color)
-    local row = CreateFrame("Frame", nil, frame)
+    local row = addon.CreateFrame("Frame", "QuestXPRow", frame)
     row:SetHeight(16)
     CreateLegendSwatch(row, 3, color)
     CreateForecastLabel(row, text, 0, 19)
@@ -231,7 +231,7 @@ local function LoadSession(reloading)
 end
 
 function addon.CreateQuestXPForecast(menu, width, getSettings)
-    local frame = CreateFrame("Frame", nil, menu)
+    local frame = addon.CreateFrame("Frame", "QuestXPForecast", menu)
     frame:SetWidth(width)
     frame:EnableMouse(false)
     frame:Hide()

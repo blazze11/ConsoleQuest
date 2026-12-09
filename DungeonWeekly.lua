@@ -43,7 +43,7 @@ local function OfferedWeekly(event)
     end
 end
 
-local events = CreateFrame("Frame")
+local events = addon.CreateFrame("Frame", "DungeonWeeklyEvents")
 for _, event in ipairs({"GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "QUEST_ACCEPTED", "QUEST_TURNED_IN"}) do
     events:RegisterEvent(event)
 end

@@ -37,7 +37,7 @@ local foreverLoadingScreens = {
 }
 
 function addon.CreateDungeonArtwork(parent, width, height)
-    local frame = CreateFrame("Frame", nil, parent)
+    local frame = addon.CreateFrame("Frame", "DungeonArtwork", parent)
     frame:SetSize(width, height)
     local border = frame:CreateTexture(nil, "BACKGROUND")
     border:SetAllPoints()

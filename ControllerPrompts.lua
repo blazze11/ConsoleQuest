@@ -76,7 +76,7 @@ end
 
 function addon.HookJournalRowHover(row, selectRow)
     if not hoverDriver then
-        hoverDriver = CreateFrame("Frame")
+        hoverDriver = addon.CreateFrame("Frame", "JournalHoverDriver")
         hoverDriver:Hide()
         hoverDriver:SetScript("OnUpdate", UpdateJournalHover)
     end
@@ -215,7 +215,7 @@ end
 -- Centered footers with automatic columns wrap by width. Other layouts start a row
 -- for each family, with bumpers and triggers together when they fit.
 function addon.CreatePromptFooter(parent, inset, divider, activate)
-    local footer = CreateFrame("Frame", nil, parent)
+    local footer = addon.CreateFrame("Frame", "PromptFooter", parent)
     footer:SetPoint("BOTTOMLEFT", inset, bottomPadding)
     footer:SetPoint("BOTTOMRIGHT", -inset, bottomPadding)
     footer:SetHeight(1)
@@ -273,7 +273,7 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
         for i, prompt in ipairs(prompts) do
             local slot = slots[i]
             if not slot then
-                local button = activate and CreateFrame("Button", nil, footer)
+                local button = activate and addon.CreateFrame("Button", "PromptButton", footer)
                 local owner = button or footer
                 slot = {
                     button = button,

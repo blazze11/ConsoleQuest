@@ -3,7 +3,7 @@ local trackerData = QuestieLoader:ImportModule("TrackerData")
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
 
 local activeBatch
-local events = CreateFrame("Frame")
+local events = addon.CreateFrame("Frame", "QuestSharingEvents")
 
 local function InQuestLog(id)
     return trackerData.ContainsQuest(id) or (C_QuestLog and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id))

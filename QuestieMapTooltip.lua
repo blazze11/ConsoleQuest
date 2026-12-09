@@ -53,7 +53,7 @@ local function RefreshFocusedTooltip()
     if pin and ConsolePort:IsCursorNode(pin) then addon.RefreshQuestieMapTooltip(pin) end
 end
 
-local listener = CreateFrame("Frame")
+local listener = addon.CreateFrame("Frame", "MapTooltipEvents")
 listener:RegisterEvent("MODIFIER_STATE_CHANGED")
 listener:SetScript("OnEvent", function(_, _, key)
     if (key == "LSHIFT" or key == "RSHIFT") and CanRefreshFocusedTooltip() then

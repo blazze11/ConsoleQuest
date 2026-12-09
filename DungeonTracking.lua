@@ -175,7 +175,7 @@ function addon.QueueDungeonTracking()
     end)
 end
 
-local events = CreateFrame("Frame")
+local events = addon.CreateFrame("Frame", "DungeonTrackingEvents")
 for _, event in ipairs({"PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS",
     "QUEST_ACCEPTED", "QUEST_LOG_UPDATE", "QUEST_REMOVED", "QUEST_TURNED_IN", "PLAYER_REGEN_ENABLED", "PLAYER_LOGOUT"}) do
     events:RegisterEvent(event)

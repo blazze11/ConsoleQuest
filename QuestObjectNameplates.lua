@@ -120,9 +120,9 @@ local function MatchObjective(objectID)
     return known, matched, title, matchedRecord, count, total
 end
 
-local driver = CreateFrame("Frame")
+local driver = addon.CreateFrame("Frame", "QuestObjectNameplateDriver")
 driver:Hide()
-local label = CreateFrame("Frame", nil, UIParent)
+local label = addon.CreateFrame("Frame", "QuestObjectNameplate", UIParent)
 label:SetFrameStrata("MEDIUM")
 label:EnableMouse(false)
 label:Hide()

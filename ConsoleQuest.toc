@@ -8,6 +8,7 @@
 ## SavedVariables: QuestieControllerDetailsSettings
 ## SavedVariablesPerCharacter: QuestieControllerDetailsTrackedChains, QuestieControllerDetailsDungeonTracker, QuestieControllerDetailsXPSession, QuestieControllerDetailsWeeklyOffer
 
+Frames.lua
 QuestieMapTooltip.lua
 MapObjectiveFilter.lua
 ForeverDungeonQuests.lua

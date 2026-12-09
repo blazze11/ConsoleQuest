@@ -29,7 +29,7 @@ local sorts = {
     {"byProximity", "Nearest"},
 }
 
-local panel = CreateFrame("Frame", nil, UIParent)
+local panel = addon.CreateFrame("Frame", "FieldJournal", UIParent)
 local baseHeight = 112
 local panelWidth = addon.QuestPanelWidth
 panel:SetSize(panelWidth, baseHeight)
@@ -38,7 +38,7 @@ panel:SetClampedToScreen(true)
 panel:SetMovable(true)
 panel:Hide()
 
-local chrome = CreateFrame("Frame", nil, panel, "BackdropTemplate")
+local chrome = addon.CreateFrame("Frame", "FieldJournalChrome", panel, "BackdropTemplate")
 chrome:SetAllPoints()
 local controlsRule = addon.StyleQuestPanel(chrome, 58, 65)
 local controlsFooter = addon.CreateJournalFooter(chrome, 17, controlsRule)
@@ -67,7 +67,7 @@ selection:SetSpacing(3)
 local selectionLineHeight = select(2, GameFontHighlight:GetFont()) + 4
 
 local Render
-local lootPreview = CreateFrame("Frame", nil, chrome)
+local lootPreview = addon.CreateFrame("Frame", "JournalLootPreview", chrome)
 do
     local pageSize, rowHeight, headingHeight, gap = 4, 22, 19, 8
     local width = panelWidth - 2 * headerInset
@@ -92,7 +92,7 @@ do
     lootPreview:EnableMouseWheel(true)
     lootPreview:SetScript("OnMouseWheel", OnLootMouseWheel)
     for i = 1, pageSize do
-        local row = CreateFrame("Frame", nil, lootPreview)
+        local row = addon.CreateFrame("Frame", "JournalLootRow", lootPreview)
         row:SetPoint("TOPLEFT", 0, -headingHeight - (i - 1) * rowHeight)
         row:SetSize(width, rowHeight)
         addon.EnableJournalBack(row)
@@ -195,7 +195,7 @@ do
 end
 
 addon.CreateQuestPanelCloseButton(chrome, function() panel:Hide() end)
-local dragHeader = CreateFrame("Frame", nil, chrome)
+local dragHeader = addon.CreateFrame("Frame", "FieldJournalDragHeader", chrome)
 dragHeader:SetPoint("TOPLEFT", panel, "TOPLEFT", 4, -4)
 dragHeader:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -28, -4)
 dragHeader:SetHeight(40)
@@ -433,7 +433,8 @@ end
 
 do
     local function CreatePanelMenu(title, choices, onChoose, close, backLabel, layout)
-        local menu = CreateFrame("Frame", nil, panel, "BackdropTemplate")
+        local menuRole = "JournalMenu" .. title:gsub("[^%w]", "")
+        local menu = addon.CreateFrame("Frame", menuRole, panel, "BackdropTemplate")
         menu:SetAllPoints()
         menu:Hide()
         local divider = addon.StyleQuestPanel(menu, 54, 41)
@@ -561,7 +562,7 @@ do
         end
 
         for i, choice in ipairs(choices) do
-            local row = CreateFrame("Button", nil, menu)
+            local row = addon.CreateFrame("Button", "JournalMenuRow", menu)
             row.choice = choice
             row:SetSize(panelWidth - 34, rowStep - 4)
             row:RegisterForClicks("LeftButtonUp")
@@ -1985,7 +1986,7 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
     if #options == 0 then return end
     FinishDrag()
     if not questActions then
-        questActions = CreateFrame("Frame", nil, panel, "BackdropTemplate")
+        questActions = addon.CreateFrame("Frame", "QuestActions", panel, "BackdropTemplate")
         questActions:SetPoint("TOPLEFT", panel, "TOPLEFT")
         questActions:SetFrameStrata("DIALOG")
         questActions:SetClampedToScreen(true)
@@ -2050,7 +2051,7 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
     for i, action in ipairs(questActions.options) do
         local row = questActions.rows[i]
         if not row then
-            row = CreateFrame("Button", nil, questActions)
+            row = addon.CreateFrame("Button", "QuestActionRow", questActions)
             row:SetSize(panelWidth - 34, 27)
             row:RegisterForClicks("LeftButtonUp")
             addon.EnableJournalBack(row)

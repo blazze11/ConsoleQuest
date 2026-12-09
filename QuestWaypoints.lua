@@ -232,7 +232,7 @@ function addon.AdjustWaypointProvider(direction)
     return providers[index]
 end
 
-local events = CreateFrame("Frame")
+local events = addon.CreateFrame("Frame", "WaypointEvents")
 if C_Map and C_Map.GetUserWaypoint then events:RegisterEvent("USER_WAYPOINT_UPDATED") end
 if C_SuperTrack and C_SuperTrack.IsSuperTrackingUserWaypoint then events:RegisterEvent("SUPER_TRACKING_CHANGED") end
 events:RegisterEvent("PLAYER_REGEN_ENABLED")

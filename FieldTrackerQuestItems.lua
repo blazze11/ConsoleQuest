@@ -45,7 +45,7 @@ local function UpdateCooldown(icon)
 end
 
 local function CreateItemIcon(row)
-    local icon = CreateFrame("Frame", nil, row)
+    local icon = addon.CreateFrame("Frame", "QuestItemIcon", row)
     icon:SetSize(iconSize, iconSize)
     local border = icon:CreateTexture(nil, "BACKGROUND")
     border:SetAllPoints()
@@ -55,7 +55,7 @@ local function CreateItemIcon(row)
     icon.texture:SetPoint("BOTTOMRIGHT", -1, 1)
     icon.texture:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     addon.SnapJournalTexture(icon.texture)
-    icon.cooldown = CreateFrame("Cooldown", nil, icon, "CooldownFrameTemplate")
+    icon.cooldown = addon.CreateFrame("Cooldown", "QuestItemCooldown", icon, "CooldownFrameTemplate")
     icon.cooldown:SetAllPoints(icon.texture)
     icon.count = icon:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
     icon.count:SetPoint("BOTTOMRIGHT", -1, 1)
@@ -81,13 +81,13 @@ function addon.CreateFieldTrackerQuestItems(tracker, scroll, onMouseWheel)
         if buttons[index] then return buttons[index] end
         if not owner then
             -- The secure buttons never parent or anchor to the scroll frame or its rows.
-            owner = CreateFrame("Frame", nil, UIParent, "SecureHandlerStateTemplate")
+            owner = addon.CreateFrame("Frame", "QuestItemSecureOwner", UIParent, "SecureHandlerStateTemplate")
             owner:SetFrameStrata("LOW")
             owner:Hide()
             owner:SetAttribute("_onstate-combat", [[if newstate == "combat" then self:Hide() end]])
             RegisterStateDriver(owner, "combat", "[combat] combat; nocombat")
         end
-        local button = CreateFrame("Button", nil, owner, "SecureActionButtonTemplate")
+        local button = addon.CreateFrame("Button", "QuestItemButton", owner, "SecureActionButtonTemplate")
         button:RegisterForClicks("LeftButtonDown", "LeftButtonUp")
         button:SetAttribute("type1", "item")
         button:EnableMouse(true)
