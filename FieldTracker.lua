@@ -305,6 +305,7 @@ function field:GetSetting(key)
     end
     if key == "background" then return settings.background == true end
     if key == "border" then return settings.border ~= false end
+    if key == "positionLocked" then return settings.positionLocked ~= false end
     if key == "position" then return positionNames[AnchorCorner(settings)] end
     if key == "offsetX" or key == "offsetY" then return ReadOffset(settings, key) .. " px" end
 end
@@ -337,6 +338,13 @@ function field:ResetPosition()
     settings.x, settings.y, settings.position = nil, nil, nil
     settings.offsetX, settings.offsetY = nil, nil
     self:Refresh()
+end
+
+function field:TogglePositionLock()
+    local settings = GetLayoutSettings()
+    settings.positionLocked = settings.positionLocked == false
+    if settings.positionLocked then FinishDrag() end
+    return settings.positionLocked
 end
 
 function field:ToggleBackground()
@@ -445,7 +453,7 @@ local header = NewRow(frame)
 header:SetPoint("TOPLEFT", 6, -4)
 header:RegisterForDrag("LeftButton")
 header:SetScript("OnDragStart", function()
-    if InCombatLockdown() then return end
+    if InCombatLockdown() or field:GetSetting("positionLocked") then return end
     isDragging = true
     questItems:SetMoving(true)
     frame:StartMoving()

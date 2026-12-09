@@ -685,6 +685,7 @@ do
             FieldSettingChoice("Objectives", "objectiveFont"),
         }},
         {title = "Position", icon = "focus", choices = {
+            {"Lock tracker position", "trackerlock", "positionLocked", icon = "focus"},
             FieldSettingChoice("Anchor corner", "position"),
             FieldSettingChoice("Horizontal offset", "offsetX"),
             FieldSettingChoice("Vertical offset", "offsetY"),
@@ -2839,7 +2840,7 @@ ApplyTrackerSetting = function(command, report)
         and command ~= "autodungeon" and command ~= "hidecompleted"
         and command ~= "trackdungeon" and command ~= "runtracker" and command ~= "skipobjectives" and command ~= "objectplates"
         and command ~= "resume" and command ~= "reset"
-        and command ~= "trackerbackground" and command ~= "trackerborder" then return end
+        and command ~= "trackerbackground" and command ~= "trackerborder" and command ~= "trackerlock" then return end
     if InCombatLockdown() then return true end
     local settings = GetJournalSettings()
     local message
@@ -2851,6 +2852,8 @@ ApplyTrackerSetting = function(command, report)
     elseif command == "trackerbackground" then
         local enabled = field:ToggleBackground()
         message = "Tracker background " .. (enabled and "enabled." or "disabled.")
+    elseif command == "trackerlock" then
+        message = field:TogglePositionLock() and "Tracker position locked." or "Tracker position unlocked."
     elseif command == "trackerborder" then
         local enabled = field:ToggleBorder()
         message = "Tracker border " .. (enabled and "enabled." or "disabled.")
