@@ -1643,7 +1643,7 @@ mapFooter:SetFrameLevel(hint.panel:GetFrameLevel() + 1)
 mapFooter.shadow = mapFooter:CreateTexture(nil, "BACKGROUND")
 mapFooter.shadow:SetTexture(panMedia .. "MapLegendShadow.tga")
 mapFooter.shadow:SetAllPoints(hint)
-mapFooter.shadow:SetAlpha(0.24)
+mapFooter.shadow:SetAlpha(0.50)
 mapFooter.shadow:Hide()
 
 local function UpdatePlayerReadout()
