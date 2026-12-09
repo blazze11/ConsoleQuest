@@ -116,9 +116,26 @@ local function GetNumericLayoutSetting(key)
     return math.max(bounds[1], math.min(bounds[2], math.floor(value + 0.5)))
 end
 
+-- Use UIParent coordinates even when another addon scales or moves the minimap.
+local function DefaultTopOffset(layout, width, height)
+    if AnchorCorner(layout) ~= "TOPRIGHT" or type(layout.offsetY) == "number"
+        or not (Minimap and Minimap:IsVisible()) then return cornerMargin end
+    local left, bottom, mapWidth, mapHeight = Minimap:GetRect()
+    local top, right = UIParent:GetTop(), UIParent:GetRight()
+    if not (left and bottom and mapWidth and mapHeight and top and right) then return cornerMargin end
+    local scale = Minimap:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    local offsetX = type(layout.offsetX) == "number" and layout.offsetX or cornerMargin
+    local trackerRight = right - math.max(0, math.min(offsetX, UIParent:GetWidth() - width))
+    if left * scale >= trackerRight or (left + mapWidth) * scale <= trackerRight - width
+        or (bottom + mapHeight) * scale <= top - cornerMargin - height then return cornerMargin end
+    return math.max(cornerMargin, math.ceil(top - bottom * scale) + cornerMargin)
+end
+
 local function TrackerDimensions()
-    return math.max(1, math.min(GetNumericLayoutSetting("width"), UIParent:GetWidth() - 24)),
-        math.max(1, math.min(GetNumericLayoutSetting("height"), UIParent:GetHeight() - 24))
+    local width = math.max(1, math.min(GetNumericLayoutSetting("width"), UIParent:GetWidth() - 24))
+    local height = math.max(1, math.min(GetNumericLayoutSetting("height"), UIParent:GetHeight() - 24))
+    local topOffset = DefaultTopOffset(GetLayoutSettings(), width, height)
+    return width, math.max(1, math.min(height, UIParent:GetHeight() - topOffset - cornerMargin)), topOffset
 end
 
 local frame = CreateFrame("Frame", "QuestieFieldJournalTracker", UIParent, "BackdropTemplate")
@@ -238,6 +255,10 @@ end
 
 local function ReadOffset(layout, key)
     local value = layout[key]
+    if key == "offsetY" and type(value) ~= "number" then
+        local _, _, topOffset = TrackerDimensions()
+        value = topOffset
+    end
     return LimitOffset(key, type(value) == "number" and value or cornerMargin)
 end
 
@@ -270,6 +291,7 @@ local function FinishDrag()
         settings.offsetY = LimitOffset("offsetY", anchorOffsetY)
     end
     AnchorFrame()
+    field:QueueRefresh()
     questItems:SetMoving(false)
     if field.OnPositionChanged then field.OnPositionChanged() end
 end
@@ -302,10 +324,10 @@ function field:AdjustSetting(key, direction)
         local corner = AnchorCorner(settings)
         for i, point in ipairs(positions) do if point == corner then index = i break end end
         settings.position = positions[(index - 1 + direction) % #positions + 1]
-        AnchorFrame()
+        self:Refresh()
     elseif key == "offsetX" or key == "offsetY" then
         settings[key] = LimitOffset(key, ReadOffset(settings, key) + offsetStep * direction)
-        AnchorFrame()
+        self:Refresh()
     end
     if self.OnPositionChanged then self.OnPositionChanged() end
 end
@@ -314,7 +336,7 @@ function field:ResetPosition()
     local settings = GetLayoutSettings()
     settings.x, settings.y, settings.position = nil, nil, nil
     settings.offsetX, settings.offsetY = nil, nil
-    AnchorFrame()
+    self:Refresh()
 end
 
 function field:ToggleBackground()
