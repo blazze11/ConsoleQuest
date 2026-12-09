@@ -1640,11 +1640,6 @@ hint.panel:SetAllPoints(hint)
 addon.StyleQuestPanel(hint.panel, 28)
 local mapFooter = addon.CreatePromptFooter(hint, 14)
 mapFooter:SetFrameLevel(hint.panel:GetFrameLevel() + 1)
-mapFooter.shadow = mapFooter:CreateTexture(nil, "BACKGROUND")
-mapFooter.shadow:SetTexture(panMedia .. "MapLegendShadow.tga")
-mapFooter.shadow:SetAllPoints(hint)
-mapFooter.shadow:SetAlpha(0.50)
-mapFooter.shadow:Hide()
 
 local function UpdatePlayerReadout()
     local mode = readouts.Mode("playerMapCoords")
@@ -1682,7 +1677,7 @@ local function VisibleCanvasWidth()
     return edge
 end
 
-local function AnchorHeader(frame, point, relative, to, x, y)
+local function AnchorMapFrame(frame, point, relative, to, x, y)
     local p, r, a, dx, dy = frame:GetPoint(1)
     if p == point and r == relative and a == to and dx == x and dy == y then return end
     frame:ClearAllPoints()
@@ -1698,7 +1693,7 @@ local function LayoutMapHeader()
         panZoneName:SetWidth(math.max(1, width - 22))
         panQuestSummary:SetWidth(math.max(1, width - 22))
     end
-    AnchorHeader(panZoneLabel, "TOP", coordinateCanvas, "TOPLEFT", edge / 2, -8)
+    AnchorMapFrame(panZoneLabel, "TOP", coordinateCanvas, "TOPLEFT", edge / 2, -8)
     local zone = panZoneLabel:IsShown()
     local player = playerCoordinates:IsShown() and playerCoordinates:GetWidth() or 0
     local cursor = panInput:IsShown() and diamondCoordinates:GetWidth() or 0
@@ -1713,12 +1708,12 @@ local function LayoutMapHeader()
         panZoneLabel.coordinateScale = scale
     end
     if beside then
-        AnchorHeader(playerCoordinates, "RIGHT", panZoneLabel, "LEFT", -gap, 0)
-        AnchorHeader(diamondCoordinates, "LEFT", panZoneLabel, "RIGHT", gap, 0)
+        AnchorMapFrame(playerCoordinates, "RIGHT", panZoneLabel, "LEFT", -gap, 0)
+        AnchorMapFrame(diamondCoordinates, "LEFT", panZoneLabel, "RIGHT", gap, 0)
     else
         local x = (edge / scale - total) / 2
-        AnchorHeader(playerCoordinates, "TOPLEFT", coordinateCanvas, "TOPLEFT", x, y / scale)
-        AnchorHeader(diamondCoordinates, "TOPLEFT", coordinateCanvas, "TOPLEFT",
+        AnchorMapFrame(playerCoordinates, "TOPLEFT", coordinateCanvas, "TOPLEFT", x, y / scale)
+        AnchorMapFrame(diamondCoordinates, "TOPLEFT", coordinateCanvas, "TOPLEFT",
             x + (player > 0 and player + gap or 0), y / scale)
     end
     panZoneLabel.headerDepth = (beside or total == 0) and (zone and panZoneLabel:GetHeight() + 8 or 0)
@@ -1731,34 +1726,37 @@ hint:SetFrameLevel(map:GetFrameLevel() + 5)
 hooksecurefunc(map, "StartMoving", function() mapDragging = true end)
 hooksecurefunc(map, "StopMovingOrSizing", function() mapDragging = false end)
 
-local function SetMapPrompts(prompts)
-    local framed = readouts.Mode("mapLegendBackground") == "On"
-    hint.panel:SetShown(framed)
-    mapFooter.shadow:SetShown(not framed)
+local function SetMapPrompts(prompts, columns)
+    local scale = hint:GetEffectiveScale()
+    local width = map:GetWidth() * map:GetEffectiveScale() / scale
+    local bottom, screenBottom = map:GetBottom(), UIParent:GetBottom()
+    local room = bottom and screenBottom
+        and (bottom * map:GetEffectiveScale() - screenBottom * UIParent:GetEffectiveScale()) / scale
     local edge = VisibleCanvasWidth()
-    local canvasHeight = coordinateCanvas:GetHeight() * coordinateCanvas:GetEffectiveScale() / hint:GetEffectiveScale()
-    local top = (panZoneLabel.headerDepth or 0) + 6
-    local listBottom = 40
-    local heightLimit = math.max(1, canvasHeight - top - listBottom)
-    local fields = {edge, heightLimit}
+    local canvasHeight = coordinateCanvas:GetHeight() * coordinateCanvas:GetEffectiveScale() / scale
+    local availableHeight = math.max(1, canvasHeight - (panZoneLabel.headerDepth or 0) - 6)
+    local fields = {width, edge, availableHeight, room or "unknown", columns or "auto"}
     for _, prompt in ipairs(prompts) do
         fields[#fields + 1] = table.concat({prompt[1], prompt[2], prompt[3],
             prompt.disabled and "1" or "0", prompt.reserve or ""}, "\031")
     end
     local signature = table.concat(fields, "\030")
-    if signature ~= mapPromptSignature then
-        mapPromptSignature = signature
-        local maxWidth = math.max(1, edge - 2 * coordinateInset)
-        local height, used = mapFooter:SetPrompts(prompts, maxWidth, 1, true, "list")
-        height = height + 7 -- match the bottom padding above the first row
-        local scale = math.min(1, heightLimit / height)
-        mapFooter:SetScale(scale)
-        hint:SetSize(used * scale, height * scale)
-    end
-    if hint.dockX ~= "list" then
-        hint.dockX = "list"
-        hint:ClearAllPoints()
-        hint:SetPoint("BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", 4, listBottom)
+    if signature == mapPromptSignature then return end
+    mapPromptSignature = signature
+    local height = mapFooter:SetPrompts(prompts, width, columns, true) + 7
+    if not room or room >= height + 6 then
+        mapFooter:SetScale(1)
+        hint:SetSize(width, height)
+        AnchorMapFrame(hint, "TOP", map, "BOTTOM", 0, -6)
+    else
+        -- Keep the same grid at the canvas edge, clear of the quest list and corner buttons.
+        local innerWidth = math.max(1, edge - 2 * coordinateInset)
+        local layoutWidth = math.max(innerWidth, math.min(540, width))
+        if layoutWidth ~= width then height = mapFooter:SetPrompts(prompts, layoutWidth, columns, true) + 7 end
+        local fit = math.min(1, innerWidth / layoutWidth, availableHeight / height)
+        mapFooter:SetScale(fit)
+        hint:SetSize(layoutWidth * fit, height * fit)
+        AnchorMapFrame(hint, "BOTTOM", coordinateCanvas, "BOTTOMLEFT", edge / 2, 0)
     end
 end
 
@@ -1771,8 +1769,8 @@ local function UpdatePanHints(view)
     local dungeon = not id and addon.IsQuestieReady() and GetPinDungeons(panTargetNode)
     local hasTarget = panTargetNode ~= nil
     SetMapPrompts({
-        {"PADLSTICKAXIS", "Left stick", "Pan"},
-        {"PADRSTICKAXIS", "Right stick", "Zoom"},
+        {"PADLSTICKAXIS", "LS", "Pan"},
+        {"PADRSTICKAXIS", "RS", "Zoom"},
         {panMarkerKey, "L3", markerLabel, reserve = "Remove marker", disabled = not point},
         {panKey, "R3", "Exit pan"},
         {panClearKey, "LB", clearReady and "Release to clear" or "Hold: clear all pins",
@@ -1787,7 +1785,7 @@ local function UpdatePanHints(view)
         {questFocusKey, "X", QuestFocusLabel(focused), reserve = "Unfocus", disabled = focused == nil},
         {panCenterKey, "Y", "Center pin", disabled = not hasTarget},
         {mapBackKey, "B", "Back"},
-    })
+    }, 4)
 end
 
 local function AddCursorPrompt(prompts, setting, defaultKey, fallback, label)
@@ -1935,11 +1933,7 @@ local function UpdateHint()
             hint:SetSize(math.min(room, width + 28), math.max(32, islandNotice:GetStringHeight() + 12))
         end
         local x = (edge - hint:GetWidth()) / 2
-        if hint.dockX ~= x then
-            hint.dockX = x
-            hint:ClearAllPoints()
-            hint:SetPoint("BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", x, 0)
-        end
+        AnchorMapFrame(hint, "BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", x, 0)
         hint:Show()
         return
     elseif islandNotice:IsShown() then

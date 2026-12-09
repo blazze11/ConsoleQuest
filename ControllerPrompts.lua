@@ -210,17 +210,6 @@ local function MeasureReserve(measure, reserve, size)
     return largest
 end
 
-local function SetLegendTextShadow(text, list)
-    if list then
-        text:SetShadowColor(0, 0, 0, 0.9)
-        text:SetShadowOffset(1.5, -1.5)
-    else
-        local font = text:GetFontObject()
-        text:SetShadowColor(font:GetShadowColor())
-        text:SetShadowOffset(font:GetShadowOffset())
-    end
-end
-
 -- Prompts use {button, fallback, label} with optional disabled and reserve fields.
 -- reserve is an alternative label or list of labels that the slot must be able to fit.
 -- Centered footers with automatic columns wrap by width. Other layouts start a row
@@ -239,7 +228,7 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
     local measure = footer:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     measure:Hide()
 
-    function footer:SetPrompts(prompts, parentWidth, columns, centerRows, fitContent)
+    function footer:SetPrompts(prompts, parentWidth, columns, centerRows)
         local width = math.max(1, (parentWidth or parent:GetWidth()) - 2 * inset)
         local shoulderCount = 0
         for i, prompt in ipairs(prompts) do
@@ -263,16 +252,11 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
             widestLabel = math.max(widestLabel, math.ceil(reserveWidth))
         end
         local naturalWidth = glyphWidth + glyphGap + widestLabel
-        local list = fitContent == "list"
         local fittingColumns = math.floor((width + gap) / (naturalWidth + gap))
         local compactColumns = width >= 2 * (glyphWidth + glyphGap + compactLabelWidth) + gap and 2 or 1
         local columnLimit = centerRows and #prompts or defaultMaxColumns
         local columnCount = columns or math.max(1, math.min(columnLimit, #prompts, math.max(compactColumns, fittingColumns)))
-        if fitContent and columns then
-            local limit = math.floor((width + gap) / (glyphWidth + glyphGap + compactLabelWidth + gap))
-            columnCount = math.max(1, math.min(columnCount, #prompts, limit))
-        end
-        local wrapByWidth = centerRows and (not columns or fitContent)
+        local wrapByWidth = centerRows and not columns
         if wrapByWidth and #prompts > columnCount then
             columnCount = math.ceil(#prompts / math.ceil(#prompts / columnCount))
         end
@@ -323,12 +307,7 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
                     end)
                 end
             end
-            if list or slot.listShadow then
-                SetLegendTextShadow(slot.label, list)
-                SetLegendTextShadow(slot.glyph, list)
-                slot.listShadow = list
-            end
-            local alpha = prompt.disabled and (list and 0.55 or 0.4) or 1
+            local alpha = prompt.disabled and 0.4 or 1
             slot.glyph:SetWidth(glyphWidth)
             slot.glyph:SetText(glyphs[i])
             slot.glyph:SetAlpha(alpha)
@@ -343,14 +322,14 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
             local group = math.floor(prompt.position / 10)
             if group == 3 and shoulderCount <= columnCount then group = 2 end
             if not row or #row == columnCount or (not wrapByWidth and row.group ~= group) then
-                row = {group = group, height = list and 1 or minRowHeight}
+                row = {group = group, height = minRowHeight}
                 rows[#rows + 1] = row
             end
             row[#row + 1] = slot
             widestRow = math.max(widestRow, #row)
             local height = math.max(labelHeight, slot.glyph:GetStringHeight())
             height = math.max(height, MeasureReserve(measure, prompt.reserve, measure.GetStringHeight))
-            row.height = math.max(row.height, math.ceil(height) + (list and 1 or 6))
+            row.height = math.max(row.height, math.ceil(height) + 6)
         end
         for i = #prompts + 1, #slots do
             local slot = slots[i]
@@ -360,7 +339,6 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
             slot.label:Hide()
         end
 
-        if fitContent then width = widestRow * columnWidth + math.max(0, widestRow - 1) * gap end
         local rowOffset = 0
         for _, line in ipairs(rows) do
             local rowCenterY = -rowOffset - line.height / 2
@@ -394,7 +372,6 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
                 end
             end
         end
-        if fitContent then return rowOffset + bottomPadding, width + 2 * inset end
         return rowOffset + bottomPadding
     end
 

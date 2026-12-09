@@ -87,10 +87,6 @@ local descriptions = {
         On = "Show the zone banner while browsing the map and while panning.",
         Off = "Hide the Console Quest zone banner.",
     },
-    ["Legend background"] = {
-        On = "Show a framed background behind the map controls.",
-        Off = "Show the map controls with a soft shadow behind them.",
-    },
     ["Waypoint provider"] = {
         Blizzard = "Place quest waypoints on the Blizzard map.",
         TomTom = "Send quest waypoints to TomTom when it’s available.",
