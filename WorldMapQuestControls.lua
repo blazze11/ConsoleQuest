@@ -197,9 +197,8 @@ local reticle = panCrosshair:CreateTexture(nil, "ARTWORK")
 reticle:SetAllPoints()
 reticle:SetTexture(panMedia .. "PanReticle.tga")
 
-local function CreatePanCoordinatePill()
-    local pill = CreateFrame("Frame", nil, panInput, "BackdropTemplate")
-    pill:SetFrameStrata("FULLSCREEN_DIALOG")
+local function CreateCoordinatePill(parent)
+    local pill = CreateFrame("Frame", nil, parent, "BackdropTemplate")
     pill:SetHeight(24)
     addon.StyleQuestPanel(pill, 12)
     pill.label = pill:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -212,7 +211,8 @@ local function CreatePanCoordinatePill()
     return pill
 end
 
-local diamondCoordinates = CreatePanCoordinatePill()
+local diamondCoordinates = CreateCoordinatePill(panInput)
+diamondCoordinates:SetFrameStrata("FULLSCREEN_DIALOG")
 diamondCoordinates:SetPoint("BOTTOMLEFT", map.ScrollContainer or map, "BOTTOMLEFT", 12, 8)
 
 local panZoneLabel = CreateFrame("Frame", nil, map, "BackdropTemplate")
@@ -250,10 +250,16 @@ local function GetPanPlayerPosition()
     end
 end
 
-local function WritePanCoordinates(pill, label, mapX, mapY)
-    if pill.label:GetText() ~= label then
+local function WriteCoordinates(pill, label, mapX, mapY, maxWidth)
+    if pill.label:GetText() ~= label or pill.maxWidth ~= maxWidth then
+        pill.maxWidth = maxWidth
         pill.label:SetText(label)
-        pill:SetWidth(math.ceil(pill.label:GetStringWidth()) + 102)
+        local width = math.ceil(pill.label:GetUnboundedStringWidth()) + 102
+        if maxWidth then
+            width = math.min(width, maxWidth)
+            pill.label:SetWidth(math.max(1, width - 102))
+        end
+        pill:SetWidth(width)
     end
     local values = "--"
     if IsNormalizedMapPoint(mapX, mapY) then
@@ -309,7 +315,7 @@ local function UpdatePanMapInfo(view)
         panZoneInfo.view, panZoneInfo.worldX, panZoneInfo.worldY = view, worldX, worldY
         panZoneInfo.retryAt = now + 0.8
     end
-    WritePanCoordinates(diamondCoordinates, panZoneInfo.name or "Diamond", panZoneInfo.mapX, panZoneInfo.mapY)
+    WriteCoordinates(diamondCoordinates, panZoneInfo.name or "Diamond", panZoneInfo.mapX, panZoneInfo.mapY)
     ShowZone(panZoneInfo.title, panZoneInfo.fishing)
 end
 
@@ -1630,9 +1636,8 @@ hint:SetHeight(32)
 addon.StyleQuestPanel(hint, 28)
 local promptArea = CreateFrame("Frame", nil, hint)
 local mapFooter = addon.CreatePromptFooter(promptArea, 14)
-local playerText = hint:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-playerText:SetJustifyH("LEFT")
-playerText:Hide()
+local playerCoordinates = CreateCoordinatePill(hint)
+playerCoordinates:Hide()
 local sideInset, playerRow
 
 local function UpdatePlayerReadout(mapID)
@@ -1648,25 +1653,16 @@ local function UpdatePlayerReadout(mapID)
             local info = C_Map.GetMapInfo(playerID)
             if IsMapValue(info, "table") and IsMapValue(info.name, "string") then label = label .. " (" .. info.name .. ")" end
         end
-        -- Reserve a stable width as the numbers change. Narrow maps give the player a separate row.
-        if playerText.label ~= label then
-            playerText.label = label
-            playerText:SetText(label .. "  100.0, 100.0")
-            playerText.reserve = math.ceil(playerText:GetUnboundedStringWidth()) + 4
-        end
-        local value = label .. "  " .. (x and ("%.1f, %.1f"):format(x * 100, y * 100) or "--")
-        if playerText:GetText() ~= value then playerText:SetText(value) end
-        local w = math.max(1, math.min(width - 28, playerText.reserve))
-        playerText:SetWidth(w)
-        side = w + 14
-        if width - 2 * side < 500 then side, row = 0, math.ceil(playerText:GetStringHeight()) + 9 end
+        WriteCoordinates(playerCoordinates, label, x, y, math.max(1, width - 28))
+        side = playerCoordinates:GetWidth() + 14
+        if width - 2 * side < 500 then side, row = 0, playerCoordinates:GetHeight() + 6 end
     end
-    playerText:SetShown(not not visible)
+    playerCoordinates:SetShown(not not visible)
     if side ~= sideInset or row ~= playerRow then
         sideInset, playerRow = side, row
-        playerText:ClearAllPoints()
-        if row > 0 then playerText:SetPoint("TOPLEFT", hint, "TOPLEFT", 14, -5)
-        else playerText:SetPoint("LEFT", hint, "LEFT", 14, 0) end
+        playerCoordinates:ClearAllPoints()
+        if row > 0 then playerCoordinates:SetPoint("TOPLEFT", hint, "TOPLEFT", 14, -4)
+        else playerCoordinates:SetPoint("LEFT", hint, "LEFT", 14, 0) end
         promptArea:ClearAllPoints()
         promptArea:SetPoint("TOPLEFT", hint, "TOPLEFT", side, -row)
         promptArea:SetPoint("BOTTOMRIGHT", hint, "BOTTOMRIGHT", -side, 0)
@@ -1944,12 +1940,12 @@ local function UpdateHint()
     mapFooter:SetShown(#prompts > 0)
     if #prompts > 0 then
         SetMapPrompts(prompts)
-    elseif playerText:IsShown() then
+    elseif playerCoordinates:IsShown() then
         mapPromptSignature = nil
         hint:SetHeight(math.max(32, playerRow + 4))
         UpdateHintPosition()
     end
-    hint:SetShown(#prompts > 0 or playerText:IsShown())
+    hint:SetShown(#prompts > 0 or playerCoordinates:IsShown())
 end
 
 local hintElapsed = 0
