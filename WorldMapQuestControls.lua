@@ -1674,6 +1674,11 @@ addon.StyleQuestPanel(hint.panel, 28)
 local mapFooter = addon.CreatePromptFooter(hint, 14)
 
 mapFooter:SetFrameLevel(hint.panel:GetFrameLevel() + 1)
+-- Only the final legend row takes clicks. The other rows leave the map interactive.
+local legendRow = addon.CreateFrame("Button", "MapLegendRow", mapFooter)
+legendRow:SetPoint("BOTTOMLEFT", mapFooter, "BOTTOMLEFT")
+legendRow:SetPoint("BOTTOMRIGHT", mapFooter, "BOTTOMRIGHT")
+legendRow:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
 
 local function UpdatePlayerReadout()
     local mode = readouts.Mode("playerMapCoords")
@@ -1744,13 +1749,18 @@ hint:SetScript("OnHide", function() SetCoordinateBottom(11) end)
 hooksecurefunc(map, "StartMoving", function() mapDragging = true end)
 hooksecurefunc(map, "StopMovingOrSizing", function() mapDragging = false end)
 
-local function SetMapPrompts(prompts, columns)
-    local width, left, edge, stack = BannerSpace(#prompts > 1 and 320 or 140)
+local function SetMapPrompts(prompts)
+    local hidden = QuestieControllerDetailsSettings and QuestieControllerDetailsSettings.mapLegendHidden == true
+    if hidden then prompts = {} end
+    local toggle = {"PADDDOWN", "Down", hidden and "Show legend" or "Hide legend", last = true}
+    if not panInput:IsShown() then toggle.glyph = hidden and "+" or "−" end
+    prompts[#prompts + 1] = toggle
+    local _, _, edge = BannerSpace(0)
     local canvasHeight = coordinateCanvas:GetHeight() * coordinateCanvas:GetEffectiveScale() / hint:GetEffectiveScale()
     local top = panZoneLabel:IsShown() and panZoneLabel:GetHeight() + 10 or 6
     local listBottom = 40
     local heightLimit = math.max(1, canvasHeight - top - listBottom)
-    local fields = {width, edge, heightLimit, columns or "auto"}
+    local fields = {edge, heightLimit, toggle.glyph or "pad"}
     for _, prompt in ipairs(prompts) do
         fields[#fields + 1] = table.concat({prompt[1], prompt[2], prompt[3],
             prompt.disabled and "1" or "0", prompt.reserve or ""}, "\031")
@@ -1759,32 +1769,19 @@ local function SetMapPrompts(prompts, columns)
     if signature ~= mapPromptSignature then
         mapPromptSignature = signature
         local maxWidth = math.max(1, edge - 2 * coordinateInset)
-        local height, used, desired = mapFooter:SetPrompts(prompts, maxWidth, columns, true, true)
-        hint.list = desired > maxWidth or height + 7 > heightLimit
-        hint.panel:SetShown(not hint.list)
-        if hint.list then
-            -- All prompts share one column. Scale only the legend if the map is short.
-            height, used = mapFooter:SetPrompts(prompts, maxWidth, 1, true, "list")
-            local scale = math.min(1, heightLimit / height)
-            mapFooter:SetScale(scale)
-            hint:SetSize(used * scale, height * scale)
-        else
-            mapFooter:SetScale(1)
-            hint:SetSize(used, height + 7)
-        end
+        local height, used, lastRowHeight = mapFooter:SetPrompts(prompts, maxWidth, 1, true, "list")
+        height = height + 7 -- match the bottom padding above the first row
+        local scale = math.min(1, heightLimit / height)
+        mapFooter:SetScale(scale)
+        legendRow:SetHeight(lastRowHeight)
+        hint:SetSize(used * scale, height * scale)
     end
-    if hint.list then
-        if hint.dockX ~= "list" then
-            hint.dockX = "list"
-            hint:ClearAllPoints()
-            -- The footer already pads the glyphs. The corner buttons are below the list.
-            hint:SetPoint("BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", 4, listBottom)
-        end
-        SetCoordinateBottom(11)
-    else
-        if hint:GetWidth() > width then left, stack = coordinateInset, true end
-        DockBanner(left, edge, stack)
+    if hint.dockX ~= "list" then
+        hint.dockX = "list"
+        hint:ClearAllPoints()
+        hint:SetPoint("BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", 4, listBottom)
     end
+    SetCoordinateBottom(11)
 end
 
 local function UpdatePanHints(view)
@@ -1812,7 +1809,7 @@ local function UpdatePanHints(view)
         {questFocusKey, "X", QuestFocusLabel(focused), reserve = "Unfocus", disabled = focused == nil},
         {panCenterKey, "Y", "Center pin", disabled = not hasTarget},
         {mapBackKey, "B", "Back"},
-    }, 4)
+    })
 end
 
 local function AddCursorPrompt(prompts, setting, defaultKey, fallback, label)
@@ -1905,36 +1902,6 @@ local function OpenPinDungeonQuests(node)
     end)
 end
 
-local legendButton = addon.CreateFrame("Button", "MapLegendToggle", map, "UIPanelButtonTemplate")
-legendButton:SetSize(94, 22)
-legendButton:SetFrameStrata("DIALOG")
-legendButton:Hide()
-legendButton:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-    GameTooltip:SetText("Map controls")
-    GameTooltip:AddLine("D-pad Down toggles the legend in pan mode.", 1, 1, 1)
-    GameTooltip:Show()
-end)
-legendButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
-
-local function UpdateLegendButton(show)
-    legendButton:SetShown(show)
-    if not show then return end
-    local hidden = QuestieControllerDetailsSettings and QuestieControllerDetailsSettings.mapLegendHidden == true
-    local _, _, edge = BannerSpace(0)
-    -- Keep the button on the canvas if OpenMap draws its log over the right edge.
-    local y = panZoneLabel:IsShown() and edge < panZoneLabel:GetWidth() + 2 * legendButton:GetWidth() + 24
-        and -(panZoneLabel:GetHeight() + 12) or -4
-    if legendButton.edge ~= edge or legendButton.y ~= y then
-        legendButton.edge, legendButton.y = edge, y
-        legendButton:ClearAllPoints()
-        legendButton:SetPoint("TOPRIGHT", coordinateCanvas, "TOPLEFT", edge - 4, y)
-    end
-    local label = hidden and "Show legend" or "Hide legend"
-    if legendButton:GetText() ~= label then legendButton:SetText(label) end
-    return not hidden
-end
-
 local function UpdateHint()
     if mapDragging or InCombatLockdown() then return end
     readouts.SuppressOpenMap(true)
@@ -1944,7 +1911,6 @@ local function UpdateHint()
     local panAvailable = not not CanUsePanShortcut()
     panShortcut:SetShown(panAvailable)
     if panQuestPanel then
-        legendButton:Hide()
         SetMapCursorBindings(nil)
         panZoneLabel:Hide()
         playerCoordinates:Hide()
@@ -1977,7 +1943,6 @@ local function UpdateHint()
     end
     if IsMapValue(mapID, "number") and mapID == 2521 and not addon.GetOpenMapDisplay(OpenMapAPI) then
         SetMapCursorBindings(nil)
-        legendButton:Hide()
         local natural = math.ceil(islandNotice:GetUnboundedStringWidth())
         local room, left, edge, stack = BannerSpace(natural + 28)
         local width = math.max(1, math.min(natural, room - 28))
@@ -2000,9 +1965,8 @@ local function UpdateHint()
         SetMapCursorBindings(nil)
         UpdatePanMapInfo(view)
         mapFooter:Show()
-        local show = UpdateLegendButton(true)
-        if show then UpdatePanHints(view) end
-        hint:SetShown(show)
+        UpdatePanHints(view)
+        hint:Show()
         return
     end
 
@@ -2031,19 +1995,19 @@ local function UpdateHint()
         end
     end
     if panAvailable then prompts[#prompts + 1] = {panKey, "R3", "Pan mode"} end
-    mapFooter:SetShown(#prompts > 0)
-    local show = UpdateLegendButton(view ~= nil or #prompts > 0) and #prompts > 0
+    local show = #prompts > 0 or view ~= nil
+    mapFooter:SetShown(show)
     if show then SetMapPrompts(prompts) end
     hint:SetShown(not not show)
 end
 
 function panInput.ToggleLegend()
-    if InCombatLockdown() or panQuestPanel or not legendButton:IsVisible() then return end
+    if InCombatLockdown() or panQuestPanel or not legendRow:IsVisible() then return end
     if type(QuestieControllerDetailsSettings) ~= "table" then QuestieControllerDetailsSettings = {} end
     QuestieControllerDetailsSettings.mapLegendHidden = not QuestieControllerDetailsSettings.mapLegendHidden or nil
     UpdateHint()
 end
-legendButton:SetScript("OnClick", panInput.ToggleLegend)
+legendRow:SetScript("OnClick", panInput.ToggleLegend)
 
 local hintElapsed = 0
 map:HookScript("OnUpdate", function(_, elapsed)
@@ -2076,7 +2040,6 @@ map:HookScript("OnHide", function()
     StopMapPan(false)
     panButton:Hide()
     panShortcut:Hide()
-    legendButton:Hide()
     hint:Hide()
     addon.CancelCenteredQuestPin()
 end)
@@ -2108,7 +2071,6 @@ panInput:SetScript("OnEvent", function(_, event)
     StopMapPan(false)
     panShortcut:Hide()
     panButton:Hide()
-    legendButton:Hide()
     hint:Hide()
     addon.CancelCenteredQuestPin()
 end)

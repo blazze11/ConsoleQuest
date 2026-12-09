@@ -244,7 +244,7 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
         local shoulderCount = 0
         for i, prompt in ipairs(prompts) do
             local button = prompt[1]:match("[^-]+$") or prompt[1]
-            prompt.position = orders[button] or 50
+            prompt.position = prompt.last and 100 or orders[button] or 50
             if prompt.position >= 20 and prompt.position < 40 then shoulderCount = shoulderCount + 1 end
             prompt.index = i
         end
@@ -256,15 +256,13 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
         local glyphs = {}
         local glyphWidth, widestLabel = minGlyphWidth, 0
         for i, prompt in ipairs(prompts) do
-            glyphs[i] = PromptGlyph(prompt[1], prompt[2])
+            glyphs[i] = prompt.glyph or PromptGlyph(prompt[1], prompt[2])
             glyphWidth = math.max(glyphWidth, Measure(measure, glyphs[i]))
             widestLabel = math.max(widestLabel, Measure(measure, prompt[3]))
             local reserveWidth = MeasureReserve(measure, prompt.reserve, measure.GetUnboundedStringWidth)
             widestLabel = math.max(widestLabel, math.ceil(reserveWidth))
         end
         local naturalWidth = glyphWidth + glyphGap + widestLabel
-        local desiredColumns = math.min(columns or #prompts, #prompts)
-        local desiredWidth = 2 * inset + desiredColumns * naturalWidth + (desiredColumns - 1) * gap
         local list = fitContent == "list"
         local fittingColumns = math.floor((width + gap) / (naturalWidth + gap))
         local compactColumns = width >= 2 * (glyphWidth + glyphGap + compactLabelWidth) + gap and 2 or 1
@@ -396,7 +394,7 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
                 end
             end
         end
-        if fitContent then return rowOffset + bottomPadding, width + 2 * inset, desiredWidth end
+        if fitContent then return rowOffset + bottomPadding, width + 2 * inset, rows[#rows] and rows[#rows].height or 0 end
         return rowOffset + bottomPadding
     end
 
