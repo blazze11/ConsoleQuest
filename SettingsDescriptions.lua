@@ -89,7 +89,7 @@ local descriptions = {
     },
     ["Legend background"] = {
         On = "Show a framed background behind the map controls.",
-        Off = "Show the control icons and labels directly on the map.",
+        Off = "Show the map controls with a soft shadow behind them.",
     },
     ["Waypoint provider"] = {
         Blizzard = "Place quest waypoints on the Blizzard map.",

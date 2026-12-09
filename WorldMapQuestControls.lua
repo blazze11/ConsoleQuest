@@ -1639,8 +1639,12 @@ hint.panel = addon.CreateFrame("Frame", "MapLegendBackdrop", hint, "BackdropTemp
 hint.panel:SetAllPoints(hint)
 addon.StyleQuestPanel(hint.panel, 28)
 local mapFooter = addon.CreatePromptFooter(hint, 14)
-
 mapFooter:SetFrameLevel(hint.panel:GetFrameLevel() + 1)
+mapFooter.shadow = mapFooter:CreateTexture(nil, "BACKGROUND")
+mapFooter.shadow:SetTexture(panMedia .. "MapLegendShadow.tga")
+mapFooter.shadow:SetAllPoints(hint)
+mapFooter.shadow:SetAlpha(0.24)
+mapFooter.shadow:Hide()
 
 local function UpdatePlayerReadout()
     local mode = readouts.Mode("playerMapCoords")
@@ -1728,7 +1732,9 @@ hooksecurefunc(map, "StartMoving", function() mapDragging = true end)
 hooksecurefunc(map, "StopMovingOrSizing", function() mapDragging = false end)
 
 local function SetMapPrompts(prompts)
-    hint.panel:SetShown(readouts.Mode("mapLegendBackground") == "On")
+    local framed = readouts.Mode("mapLegendBackground") == "On"
+    hint.panel:SetShown(framed)
+    mapFooter.shadow:SetShown(not framed)
     local edge = VisibleCanvasWidth()
     local canvasHeight = coordinateCanvas:GetHeight() * coordinateCanvas:GetEffectiveScale() / hint:GetEffectiveScale()
     local top = (panZoneLabel.headerDepth or 0) + 6
