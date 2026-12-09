@@ -296,7 +296,6 @@ local categories = {
         FieldSettingChoice("In combat", "combatMode", "Combat"),
         minimizeChoice,
     }},
-    {title = "Appearance & Layout", icon = "tools"},
     {title = "Mouse Bindings", icon = "focus"},
     {title = "Dungeons", icon = "dungeon", choices = {
         {"Auto-select current dungeon", "autodungeon", "autoSelectDungeon", icon = "dungeon", group = "Dungeon Quests"},
@@ -676,7 +675,12 @@ do
             value = function() return "|TInterface\\ChatFrame\\ChatFrameExpandArrow:12:12|t" end}
     end
 
-    local appearance = categories[2]
+    local trackerCategory, mouseCategory = categories[1], categories[2]
+    local appearance = {title = "Appearance & Layout", icon = "tools", choices = {}}
+    local function ChooseSetting(choice)
+        if type(choice) == "table" then ShowPanelMenu(choice.menu)
+        else ApplyTrackerSetting(choice) end
+    end
     local function BackToAppearance() ShowPanelMenu(appearance.menu) end
     local appearancePages = {
         {title = "Size & Text", icon = "tools", choices = {
@@ -691,7 +695,7 @@ do
             FieldSettingChoice("Anchor corner", "position"),
             FieldSettingChoice("Horizontal offset", "offsetX"),
             FieldSettingChoice("Vertical offset", "offsetY"),
-            {"Reset window positions", "reset", icon = "restore", action = "Reset positions", gapBefore = true},
+            {"Reset tracker position", "resettrackerposition", icon = "restore", action = "Reset position", gapBefore = true},
         }},
         {title = "Background & Border", icon = "journal", choices = {
             {"Show background", "trackerbackground", "background", icon = "journal", previewBackdrop = true},
@@ -699,7 +703,6 @@ do
             {"Show border", "trackerborder", "border", icon = "journal", previewBackdrop = true},
         }},
     }
-    appearance.choices = {}
     for _, page in ipairs(appearancePages) do
         page.menu = CreatePanelMenu(page.title, page.choices, function(choice) ApplyTrackerSetting(choice) end,
             BackToAppearance, "Back")
@@ -709,9 +712,13 @@ do
         appearance.choices[#appearance.choices + 1] = SettingsPageChoice(page)
     end
 
+    appearance.menu = CreatePanelMenu(appearance.title, appearance.choices, ChooseSetting,
+        function() ShowPanelMenu(trackerCategory.menu) end, "Back")
+    table.insert(trackerCategory.choices, 1, SettingsPageChoice(appearance))
+
     local bindingScope, bindingAction, bindingMenu
     local function BackToSettings() ShowPanelMenu(settingsMenu) end
-    local function BackToMouse() ShowPanelMenu(categories[3].menu) end
+    local function BackToMouse() ShowPanelMenu(mouseCategory.menu) end
     local function BackToBindingScope() ShowPanelMenu(bindingScope.menu) end
     local bindingChoices = {}
     for _, binding in ipairs(mouse.bindings) do
@@ -729,7 +736,6 @@ do
     local dropdownAtlas = "common-dropdown-c-button-hover-arrow"
     local dropdownArrow = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(dropdownAtlas)
         and ("|A:%s:12:12|a"):format(dropdownAtlas) or "|TInterface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up:12:12|t"
-    local mouseCategory = categories[3]
     mouseCategory.choices = {}
     for _, scope in ipairs({mouse.quests, mouse.headers}) do
         local choices = {}
@@ -753,19 +759,14 @@ do
 
     local categoryChoices = {}
     for _, category in ipairs(categories) do
-        local function OnChoose(choice)
-            if category == appearance or category == mouseCategory then
-                ShowPanelMenu(choice.menu)
-            else
-                ApplyTrackerSetting(choice)
-            end
-        end
-        category.menu = CreatePanelMenu(category.title, category.choices, OnChoose, BackToSettings, "Back")
+        category.menu = CreatePanelMenu(category.title, category.choices, ChooseSetting, BackToSettings, "Back")
         category.menu.GetValue = function(_, key) return GetSettingValue(key) end
         categoryChoices[#categoryChoices + 1] = SettingsPageChoice(category)
     end
-    settingsMenu = CreatePanelMenu(journalTitles.settings, categoryChoices,
-        function(category) ShowPanelMenu(category.menu) end, ShowMainMenu, "Back")
+    categoryChoices[#categoryChoices + 1] = {
+        "Reset all window positions", "reset", icon = "restore", action = "Reset positions", gapBefore = true,
+    }
+    settingsMenu = CreatePanelMenu(journalTitles.settings, categoryChoices, ChooseSetting, ShowMainMenu, "Back")
     local mouseMenu = mouse.quests.menu
     local note = mouseMenu:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     note:SetWidth(panelWidth - 40)
@@ -1369,7 +1370,7 @@ function addon.PopulateMapSettingsMenu(root)
                     start:CreateRadio(option[2], function(selected) return GetPanStartIndex() == selected end,
                         SetPanStartIndex, index)
                 end
-            elseif key and category ~= categories[2] and category ~= categories[3] then
+            elseif key then
                 local checkbox = submenu:CreateCheckbox(label, function()
                     return GetSettingValue(key) == true
                 end, function()
@@ -2842,7 +2843,7 @@ ApplyTrackerSetting = function(command, report)
     if not xpOption and command ~= "autofocus" and command ~= "autocollapse"
         and command ~= "autodungeon" and command ~= "hidecompleted"
         and command ~= "trackdungeon" and command ~= "runtracker" and command ~= "skipobjectives" and command ~= "objectplates"
-        and command ~= "resume" and command ~= "reset"
+        and command ~= "resume" and command ~= "reset" and command ~= "resettrackerposition"
         and command ~= "trackerbackground" and command ~= "trackerborder" and command ~= "trackerlock" then return end
     if InCombatLockdown() then return true end
     local settings = GetJournalSettings()
@@ -2855,6 +2856,10 @@ ApplyTrackerSetting = function(command, report)
     elseif command == "trackerbackground" then
         local enabled = field:ToggleBackground()
         message = "Tracker background " .. (enabled and "enabled." or "disabled.")
+    elseif command == "resettrackerposition" then
+        field:ResetPosition()
+        if field.OnPositionChanged then field.OnPositionChanged() end
+        message = "Tracker position reset."
     elseif command == "trackerlock" then
         message = field:TogglePositionLock() and "Tracker position locked." or "Tracker position unlocked."
     elseif command == "trackerborder" then
