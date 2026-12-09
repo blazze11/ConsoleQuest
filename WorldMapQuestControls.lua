@@ -370,7 +370,7 @@ panButtonBackground:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
 panButtonBackground:SetPoint("TOPLEFT", 2, -4)
 panButtonBackground:SetSize(25, 25)
 local panButtonIcon = panButton:CreateTexture(nil, "ARTWORK")
-panButtonIcon:SetTexture(panMedia .. "Gamepad.tga")
+panButtonIcon:SetTexture(C_AddOns.GetAddOnMetadata(addonName, "IconTexture"))
 panButtonIcon:SetPoint("CENTER", panButtonBackground, "CENTER")
 panButtonIcon:SetSize(22, 22)
 addon.SnapJournalTexture(panButtonIcon)
@@ -420,9 +420,9 @@ end
 
 local function UpdatePanButton()
     if panInput:IsShown() then
-        panButtonIcon:SetVertexColor(0.55, 0.87, 1)
+        panButtonBorder:SetVertexColor(0.55, 0.87, 1)
     else
-        panButtonIcon:SetVertexColor(1, 0.92, 0.74)
+        panButtonBorder:SetVertexColor(1, 1, 1)
     end
     if GameTooltip and not GameTooltip:IsForbidden() and GameTooltip:IsShown() and GameTooltip:GetOwner() == panButton then
         ShowPanButtonTooltip(panButton)
