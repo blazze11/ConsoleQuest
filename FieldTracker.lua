@@ -7,7 +7,7 @@ local weeklyQuests = addon.foreverDungeonWeeklies or {}
 local questLog = C_QuestLog
 local field = {}
 addon.FieldTracker = field
-local questSnapshot
+local questSnapshot, snapshotRevision = nil, 0
 local cachedQuestStates, trackedChains, trackedAttunements
 local collapsed = {["field:chains"] = true, ["field:attunements"] = true}
 local expandedCompletedQuests = {}
@@ -22,8 +22,11 @@ local combatScroll
 local appearanceOutline
 
 function addon.GetTrackerQuestSnapshot()
-    if not questSnapshot then questSnapshot = trackerData.Refresh() end
-    return questSnapshot
+    if not questSnapshot then
+        questSnapshot = trackerData.Refresh()
+        snapshotRevision = snapshotRevision + 1
+    end
+    return questSnapshot, snapshotRevision
 end
 
 function field:InvalidateChains()

@@ -33,6 +33,7 @@ QuestTooltips.lua
 QuestObjectNameplates.lua
 QuestSharing.lua
 MapReadouts.lua
+MapZoneQuests.lua
 TrackerControls.lua
 AddonSettings.lua
 AddonSettings.xml

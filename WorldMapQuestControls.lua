@@ -244,8 +244,8 @@ panZoneName:SetPoint("TOP", 0, -8)
 panZoneName:SetWidth(298)
 panZoneName:SetWordWrap(false)
 panZoneName:SetTextColor(unpack(colors.heading))
-local panFishing = panZoneLabel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-panFishing:SetPoint("TOP", panZoneName, "BOTTOM", 0, -4)
+local panQuestSummary = panZoneLabel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+panQuestSummary:SetPoint("TOP", panZoneName, "BOTTOM", 0, -4)
 panZoneLabel:Hide()
 panZoneLabel:SetScript("OnHide", function() readouts.SuppressZoneHover(map, false) end)
 
@@ -296,13 +296,13 @@ local function ReadPanZone(view, worldX, worldY)
         local info = C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(mapID)
         if IsMapValue(info, "table") and IsMapValue(info.name, "string") then name = info.name end
     end
-    local title, fishing = name
+    local title = name
     if IsMapValue(mapID, "number") and view.PlaceLabel then
-        -- Use OpenMap's hover formatting and fishing data for the whole zone.
-        local ok, zoneText, fishingText = pcall(view.PlaceLabel, mapID, mapX, mapY, true)
-        if ok then title, fishing = zoneText, fishingText end
+        -- Use OpenMap's zone name and level formatting for the whole zone.
+        local ok, zoneText = pcall(view.PlaceLabel, mapID, mapX, mapY, true)
+        if ok and IsMapValue(zoneText, "string") then title = zoneText end
     end
-    return {mapX = mapX, mapY = mapY, title = title, fishing = fishing}
+    return {mapX = mapX, mapY = mapY, title = title, mapID = mapID}
 end
 
 local function GetPanPosition()
@@ -310,13 +310,13 @@ local function GetPanPosition()
     return OpenMapAPI.GetView()
 end
 
-local function ShowZone(title, fishing)
+local function ShowZone(title, mapID)
     if readouts.Mode("mapZoneText") ~= "Off" and IsMapValue(title, "string") and title ~= "" then
-        local showFishing = IsMapValue(fishing, "string") and fishing ~= ""
+        local summary = addon.GetZoneQuestText(mapID)
         if panZoneName:GetText() ~= title then panZoneName:SetText(title) end
-        if showFishing and panFishing:GetText() ~= fishing then panFishing:SetText(fishing) end
-        panFishing:SetShown(showFishing)
-        local height = showFishing and 54 or 34
+        if summary and panQuestSummary:GetText() ~= summary then panQuestSummary:SetText(summary) end
+        panQuestSummary:SetShown(summary ~= nil)
+        local height = summary and 54 or 34
         if panZoneLabel:GetHeight() ~= height then panZoneLabel:SetHeight(height) end
         readouts.SuppressZoneHover(map, true)
         panZoneLabel:Show()
@@ -340,7 +340,7 @@ local function UpdatePanMapInfo(view)
     local room = coordinateCanvas:GetWidth() - 2 * coordinateInset
     if playerCoordinates:IsShown() then room = room - playerCoordinates:GetWidth() - coordinateGap end
     WriteCoordinates(diamondCoordinates, "Cursor", panZoneInfo.mapX, panZoneInfo.mapY, math.max(1, room))
-    ShowZone(panZoneInfo.title, panZoneInfo.fishing)
+    ShowZone(panZoneInfo.title, panZoneInfo.mapID)
 end
 
 local panShortcut = CreateFrame("Frame", nil, map)
@@ -1869,12 +1869,12 @@ local function UpdateHint()
     local mapID = map:GetMapID()
     UpdatePlayerReadout()
     if not (panInput:IsShown() and view) then
-        local title
+        local title, zoneID
         if readouts.Mode("mapZoneText") == "On" then
             local display = addon.GetOpenMapDisplay(OpenMapAPI)
             local module = OpenMap and OpenMap.GetModule and OpenMap:GetModule("worldmap")
             local camera = display == "stitched" and OpenMapAPI.GetView or display == "pad" and module and module.ViewNow
-            local zoneID = mapID
+            zoneID = mapID
             if camera and OpenMapAPI.MapAt then
                 local x, y = camera()
                 if IsMapValue(x, "number") and IsMapValue(y, "number") then
@@ -1887,7 +1887,7 @@ local function UpdateHint()
                 if IsMapValue(info, "table") then title = info.name end
             end
         end
-        ShowZone(title)
+        ShowZone(title, zoneID)
     end
     if IsMapValue(mapID, "number") and mapID == 2521 and not addon.GetOpenMapDisplay(OpenMapAPI) then
         SetMapCursorBindings(nil)
