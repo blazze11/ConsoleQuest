@@ -1094,8 +1094,6 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
     elseif details.trackShelf then
         Add("DIRPADHORIZONTAL", "←→", "Change view")
         if hasChoices then
-            local hiddenChains = details.trackShelf == "hidden"
-            local currentChains = details.trackShelf == "current"
             local track = details:GetChainTrackTarget()
             local group = track and track.group
             local id = DetailsActionQuestID()
@@ -1106,12 +1104,8 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
                 not group, {"Collapse", "Expand"})
             Add("PAD1", "A", "Details", not group)
             Add("PAD3", "X", focused and "Unfocus" or "Focus", not canFocus, {"Unfocus", "Focus"})
-            if currentChains then
-                Add("PAD4", "Y", track and addon.GetChainTracking(track.key) and "Untrack chain" or "Track chain",
-                    not track, {"Track chain", "Untrack chain"})
-            else
-                Add("PAD4", "Y", hiddenChains and "Show" or "Hide", not track)
-            end
+            local tracked = details.trackShelf == "tracked" or (track and addon.GetChainTracking(track.key))
+            Add("PAD4", "Y", tracked and "Untrack chain" or "Track chain", not track, {"Track chain", "Untrack chain"})
         end
     elseif details.dungeonFilterMenu then
         Add("DIRPADVERTICAL", "↑↓", "Select")
@@ -2347,7 +2341,7 @@ local function HandleDetailsButton(button)
         if details.questList then
             if details.questList == true then ChangeVisibility(DetailsActionQuestID()) end
         elseif details.trackShelf then
-            details:ChangeTrackedChain("visibility")
+            details:ChangeTrackedChain("tracking")
         elseif details.chain then
             details:JumpToChainStep()
         else
@@ -2356,7 +2350,7 @@ local function HandleDetailsButton(button)
     elseif button == "PADDLEFT" or button == "PADDRIGHT" then
         local direction = button == "PADDLEFT" and -1 or 1
         if details.trackShelf then
-            details:SwitchChainView(direction)
+            details:SwitchChainView()
         elseif details.questList == true then
             local previous, following = details:GetAdjacentQuestLogZones()
             local target = following

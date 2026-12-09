@@ -8,11 +8,20 @@ function addon.IsQuestieReady()
     return Questie.started == true
 end
 
+local cleanedRecords
 local function GetSavedChains()
     if type(QuestieControllerDetailsTrackedChains) ~= "table" then
         QuestieControllerDetailsTrackedChains = {}
     end
-    return QuestieControllerDetailsTrackedChains
+    local records = QuestieControllerDetailsTrackedChains
+    if cleanedRecords ~= records then
+        -- Previously hidden chains stay off the tracker when the Hidden view is removed.
+        for key, record in pairs(records) do
+            if type(record) == "table" and record.hidden == true then records[key] = nil end
+        end
+        cleanedRecords = records
+    end
+    return records
 end
 
 local function IsChainFinished(record)
@@ -40,26 +49,11 @@ function addon.UpdateChainTracking(target, change)
         records[target.key] = {area = target.area, root = target.root, label = target.label}
     elseif change == "untrack" then
         records[target.key] = nil
-    elseif record and change == "visibility" then
-        record.hidden = not record.hidden or nil
     elseif record and change == "expansion" then
         record.collapsed = not record.collapsed or nil
     end
     local attunementKey = change == "track" and target.area == "onyxia" and target.key or nil
     addon.RefreshChainTracker(true, attunementKey)
-end
-
-local function IsTrackedChain(record, hidden)
-    return type(record) == "table" and record.area and record.root and record.area ~= "special"
-        and (record.hidden == true) == hidden and not IsChainFinished(record)
-end
-
-function addon.HasHiddenChains()
-    if not addon.IsQuestieReady() then return false end
-    for _, record in pairs(GetSavedChains()) do
-        if IsTrackedChain(record, true) then return true end
-    end
-    return false
 end
 
 function addon.GetJournalQuestLogIDs()
@@ -126,7 +120,7 @@ local function GetTrackedRoute(record, areas, routeCache)
     return result
 end
 
-function addon.GetTrackedChains(hidden)
+function addon.GetTrackedChains()
     local chains = {}
     if not addon.IsQuestieReady() then return chains end
     local records = GetSavedChains()
@@ -135,7 +129,7 @@ function addon.GetTrackedChains(hidden)
     local _, areas = addon.GetDungeonCatalogue()
     local routeCache = {}
     for key, record in pairs(records) do
-        if IsTrackedChain(record, hidden) then
+        if type(record) == "table" and record.area and record.root and record.area ~= "special" and not IsChainFinished(record) then
             local cached = GetTrackedRoute(record, areas, routeCache)
             local group = addon.FindDungeonQuestChainEntry(cached.groups, record.root, record.root)
             if group and group.id == record.root then

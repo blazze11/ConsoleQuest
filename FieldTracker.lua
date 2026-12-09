@@ -660,7 +660,7 @@ local function AddChains(list, combatSection)
     if changed then
         cachedQuestStates = states
         trackedChains, trackedAttunements = {}, {}
-        for _, chain in ipairs(addon.GetTrackedChains(false)) do
+        for _, chain in ipairs(addon.GetTrackedChains()) do
             local target = chain.area == "onyxia" and trackedAttunements or trackedChains
             target[#target + 1] = chain
         end

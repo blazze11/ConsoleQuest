@@ -1785,20 +1785,10 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     end
 end
 
-local chainViews = {"current", "tracked", "hidden"}
-local chainViewLabels = {current = "In Progress", tracked = "Tracked", hidden = "Hidden"}
-
 function card:UpdateChainViews()
-    self.chainViewCount = addon.HasHiddenChains() and 3 or 2
-    if self.trackShelf == "hidden" and self.chainViewCount == 2 then
-        self.trackShelf = "tracked"
-    end
-    local labels = {}
-    for i = 1, self.chainViewCount do
-        local view = chainViews[i]
-        labels[i] = (view == self.trackShelf and colorCodes.heading or colorCodes.muted) .. chainViewLabels[view] .. "|r"
-    end
-    questLogSummary:SetText(table.concat(labels, "  ·  "))
+    local current = self.trackShelf == "current"
+    questLogSummary:SetText((current and colorCodes.heading or colorCodes.muted) .. "In Progress|r  ·  "
+        .. (current and colorCodes.muted or colorCodes.heading) .. "Tracked|r")
 end
 
 function card:Refresh(resetScroll, restoredPosition, revealSelection)
@@ -1896,9 +1886,8 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
     elseif self.questList then
         UpdateQuestLogSummary(AddQuestLogRows(Add))
     elseif self.trackShelf then
-        local hidden = self.trackShelf == "hidden"
         local current = self.trackShelf == "current"
-        local chains = current and addon.GetCurrentChains() or addon.GetTrackedChains(hidden)
+        local chains = current and addon.GetCurrentChains() or addon.GetTrackedChains()
         if #chains == 0 then
             Add(current and "No quest chains in your log."
                 or "To track a chain, select it in In Progress and press Y.")
@@ -2570,14 +2559,9 @@ function addon.GetRaidAttunementView()
     return {id = root, name = route.name, chain = route, expandedQuest = root, focus = ChainFocusKey(root), scroll = 0}
 end
 
-function card:SwitchChainView(direction)
-    for index = 1, self.chainViewCount do
-        if chainViews[index] == self.trackShelf then
-            local view = chainViews[(index - 1 + direction) % self.chainViewCount + 1]
-            self:LoadQuest(nil, journalTitles.questChains, {trackShelf = view, scroll = 0})
-            return
-        end
-    end
+function card:SwitchChainView()
+    local view = self.trackShelf == "current" and "tracked" or "current"
+    self:LoadQuest(nil, journalTitles.questChains, {trackShelf = view, scroll = 0})
 end
 
 function card:IsShelfChainExpanded(chain)
@@ -2604,8 +2588,8 @@ function card:ChangeTrackedChain(change)
         self.focusKey = target.key
         return self:Refresh(false, nil, true)
     end
-    if self.trackShelf == "current" and change == "visibility" then
-        change = addon.GetChainTracking(target.key) and "untrack" or "track"
+    if change == "tracking" then
+        change = (self.trackShelf == "tracked" or addon.GetChainTracking(target.key)) and "untrack" or "track"
     end
     addon.UpdateChainTracking(target, change)
     if change == "expansion" then self.focusKey = target.key end
