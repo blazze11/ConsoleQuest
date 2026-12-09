@@ -689,7 +689,7 @@ local function CenterPanTarget()
 end
 
 local function SetPanControlsEnabled(enabled)
-    if not enabled then clearMarkersReadyAt = nil end
+    if not enabled then clearMarkersReadyAt, panInput.legendPressed = nil, nil end
     if not enabled and panButtonDown then panButtonDown, panEnteredOnPress = nil, nil end
     panInput:EnableGamePadStick(enabled)
     panInput:EnableGamePadButton(enabled)
@@ -1049,7 +1049,11 @@ end
 
 panInput:SetScript("OnGamePadButtonDown", function(self, key)
     if InCombatLockdown() or panQuestPanel then return end
-    if key == panClearKey then
+    if key == "PADDDOWN" then
+        self.legendPressed = not GetOpenMenu() and not GetCurrentKeyBoardFocus()
+        self:SetPropagateKeyboardInput(not self.legendPressed)
+        return
+    elseif key == panClearKey then
         self:SetPropagateKeyboardInput(false)
         if not GetOpenMenu() and not GetCurrentKeyBoardFocus() then
             clearMarkersReadyAt = clearMarkersReadyAt or GetTime() + 1
@@ -1068,7 +1072,12 @@ panInput:SetScript("OnGamePadButtonDown", function(self, key)
 end)
 panInput:SetScript("OnGamePadButtonUp", function(self, key)
     if InCombatLockdown() or panQuestPanel then return end
-    if key == panClearKey then
+    if key == "PADDDOWN" then
+        local pressed = self.legendPressed
+        self.legendPressed = nil
+        self:SetPropagateKeyboardInput(not pressed)
+        if pressed and not GetOpenMenu() and not GetCurrentKeyBoardFocus() then self.ToggleLegend() end
+    elseif key == panClearKey then
         self:SetPropagateKeyboardInput(false)
         local readyAt = clearMarkersReadyAt
         clearMarkersReadyAt = nil
@@ -1895,6 +1904,36 @@ local function OpenPinDungeonQuests(node)
     end)
 end
 
+local legendButton = addon.CreateFrame("Button", "MapLegendToggle", map, "UIPanelButtonTemplate")
+legendButton:SetSize(94, 22)
+legendButton:SetFrameStrata("DIALOG")
+legendButton:Hide()
+legendButton:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:SetText("Map controls")
+    GameTooltip:AddLine("D-pad Down toggles the legend in pan mode.", 1, 1, 1)
+    GameTooltip:Show()
+end)
+legendButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+local function UpdateLegendButton(show)
+    legendButton:SetShown(show)
+    if not show then return end
+    local hidden = QuestieControllerDetailsSettings and QuestieControllerDetailsSettings.mapLegendHidden == true
+    local _, _, edge = BannerSpace(0)
+    -- Keep the button on the canvas if OpenMap draws its log over the right edge.
+    local y = panZoneLabel:IsShown() and edge < panZoneLabel:GetWidth() + 2 * legendButton:GetWidth() + 24
+        and -(panZoneLabel:GetHeight() + 12) or -4
+    if legendButton.edge ~= edge or legendButton.y ~= y then
+        legendButton.edge, legendButton.y = edge, y
+        legendButton:ClearAllPoints()
+        legendButton:SetPoint("TOPRIGHT", coordinateCanvas, "TOPLEFT", edge - 4, y)
+    end
+    local label = hidden and "Show legend" or "Hide legend"
+    if legendButton:GetText() ~= label then legendButton:SetText(label) end
+    return not hidden
+end
+
 local function UpdateHint()
     if mapDragging or InCombatLockdown() then return end
     readouts.SuppressOpenMap(true)
@@ -1904,6 +1943,7 @@ local function UpdateHint()
     local panAvailable = not not CanUsePanShortcut()
     panShortcut:SetShown(panAvailable)
     if panQuestPanel then
+        legendButton:Hide()
         SetMapCursorBindings(nil)
         panZoneLabel:Hide()
         playerCoordinates:Hide()
@@ -1936,6 +1976,7 @@ local function UpdateHint()
     end
     if IsMapValue(mapID, "number") and mapID == 2521 and not addon.GetOpenMapDisplay(OpenMapAPI) then
         SetMapCursorBindings(nil)
+        legendButton:Hide()
         local natural = math.ceil(islandNotice:GetUnboundedStringWidth())
         local room, left, edge, stack = BannerSpace(natural + 28)
         local width = math.max(1, math.min(natural, room - 28))
@@ -1958,8 +1999,9 @@ local function UpdateHint()
         SetMapCursorBindings(nil)
         UpdatePanMapInfo(view)
         mapFooter:Show()
-        UpdatePanHints(view)
-        hint:Show()
+        local show = UpdateLegendButton(true)
+        if show then UpdatePanHints(view) end
+        hint:SetShown(show)
         return
     end
 
@@ -1989,9 +2031,18 @@ local function UpdateHint()
     end
     if panAvailable then prompts[#prompts + 1] = {panKey, "R3", "Pan mode"} end
     mapFooter:SetShown(#prompts > 0)
-    if #prompts > 0 then SetMapPrompts(prompts) end
-    hint:SetShown(#prompts > 0)
+    local show = UpdateLegendButton(view ~= nil or #prompts > 0) and #prompts > 0
+    if show then SetMapPrompts(prompts) end
+    hint:SetShown(not not show)
 end
+
+function panInput.ToggleLegend()
+    if InCombatLockdown() or panQuestPanel or not legendButton:IsVisible() then return end
+    if type(QuestieControllerDetailsSettings) ~= "table" then QuestieControllerDetailsSettings = {} end
+    QuestieControllerDetailsSettings.mapLegendHidden = not QuestieControllerDetailsSettings.mapLegendHidden or nil
+    UpdateHint()
+end
+legendButton:SetScript("OnClick", panInput.ToggleLegend)
 
 local hintElapsed = 0
 map:HookScript("OnUpdate", function(_, elapsed)
@@ -2024,6 +2075,7 @@ map:HookScript("OnHide", function()
     StopMapPan(false)
     panButton:Hide()
     panShortcut:Hide()
+    legendButton:Hide()
     hint:Hide()
     addon.CancelCenteredQuestPin()
 end)
@@ -2055,6 +2107,7 @@ panInput:SetScript("OnEvent", function(_, event)
     StopMapPan(false)
     panShortcut:Hide()
     panButton:Hide()
+    legendButton:Hide()
     hint:Hide()
     addon.CancelCenteredQuestPin()
 end)

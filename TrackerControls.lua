@@ -2915,7 +2915,7 @@ local categoryResets = {
     resetjournalmap = function(settings)
         settings.resumeAfterCombat, settings.skipObjectives = nil, nil
         settings.panStartMode, settings.waypointProvider = nil, nil
-        settings.playerMapCoords, settings.mapZoneText = nil, nil
+        settings.playerMapCoords, settings.mapZoneText, settings.mapLegendHidden = nil, nil, nil
         CancelResume()
         if addon.ApplyObjectiveFilter then addon.ApplyObjectiveFilter() end
     end,
