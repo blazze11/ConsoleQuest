@@ -960,11 +960,17 @@ function addon.GetDungeonQuestProgress(dungeon)
     return completed, total, CountDungeonQuestsInLog(dungeon)
 end
 
+function addon.GetQuestAreaName(area)
+    if type(area) ~= "number" or area <= 0 then return end
+    if zones.GetZoneName then return zones.GetZoneName(area) end
+    if trackerUtils.GetZoneNameByID then return trackerUtils:GetZoneNameByID(area) end
+end
+
 local function GetQuestLocation(id, field)
     local name, endpoints = GetEndpoint(id, field)
     if not name or not endpoints or not distanceUtils.GetNearestFinisherOrStarter then return name end
     local _, area, nearestName = distanceUtils.GetNearestFinisherOrStarter(endpoints)
-    local zone = area and trackerUtils.GetZoneNameByID and trackerUtils:GetZoneNameByID(area)
+    local zone = addon.GetQuestAreaName(area)
     name = nearestName or name
     return zone and name .. ", " .. zone or name
 end

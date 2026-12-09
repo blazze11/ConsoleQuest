@@ -84,9 +84,8 @@ local function ZoneName(id, quest)
         return quest.zoneName
     end
     local zone = (quest and quest.zoneOrSort) or ReadAPIResult(questDB.QueryQuestSingle, id, "zoneOrSort")
-    if type(zone) == "number" and zone > 0 and trackerUtils.GetZoneNameByID then
-        return trackerUtils:GetZoneNameByID(zone)
-    end
+    local areaName = addon.GetQuestAreaName(zone)
+    if areaName then return areaName end
     local mapId = ReadAPIResult(compat.GetQuestUiMapID, id)
     local map = mapId and C_Map and C_Map.GetMapInfo(mapId)
     if map then
