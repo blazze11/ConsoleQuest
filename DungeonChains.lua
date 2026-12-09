@@ -8,6 +8,20 @@ local questLib = QuestieLoader:ImportModule("QuestieLib")
 local professions = QuestieLoader:ImportModule("QuestieProfessions")
 local corrections = QuestieLoader:ImportModule("QuestieCorrections")
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
+local contentPhases = QuestieLoader:ImportModule("ContentPhases")
+local laterPhaseStatus = "Later phase"
+local cachedPhase, laterQuests
+
+local function IsLaterPhaseQuest(id)
+    local phase = Questie.IsForever and contentPhases and contentPhases.activePhases and contentPhases.activePhases.Forever
+    if type(phase) ~= "number" or not contentPhases.BlacklistForeverQuestsByPhase then return false end
+    if cachedPhase ~= phase then
+        laterQuests = contentPhases.BlacklistForeverQuestsByPhase({}, phase)
+        cachedPhase = phase
+    end
+    return laterQuests[id] == true
+end
+
 local catalogueQuests = addon.foreverDungeonQuests or {}
 local questOverrides = addon.foreverDungeonQuestOverrides or {}
 local catalogueObjectives = addon.foreverDungeonObjectives or {}
@@ -493,7 +507,7 @@ end
 function addon.GetDungeonQuestStarter(id)
     local questArea = dungeonByArea and questDB.QueryQuestSingle and questDB.QueryQuestSingle(id, "zoneOrSort")
     if not (addon.GetDungeonChain(id) or dungeonByArea and dungeonByArea[questArea]) then return end
-    if IsTurnedIn(id) or IsOnQuest(id) then return end
+    if IsTurnedIn(id) or IsOnQuest(id) or IsLaterPhaseQuest(id) then return end
     local _, starters = GetEndpoint(id, "startedBy")
     if not (starters and distanceUtils.GetNearestFinisherOrStarter and zones.GetUiMapIdByAreaId) then return end
     local spawn, area = distanceUtils.GetNearestFinisherOrStarter(starters)
@@ -555,7 +569,8 @@ local function ListCataloguePrerequisites(quest, byId)
                 local option = byId[math.abs(candidate)]
                 if option then
                     local rank = option.state == "completed" and 4 or option.state == "ready" and 3
-                        or option.state == "active" and 2 or option.state == "locked" and 0 or 1
+                        or option.state == "active" and 2 or option.status == laterPhaseStatus and -1
+                        or option.state == "locked" and 0 or 1
                     if not priority or rank > priority then alternative, priority = candidate, rank end
                 end
             end
@@ -601,6 +616,8 @@ local function GetCurrentChainStep(entry, prerequisites, objective)
             nextRequired = step
         end
     end
+    if entry.status == laterPhaseStatus then return nil, entry end
+    if nextRequired.status == laterPhaseStatus then return nil, nextRequired end
     return nextRequired
 end
 
@@ -684,13 +701,13 @@ local function GroupDungeonSteps(route, steps, dungeon)
         entry.stepNumbers, entry.stepCount = stepNumbers, count + 1
         entry.expandable = count > 0
         entry.dungeonObjective = stepNumbers[objectiveId] and byId[objectiveId]
-        local current = GetCurrentChainStep(entry, prerequisites, entry.dungeonObjective)
+        local current, blocked = GetCurrentChainStep(entry, prerequisites, entry.dungeonObjective)
         if current then
             entry.currentStepId = current.id
             entry.currentStepStatus = IsStepInLog(current) and current.status or nil
             if count > 0 then entry.stepPosition = FormatChainStep(stepNumbers[current.id], entry.stepCount) end
         end
-        local displayed = current or entry
+        local displayed = current or blocked or entry
         entry.summary = addon.GetJournalStepAction(entry.name, displayed)
         entry.listState = displayed.state
         if current and current.id ~= entry.id and not current.state then entry.listState = "chain" end
@@ -857,6 +874,7 @@ local function GetQuestStatus(id, level, races, classes, any, all, override)
         if ready then return "Ready to turn in", "ready" end
         return "In progress", "active"
     end
+    if IsLaterPhaseQuest(id) then return laterPhaseStatus, "locked" end
     if player.HasRequiredRace and not player.HasRequiredRace(races) then return "Faction or race restricted", "locked" end
     if player.HasRequiredClass and not player.HasRequiredClass(classes) then return "Class restricted", "locked" end
     if level and UnitLevel and UnitLevel("player") < level then return "Requires level " .. level, "locked" end
@@ -883,7 +901,7 @@ function addon.GetQuestListState(id)
 end
 
 function addon.GetDungeonChainSteps(route)
-    local steps, activeId, nextId = {}, nil, nil
+    local steps, activeId, nextId, firstVisiblePhaseId = {}, nil, nil, nil
     local _, areas = addon.GetDungeonCatalogue()
     for _, id in ipairs(route) do
         local name = QuestName(id)
@@ -894,6 +912,7 @@ function addon.GetDungeonChainSteps(route)
             local classes = RequiredClasses(id)
             local any, all = ReadPrerequisites(id, route)
             local status, state = GetQuestStatus(id, level, races, classes, any, all, override)
+            if status ~= laterPhaseStatus then firstVisiblePhaseId = firstVisiblePhaseId or id end
             if state == "ready" or state == "active" then
                 activeId = activeId or id
             elseif not state then
@@ -913,7 +932,7 @@ function addon.GetDungeonChainSteps(route)
         end
     end
     local grouped = route.grouped and GroupDungeonSteps(route, steps, areas[route.area])
-    return steps, activeId or nextId or (steps[1] and steps[1].id), grouped
+    return steps, activeId or nextId or firstVisiblePhaseId, grouped
 end
 
 function addon.GetDungeonQuestCount(dungeon)
@@ -1163,7 +1182,7 @@ function addon.GetDungeonQuestPreview(route, id, chainRoot)
             or (stops and stops[2]) or GetQuestLocation(id, "finishedBy"),
         position = position,
         chainName = position and entry.id ~= id and entry.name or nil,
-        progress = progress ~= prerequisite and progress or nil,
+        progress = quest.status == laterPhaseStatus and laterPhaseStatus or (progress ~= prerequisite and progress or nil),
         prerequisite = prerequisite,
     }
 end
