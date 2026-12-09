@@ -1659,8 +1659,12 @@ end
 local hint = addon.CreateFrame("Frame", "MapCommandBanner", map, "BackdropTemplate")
 hint:EnableMouse(false)
 hint:SetHeight(32)
-addon.StyleQuestPanel(hint, 28)
+hint.panel = addon.CreateFrame("Frame", "MapLegendBackdrop", hint, "BackdropTemplate")
+hint.panel:SetAllPoints(hint)
+addon.StyleQuestPanel(hint.panel, 28)
 local mapFooter = addon.CreatePromptFooter(hint, 14)
+
+mapFooter:SetFrameLevel(hint.panel:GetFrameLevel() + 1)
 
 local function UpdatePlayerReadout()
     local mode = readouts.Mode("playerMapCoords")
@@ -1674,7 +1678,7 @@ local function UpdatePlayerReadout()
     end
     playerCoordinates:SetShown(not not visible)
 end
-local islandNotice = hint:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+local islandNotice = hint.panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 islandNotice:SetPoint("CENTER")
 islandNotice:SetJustifyH("CENTER")
 islandNotice:SetText("Pan mode is unavailable on Zephras Isle.")
@@ -1733,12 +1737,11 @@ hooksecurefunc(map, "StopMovingOrSizing", function() mapDragging = false end)
 
 local function SetMapPrompts(prompts, columns)
     local width, left, edge, stack = BannerSpace(#prompts > 1 and 320 or 140)
-    if columns and width < 600 then
-        for i = #prompts, 1, -1 do
-            if prompts[i].disabled then table.remove(prompts, i) end
-        end
-    end
-    local fields = {width, columns or "auto"}
+    local canvasHeight = coordinateCanvas:GetHeight() * coordinateCanvas:GetEffectiveScale() / hint:GetEffectiveScale()
+    local top = panZoneLabel:IsShown() and panZoneLabel:GetHeight() + 10 or 6
+    local listBottom = 40
+    local heightLimit = math.max(1, canvasHeight - top - listBottom)
+    local fields = {width, edge, heightLimit, columns or "auto"}
     for _, prompt in ipairs(prompts) do
         fields[#fields + 1] = table.concat({prompt[1], prompt[2], prompt[3],
             prompt.disabled and "1" or "0", prompt.reserve or ""}, "\031")
@@ -1746,10 +1749,32 @@ local function SetMapPrompts(prompts, columns)
     local signature = table.concat(fields, "\030")
     if signature ~= mapPromptSignature then
         mapPromptSignature = signature
-        local height, used = mapFooter:SetPrompts(prompts, width, columns, true, true)
-        hint:SetSize(used, height + 7)
+        local maxWidth = math.max(1, edge - 2 * coordinateInset)
+        local height, used, desired = mapFooter:SetPrompts(prompts, maxWidth, columns, true, true)
+        hint.list = desired > maxWidth or height + 7 > heightLimit
+        hint.panel:SetShown(not hint.list)
+        if hint.list then
+            -- All prompts share one column. Scale only the legend if the map is short.
+            height, used = mapFooter:SetPrompts(prompts, maxWidth, 1, true, "list")
+            local scale = math.min(1, heightLimit / height)
+            mapFooter:SetScale(scale)
+            hint:SetSize(used * scale, height * scale)
+        else
+            mapFooter:SetScale(1)
+            hint:SetSize(used, height + 7)
+        end
     end
-    DockBanner(left, edge, stack)
+    if hint.list then
+        if hint.dockX ~= "list" then
+            hint.dockX = "list"
+            hint:ClearAllPoints()
+            hint:SetPoint("BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", coordinateInset, listBottom)
+        end
+        SetCoordinateBottom(11)
+    else
+        if hint:GetWidth() > width then left, stack = coordinateInset, true end
+        DockBanner(left, edge, stack)
+    end
 end
 
 local function UpdatePanHints(view)
@@ -1915,6 +1940,7 @@ local function UpdateHint()
         local room, left, edge, stack = BannerSpace(natural + 28)
         local width = math.max(1, math.min(natural, room - 28))
         if not islandNotice:IsShown() or islandNotice:GetWidth() ~= width then
+            hint.panel:Show()
             mapFooter:Hide()
             islandNotice:SetWidth(width)
             islandNotice:Show()

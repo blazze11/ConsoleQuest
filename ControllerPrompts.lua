@@ -252,6 +252,9 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
             widestLabel = math.max(widestLabel, math.ceil(reserveWidth))
         end
         local naturalWidth = glyphWidth + glyphGap + widestLabel
+        local desiredColumns = math.min(columns or #prompts, #prompts)
+        local desiredWidth = 2 * inset + desiredColumns * naturalWidth + (desiredColumns - 1) * gap
+        local list = fitContent == "list"
         local fittingColumns = math.floor((width + gap) / (naturalWidth + gap))
         local compactColumns = width >= 2 * (glyphWidth + glyphGap + compactLabelWidth) + gap and 2 or 1
         local columnLimit = centerRows and #prompts or defaultMaxColumns
@@ -326,14 +329,14 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
             local group = math.floor(prompt.position / 10)
             if group == 3 and shoulderCount <= columnCount then group = 2 end
             if not row or #row == columnCount or (not wrapByWidth and row.group ~= group) then
-                row = {group = group, height = minRowHeight}
+                row = {group = group, height = list and 1 or minRowHeight}
                 rows[#rows + 1] = row
             end
             row[#row + 1] = slot
             widestRow = math.max(widestRow, #row)
             local height = math.max(labelHeight, slot.glyph:GetStringHeight())
             height = math.max(height, MeasureReserve(measure, prompt.reserve, measure.GetStringHeight))
-            row.height = math.max(row.height, math.ceil(height) + 6)
+            row.height = math.max(row.height, math.ceil(height) + (list and 1 or 6))
         end
         for i = #prompts + 1, #slots do
             local slot = slots[i]
@@ -377,7 +380,7 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
                 end
             end
         end
-        if fitContent then return rowOffset + bottomPadding, width + 2 * inset end
+        if fitContent then return rowOffset + bottomPadding, width + 2 * inset, desiredWidth end
         return rowOffset + bottomPadding
     end
 
