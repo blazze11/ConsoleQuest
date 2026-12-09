@@ -16,6 +16,7 @@ local numericTextSettings = {
     detailsSize = {default = 11, min = 8, max = 24, step = 1, unit = " px"},
     outOfRangeOpacity = {default = 55, min = 20, max = 100, step = 5, unit = "%"},
 }
+local visibilitySettings = {showName = true, showCastBar = true, showTimer = true}
 local detailModes = {
     {"titleAndProgress", "Title + progress"},
     {"title", "Title only"},
@@ -48,7 +49,7 @@ function textSettings:GetSetting(key)
     local saved = GetSavedTextSettings()
     local numeric = numericTextSettings[key]
     if numeric then return ReadTextNumber(saved, key) .. numeric.unit end
-    if key == "showName" then return saved and saved.showName == false and "Off" or "On" end
+    if visibilitySettings[key] then return saved and saved[key] == false and "Off" or "On" end
     if key == "details" then return detailModes[GetDetailModeIndex(saved)][2] end
 end
 
@@ -176,6 +177,9 @@ questText:SetWordWrap(false)
 questText:SetTextColor(0.933, 0.933, 0.933)
 
 local timer = label:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+local timerFont, timerSize, timerFlags = timer:GetFont()
+local defaultTimerSize = math.max(8, math.min(24, math.floor(timerSize + 0.5)))
+numericTextSettings.timerSize = {default = defaultTimerSize, min = 8, max = 24, step = 1, unit = " px"}
 timer:SetPoint("BOTTOM", 0, 6)
 timer:SetTextColor(0.91, 0.82, 0.71)
 timer:SetAlpha(0)
@@ -183,6 +187,7 @@ timer:SetAlpha(0)
 local anchor, anchorToken, pendingGUID, removedPlate, removedToken
 local shownGUID, shownName, shownDetails, shownObjective, shownCount, shownInRange
 local nameVisible = true
+local barVisible, timerVisible = true, true
 local lastX, lastY, leavingRange
 local enabled = true
 local alpha, castAlpha, pickupAlpha = 0, 0, 0
@@ -193,8 +198,8 @@ local castResultGrace = 0.12
 
 local function SetCastAlpha(value)
     castAlpha = value
-    castFill:SetAlpha(value)
-    castEdge:SetAlpha(value)
+    castFill:SetAlpha(barVisible and value or 0)
+    castEdge:SetAlpha(barVisible and value or 0)
     timer:SetAlpha(value)
 end
 
@@ -294,8 +299,22 @@ local function ShowLabel(plate, token, guid, name, details, record, count, inRan
     anchorToken, shownGUID, shownObjective, shownCount = token, guid, record, count
     local newNameSize = ReadTextNumber(saved, "nameSize")
     local newDetailsSize = ReadTextNumber(saved, "detailsSize")
+    local showBar = not saved or saved.showCastBar ~= false
+    local showTimer = not saved or saved.showTimer ~= false
+    local newTimerSize = ReadTextNumber(saved, "timerSize")
+    if showBar ~= barVisible then
+        barVisible = showBar
+        SetCastAlpha(castAlpha)
+    end
     if name ~= shownName or details ~= shownDetails or showName ~= nameVisible
-        or newNameSize ~= nameSize or newDetailsSize ~= detailsSize then
+        or newNameSize ~= nameSize or newDetailsSize ~= detailsSize
+        or showTimer ~= timerVisible or newTimerSize ~= timerSize then
+        timerVisible = showTimer
+        timer:SetShown(showTimer)
+        if newTimerSize ~= timerSize then
+            timerSize = newTimerSize
+            timer:SetFont(timerFont, timerSize, timerFlags)
+        end
         if newNameSize ~= nameSize then
             nameSize = newNameSize
             objectText:SetFont(objectFont, nameSize, objectFlags)
@@ -324,8 +343,13 @@ local function ShowLabel(plate, token, guid, name, details, record, count, inRan
             details and questText:GetUnboundedStringWidth() or 0)) + 2)
         objectText:SetWidth(width)
         questText:SetWidth(width)
-        -- Leave room for the underline and the countdown in both layouts.
+        -- Keep the original spacing at the default font size and reclaim the countdown row when hidden.
         local height = 33 + (showName and nameSize or detailsSize)
+        if showTimer then
+            height = height + timerSize - defaultTimerSize
+        else
+            height = height - defaultTimerSize - 3
+        end
         if showName and details then height = height + 3 + detailsSize end
         label:SetSize(math.max(148, width + 22), height)
         underlineWidth = math.max(144, math.min(248, width + 34))
@@ -718,8 +742,8 @@ function textSettings:AdjustSetting(key, direction)
         local value = ReadTextNumber(saved, key) + numeric.step * direction
         saved[key] = math.max(numeric.min, math.min(numeric.max, value))
         if key == "outOfRangeOpacity" and rangeBlend then SetRangeBlend(rangeBlend) end
-    elseif key == "showName" then
-        saved.showName = saved.showName == false
+    elseif visibilitySettings[key] then
+        saved[key] = saved[key] == false
     elseif key == "details" then
         local index = (GetDetailModeIndex(saved) - 1 + direction) % #detailModes + 1
         saved.details = detailModes[index][1]

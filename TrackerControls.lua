@@ -285,6 +285,9 @@ if nameplateText then
     AddTextChoice("Quest details", "details", "Next format")
     AddTextChoice("Quest details size", "detailsSize", "Adjust")
     AddTextChoice("Out-of-range opacity", "outOfRangeOpacity", "Adjust")
+    AddTextChoice("Show progress bar", "showCastBar", "Toggle", "Progress Bar")
+    AddTextChoice("Show countdown", "showTimer", "Toggle")
+    AddTextChoice("Countdown text size", "timerSize", "Adjust")
 end
 
 local categories = {
