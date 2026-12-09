@@ -372,8 +372,7 @@ addon.JournalTitleFont = QuestFont_Huge and "QuestFont_Huge" or "GameFontNormalL
 local journalTitles = {
     questLog = "Quest Log",
     dungeons = "Dungeon Overview",
-    trackedChains = "Manually Tracked Chains",
-    inProgressChains = "Quest Chains in Progress",
+    questChains = "Quest Chains",
     settings = "Addon Settings",
 }
 addon.JournalTitles = journalTitles
@@ -1786,13 +1785,30 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     end
 end
 
+local chainViews = {"current", "tracked", "hidden"}
+local chainViewLabels = {current = "In Progress", tracked = "Tracked", hidden = "Hidden"}
+
+function card:UpdateChainViews()
+    self.chainViewCount = addon.HasHiddenChains() and 3 or 2
+    if self.trackShelf == "hidden" and self.chainViewCount == 2 then
+        self.trackShelf = "tracked"
+    end
+    local labels = {}
+    for i = 1, self.chainViewCount do
+        local view = chainViews[i]
+        labels[i] = (view == self.trackShelf and colorCodes.heading or colorCodes.muted) .. chainViewLabels[view] .. "|r"
+    end
+    questLogSummary:SetText(table.concat(labels, "  ·  "))
+end
+
 function card:Refresh(resetScroll, restoredPosition, revealSelection)
     local id = self.questId
     -- Reflow quest text only while its scroll content is visible.
     if not (id or self.chain or self.dungeons or self.lootDungeon or self.trackShelf or self.questList or self.dungeonFilterMenu)
         or not self:IsShown() then return end
     self.refreshing = true
-    questLogSummary:SetShown(self.questList == true)
+    if self.trackShelf then self:UpdateChainViews() end
+    questLogSummary:SetShown(self.questList == true or self.trackShelf ~= nil)
     local rowPool = self.trackShelf == "tracked" and trackedChainRows or defaultRows
     if rows ~= rowPool then
         for _, row in ipairs(rows) do row:Hide() end
@@ -1884,8 +1900,8 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         local current = self.trackShelf == "current"
         local chains = current and addon.GetCurrentChains() or addon.GetTrackedChains(hidden)
         if #chains == 0 then
-            Add(current and "No known quest chains in your log." or hidden and "No hidden chains."
-                or "Track a chain from " .. journalTitles.inProgressChains .. " or from its Actions menu.")
+            Add(current and "No quest chains in your log."
+                or "To track a chain, select it in In Progress and press Y.")
         end
         for _, chain in ipairs(chains) do
             local step = chain.current
@@ -2075,8 +2091,9 @@ function card:UpdateKeyHint()
             or row.canCompare and (self.compareKey == row.key and "Hide comparison" or "Compare stats")
             or row.quest and (row.quest.boss and "Loot" or "Details"))
         local prompts = self.hint(action, destination, scroll:GetVerticalScrollRange() > 0, #focusRows > 0)
-        local columns = (self.questList == true or self.chain or self.trackShelf) and 2 or nil
-        local bottom = detailFooter:SetPrompts(prompts, addon.QuestPanelWidth, columns) + 10
+        local emptyShelf = self.trackShelf and #focusRows == 0
+        local columns = not emptyShelf and (self.questList == true or self.chain or self.trackShelf) and 2 or nil
+        local bottom = detailFooter:SetPrompts(prompts, addon.QuestPanelWidth, columns, emptyShelf) + 10
         if bottom ~= detailBottom then
             detailBottom = bottom
             local refreshing = self.refreshing
@@ -2449,7 +2466,9 @@ function card:FitToContent()
     end
     scroll:SetPoint("TOPLEFT", 20, -top)
     local desired = content:GetHeight() + top + detailBottom + 4
-    if not self.dungeons and (not self.dungeon or #focusRows > 0) then desired = math.max(368, desired) end
+    if not self.dungeons and (not (self.dungeon or self.trackShelf) or #focusRows > 0) then
+        desired = math.max(368, desired)
+    end
     if self.boss and self.expandedLootKey then
         for _, row in ipairs(focusRows) do
             if row.key == self.expandedLootKey and row.reward and row.expandedHeight then
@@ -2551,11 +2570,13 @@ function addon.GetRaidAttunementView()
     return {id = root, name = route.name, chain = route, expandedQuest = root, focus = ChainFocusKey(root), scroll = 0}
 end
 
-function card:SwitchTrackedChains(direction)
-    if self.trackShelf == "tracked" and direction < 0 then
-        self:LoadQuest(nil, "Hidden chains", {trackShelf = "hidden", scroll = 0})
-    elseif self.trackShelf == "hidden" and direction > 0 then
-        self:LoadQuest(nil, journalTitles.trackedChains, {trackShelf = "tracked", scroll = 0})
+function card:SwitchChainView(direction)
+    for index = 1, self.chainViewCount do
+        if chainViews[index] == self.trackShelf then
+            local view = chainViews[(index - 1 + direction) % self.chainViewCount + 1]
+            self:LoadQuest(nil, journalTitles.questChains, {trackShelf = view, scroll = 0})
+            return
+        end
     end
 end
 

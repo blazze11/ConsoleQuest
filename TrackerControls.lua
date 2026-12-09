@@ -653,8 +653,7 @@ do
         {journalTitles.questLog, "quests", icon = "note"},
         {journalTitles.dungeons, "dungeon", icon = "dungeon", value = GetCurrentDungeonName},
         {"Dungeon Run", "run", icon = "watch", value = addon.GetDungeonRunStatus, hideWhenEmpty = true},
-        {journalTitles.trackedChains, "chains", icon = "chain"},
-        {journalTitles.inProgressChains, "currentchains", icon = "chain"},
+        {journalTitles.questChains, "chains", icon = "chain"},
         {"Raid Attunements", "attunements", icon = "key"},
         {journalTitles.settings, "settings", icon = "tools"},
     }, function(choice)
@@ -1093,28 +1092,26 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
             Add("PAD4", "Y", id and addon.IsControllerQuestTracked(id) and "Hide" or "Show", not id, {"Hide", "Show"})
         end
     elseif details.trackShelf then
-        local hiddenChains = details.trackShelf == "hidden"
-        local currentChains = details.trackShelf == "current"
-        local track = details:GetChainTrackTarget()
-        local group = track and track.group
-        local id = DetailsActionQuestID()
-        local canFocus, focused = GetFocusTarget(id)
-        Add("DIRPADVERTICAL", "↑↓", "Select", not hasChoices)
-        if hiddenChains then
-            Add("PADDRIGHT", "→", journalTitles.trackedChains)
-        elseif not currentChains then
-            Add("PADDLEFT", "←", "Hidden Chains")
-        end
-        Add("PADRSHOULDER", "RB", "Actions", not (track or CanOpenDetailsActions(id)))
-        Add("PADLSHOULDER", "LB", group and details:IsShelfChainExpanded(track) and "Collapse" or "Expand",
-            not group, {"Collapse", "Expand"})
-        Add("PAD1", "A", "Details", not group)
-        Add("PAD3", "X", focused and "Unfocus" or "Focus", not canFocus, {"Unfocus", "Focus"})
-        if currentChains then
-            Add("PAD4", "Y", track and addon.GetChainTracking(track.key) and "Untrack chain" or "Track chain",
-                not track, {"Track chain", "Untrack chain"})
-        else
-            Add("PAD4", "Y", hiddenChains and "Show" or "Hide", not track)
+        Add("DIRPADHORIZONTAL", "←→", "Change view")
+        if hasChoices then
+            local hiddenChains = details.trackShelf == "hidden"
+            local currentChains = details.trackShelf == "current"
+            local track = details:GetChainTrackTarget()
+            local group = track and track.group
+            local id = DetailsActionQuestID()
+            local canFocus, focused = GetFocusTarget(id)
+            Add("DIRPADVERTICAL", "↑↓", "Select")
+            Add("PADRSHOULDER", "RB", "Actions", not (track or CanOpenDetailsActions(id)))
+            Add("PADLSHOULDER", "LB", group and details:IsShelfChainExpanded(track) and "Collapse" or "Expand",
+                not group, {"Collapse", "Expand"})
+            Add("PAD1", "A", "Details", not group)
+            Add("PAD3", "X", focused and "Unfocus" or "Focus", not canFocus, {"Unfocus", "Focus"})
+            if currentChains then
+                Add("PAD4", "Y", track and addon.GetChainTracking(track.key) and "Untrack chain" or "Track chain",
+                    not track, {"Track chain", "Untrack chain"})
+            else
+                Add("PAD4", "Y", hiddenChains and "Show" or "Hide", not track)
+            end
         end
     elseif details.dungeonFilterMenu then
         Add("DIRPADVERTICAL", "↑↓", "Select")
@@ -2359,7 +2356,7 @@ local function HandleDetailsButton(button)
     elseif button == "PADDLEFT" or button == "PADDRIGHT" then
         local direction = button == "PADDLEFT" and -1 or 1
         if details.trackShelf then
-            details:SwitchTrackedChains(direction)
+            details:SwitchChainView(direction)
         elseif details.questList == true then
             local previous, following = details:GetAdjacentQuestLogZones()
             local target = following
@@ -2770,9 +2767,7 @@ OpenTracker = function(state, journal, returnToMenu)
         elseif journal == "quests" then
             OpenQuestLog()
         elseif journal == "chains" then
-            OpenDetails({text = journalTitles.trackedChains}, {trackShelf = "tracked", scroll = 0})
-        elseif journal == "currentchains" then
-            OpenDetails({text = journalTitles.inProgressChains}, {trackShelf = "current", scroll = 0})
+            OpenDetails({text = journalTitles.questChains}, {trackShelf = "current", scroll = 0})
         elseif attunement then
             OpenDetails({id = attunement.id, text = attunement.name}, attunement)
         end

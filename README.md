@@ -27,7 +27,7 @@ Under **Key Bindings → Console Quest**, bind **Open Field Journal** to open th
 | RB | Open actions for the selected quest. |
 | B | Go back. |
 
-The journal also lists **Quest Chains in Progress** and **Manually Tracked Chains**. Expand a chain to see its steps. From **Addon Settings**, you can change the tracker’s size, text, mouse bindings, and behavior in combat.
+Open **Quest Chains** to see chains **In Progress**. Press Y on a chain to track it. Use D-pad left or right to switch to **Tracked**, or to **Hidden** if you have hidden any chains. Expand a chain to see its steps. From **Addon Settings**, you can change the tracker’s size, text, mouse bindings, and behavior in combat.
 
 ![Quest Log grouped by zone, with the selected quest and controller actions](docs/screenshots/quest_log.png)
 
