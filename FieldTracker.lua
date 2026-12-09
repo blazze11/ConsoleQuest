@@ -38,9 +38,9 @@ local offsetStep = 8
 local fontRange = {8, 24, 1}
 local numericSettings = {
     width = {220, 550, 15}, height = {200, 720, 20}, backgroundOpacity = {0, 100, 5},
-    headerFont = fontRange, categoryFont = fontRange, objectiveFont = fontRange,
+    headerFont = fontRange, categoryHeadingFont = fontRange, questNameFont = fontRange, objectiveFont = fontRange,
 }
-local legacyFontOffsets = {headerFont = 2, categoryFont = 0, objectiveFont = -2}
+local legacyFontOffsets = {headerFont = 2, categoryHeadingFont = 0, questNameFont = 0, objectiveFont = -2}
 local combatOptions = {
     combatMode = {{"keep", "Keep visible"}, {"minimize", "Minimize"}, {"hide", "Hide"}},
     combatSection = {
@@ -104,6 +104,10 @@ local function GetNumericLayoutSetting(key)
     local layout = GetLayoutSettings()
     local value = layout[key]
     local bounds = numericSettings[key]
+    -- Older profiles used one size for both category headings and quest names.
+    if type(value) ~= "number" and (key == "categoryHeadingFont" or key == "questNameFont") then
+        value = layout.categoryFont
+    end
     if type(value) ~= "number" then
         local offset = legacyFontOffsets[key]
         if not offset then return defaults[key] end
@@ -345,6 +349,7 @@ function field:ResetAppearance(section)
     if section == "size" or section == "all" then
         settings.width, settings.height, settings.font = nil, nil, nil
         settings.headerFont, settings.categoryFont, settings.objectiveFont = nil, nil, nil
+        settings.categoryHeadingFont, settings.questNameFont = nil, nil
     end
     if section == "backdrop" or section == "all" then
         settings.background, settings.backgroundOpacity, settings.border = nil, nil, nil
@@ -1314,14 +1319,15 @@ function field:Refresh()
     local portraitColumns = math.max(1, math.floor((portraitWidth + portraitGap) / portraitStep))
     entries = BuildEntries(combatSection, portraitColumns)
     local headerSize = GetNumericLayoutSetting("headerFont")
-    local categorySize = GetNumericLayoutSetting("categoryFont")
+    local categorySize = GetNumericLayoutSetting("categoryHeadingFont")
+    local questNameSize = GetNumericLayoutSetting("questNameFont")
     local objectiveSize = GetNumericLayoutSetting("objectiveFont")
     local focusId = addon.GetDisplayedTrackerFocusID()
     local backgroundOpacity = settings.background == true and GetNumericLayoutSetting("backgroundOpacity") / 100 or 0
     local borderOpacity = settings.border ~= false and backgroundOpacity or 0
     if lastRender and lastRender.width == width and lastRender.maxHeight == maxHeight
         and lastRender.headerSize == headerSize and lastRender.categorySize == categorySize
-        and lastRender.objectiveSize == objectiveSize
+        and lastRender.questNameSize == questNameSize and lastRender.objectiveSize == objectiveSize
         and lastRender.scale == scale and lastRender.focusId == focusId and lastRender.backgroundOpacity == backgroundOpacity
         and lastRender.borderOpacity == borderOpacity and lastRender.combat == combat and SameVisibleEntries(previous) then
         for _, entry in ipairs(entries) do
@@ -1332,7 +1338,7 @@ function field:Refresh()
         return
     end
     lastRender = {width = width, maxHeight = maxHeight, scale = scale,
-        headerSize = headerSize, categorySize = categorySize, objectiveSize = objectiveSize,
+        headerSize = headerSize, categorySize = categorySize, questNameSize = questNameSize, objectiveSize = objectiveSize,
         focusId = focusId, backgroundOpacity = backgroundOpacity, borderOpacity = borderOpacity, combat = combat}
     wipe(rowsByKey)
     questItems:ResetIcons()
@@ -1356,7 +1362,8 @@ function field:Refresh()
             local button = rows[rowCount] or NewRow(content)
             rows[rowCount] = button
             button:SetPoint("TOPLEFT", 0, -contentHeight)
-            contentHeight = contentHeight + DrawRow(button, entry, width - 12, categorySize, objectiveSize, focusId)
+            local titleSize = entry.id and questNameSize or categorySize
+            contentHeight = contentHeight + DrawRow(button, entry, width - 12, titleSize, objectiveSize, focusId)
                 + (entry.heading and 2 or 0)
         end
     end

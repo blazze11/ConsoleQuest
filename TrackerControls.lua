@@ -687,7 +687,8 @@ do
             FieldSettingChoice("Width", "width", "Size"),
             FieldSettingChoice("Max height", "height"),
             FieldSettingChoice("Header", "headerFont", "Text size"),
-            FieldSettingChoice("Categories & quest names", "categoryFont"),
+            FieldSettingChoice("Category headings", "categoryHeadingFont"),
+            FieldSettingChoice("Quest names", "questNameFont"),
             FieldSettingChoice("Objectives", "objectiveFont"),
         }},
         {title = "Position", icon = "focus", choices = {
