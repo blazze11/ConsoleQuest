@@ -301,7 +301,7 @@ local function ReadPanZone(view, worldX, worldY)
         local ok, zoneText, fishingText = pcall(view.PlaceLabel, mapID, mapX, mapY, true)
         if ok then title, fishing = zoneText, fishingText end
     end
-    return {name = name, mapX = mapX, mapY = mapY, title = title, fishing = fishing}
+    return {mapX = mapX, mapY = mapY, title = title, fishing = fishing}
 end
 
 local function GetPanPosition()
@@ -337,7 +337,7 @@ local function UpdatePanMapInfo(view)
     AnchorDiamond()
     local room = coordinateCanvas:GetWidth() - 2 * coordinateInset
     if playerCoordinates:IsShown() then room = room - playerCoordinates:GetWidth() - coordinateGap end
-    WriteCoordinates(diamondCoordinates, panZoneInfo.name or "Diamond", panZoneInfo.mapX, panZoneInfo.mapY, math.max(1, room))
+    WriteCoordinates(diamondCoordinates, "Cursor", panZoneInfo.mapX, panZoneInfo.mapY, math.max(1, room))
     ShowZone(panZoneInfo.title, panZoneInfo.fishing)
 end
 
@@ -1658,20 +1658,15 @@ hint:SetHeight(32)
 addon.StyleQuestPanel(hint, 28)
 local mapFooter = addon.CreatePromptFooter(hint, 14)
 
-local function UpdatePlayerReadout(mapID)
+local function UpdatePlayerReadout()
     local mode = readouts.Mode("playerMapCoords")
     local playerID, x, y
     if mode ~= "Off" then playerID, x, y = GetPanPlayerPosition() end
     local visible = mode == "Always" or (mode == "Auto" and playerID and not readouts.OtherPlayerCoords(map))
     if visible then
-        local label = PLAYER or "Player"
-        if playerID and IsMapValue(mapID, "number") and playerID ~= mapID then
-            local info = C_Map.GetMapInfo(playerID)
-            if IsMapValue(info, "table") and IsMapValue(info.name, "string") then label = label .. " (" .. info.name .. ")" end
-        end
         local room = coordinateCanvas:GetWidth() - 2 * coordinateInset
         if panInput:IsShown() then room = (room - coordinateGap) / 2 end
-        WriteCoordinates(playerCoordinates, label, x, y, math.max(1, math.floor(room)))
+        WriteCoordinates(playerCoordinates, PLAYER or "Player", x, y, math.max(1, math.floor(room)))
     end
     playerCoordinates:SetShown(not not visible)
 end
@@ -1870,7 +1865,7 @@ local function UpdateHint()
     end
 
     local mapID = map:GetMapID()
-    UpdatePlayerReadout(mapID)
+    UpdatePlayerReadout()
     if not (panInput:IsShown() and view) then
         local title
         if readouts.Mode("mapZoneText") == "On" then
