@@ -288,7 +288,7 @@ if nameplateText then
 end
 
 local categories = {
-    {title = "Tracker", icon = "journal", choices = {
+    {title = "Tracker", reset = "resettracker", icon = "journal", choices = {
         {"Sort quests by", icon = "tools", action = "Next sort", value = function() return TrackerSort() end,
             adjust = function(direction) TrackerSort(direction) end},
         {"Auto-focus on quest progress", "autofocus", "autoFocusOnProgress", icon = "focus"},
@@ -296,14 +296,14 @@ local categories = {
         FieldSettingChoice("In combat", "combatMode", "Combat"),
         minimizeChoice,
     }},
-    {title = "Mouse Bindings", icon = "focus"},
-    {title = "Dungeons", icon = "dungeon", choices = {
+    {title = "Mouse Bindings", reset = "resetmouse", icon = "focus"},
+    {title = "Dungeons", reset = "resetdungeons", icon = "dungeon", choices = {
         {"Auto-select current dungeon", "autodungeon", "autoSelectDungeon", icon = "dungeon", group = "Dungeon Quests"},
         {"Track current dungeon quests", "trackdungeon", "trackCurrentDungeonQuests", icon = "journal"},
         {"Hide completed dungeon quests", "hidecompleted", "hideCompletedDungeonQuests", icon = "spent"},
         {"Show dungeon run tracker", "runtracker", "showDungeonRun", icon = "watch", group = "Dungeon Run"},
     }},
-    {title = "Journal & Map", icon = "note", choices = {
+    {title = "Journal & Map", reset = "resetjournalmap", icon = "note", choices = {
         {"Reopen journal after combat", "resume", "resumeAfterCombat", icon = "restore", group = "Journal"},
         {"Skip Questie objectives with map cursor", "skipobjectives", "skipObjectives", icon = "skip", group = "Map Cursor"},
         panStartChoice,
@@ -311,8 +311,8 @@ local categories = {
             value = function() return addon.AdjustWaypointProvider() end,
             adjust = function(direction) addon.AdjustWaypointProvider(direction) end},
     }},
-    {title = "Quest Object Nameplates", icon = "focus", choices = nameplateChoices},
-    {title = "XP Tracker", icon = "watch", choices = xpOptions},
+    {title = "Quest Object Nameplates", reset = "resetnameplates", icon = "focus", choices = nameplateChoices},
+    {title = "XP Tracker", reset = "resetxp", icon = "watch", choices = xpOptions},
 }
 
 local mouse = {
@@ -676,14 +676,14 @@ do
     end
 
     local trackerCategory, mouseCategory = categories[1], categories[2]
-    local appearance = {title = "Appearance & Layout", icon = "tools", choices = {}}
+    local appearance = {title = "Appearance & Layout", reset = "resetappearance", icon = "tools", choices = {}}
     local function ChooseSetting(choice)
         if type(choice) == "table" then ShowPanelMenu(choice.menu)
         else ApplyTrackerSetting(choice) end
     end
     local function BackToAppearance() ShowPanelMenu(appearance.menu) end
     local appearancePages = {
-        {title = "Size & Text", icon = "tools", choices = {
+        {title = "Size & Text", reset = "resetsizetext", icon = "tools", choices = {
             FieldSettingChoice("Width", "width", "Size"),
             FieldSettingChoice("Max height", "height"),
             FieldSettingChoice("Header", "headerFont", "Text size"),
@@ -697,13 +697,21 @@ do
             FieldSettingChoice("Vertical offset", "offsetY"),
             {"Reset tracker position", "resettrackerposition", icon = "restore", action = "Reset position", gapBefore = true},
         }},
-        {title = "Background & Border", icon = "journal", choices = {
+        {title = "Background & Border", reset = "resetbackdrop", icon = "journal", choices = {
             {"Show background", "trackerbackground", "background", icon = "journal", previewBackdrop = true},
             FieldSettingChoice("Background opacity", "backgroundOpacity", nil, true),
             {"Show border", "trackerborder", "border", icon = "journal", previewBackdrop = true},
         }},
     }
+    local function AddCategoryReset(page)
+        if page.reset then
+            page.choices[#page.choices + 1] = {"Reset " .. page.title, page.reset, icon = "restore",
+                action = "Reset", gapBefore = true, previewBackdrop = page.reset == "resetbackdrop"}
+        end
+    end
+
     for _, page in ipairs(appearancePages) do
+        AddCategoryReset(page)
         page.menu = CreatePanelMenu(page.title, page.choices, function(choice) ApplyTrackerSetting(choice) end,
             BackToAppearance, "Back")
         page.menu.previewAppearance = true
@@ -712,6 +720,7 @@ do
         appearance.choices[#appearance.choices + 1] = SettingsPageChoice(page)
     end
 
+    AddCategoryReset(appearance)
     appearance.menu = CreatePanelMenu(appearance.title, appearance.choices, ChooseSetting,
         function() ShowPanelMenu(trackerCategory.menu) end, "Back")
     table.insert(trackerCategory.choices, 1, SettingsPageChoice(appearance))
@@ -759,6 +768,7 @@ do
 
     local categoryChoices = {}
     for _, category in ipairs(categories) do
+        AddCategoryReset(category)
         category.menu = CreatePanelMenu(category.title, category.choices, ChooseSetting, BackToSettings, "Back")
         category.menu.GetValue = function(_, key) return GetSettingValue(key) end
         categoryChoices[#categoryChoices + 1] = SettingsPageChoice(category)
@@ -1370,6 +1380,11 @@ function addon.PopulateMapSettingsMenu(root)
                     start:CreateRadio(option[2], function(selected) return GetPanStartIndex() == selected end,
                         SetPanStartIndex, index)
                 end
+            elseif command == category.reset then
+                submenu:CreateButton(label, function()
+                    ApplyTrackerSetting(command)
+                    return MenuResponse.Refresh
+                end)
             elseif key then
                 local checkbox = submenu:CreateCheckbox(label, function()
                     return GetSettingValue(key) == true
@@ -2838,17 +2853,58 @@ function addon.OpenAddonSettings()
     ShowPanelMenu(settingsMenu)
 end
 
+local categoryResets = {
+    resetsizetext = function() field:ResetAppearance("size") end,
+    resetbackdrop = function() field:ResetAppearance("backdrop") end,
+    resetappearance = function() field:ResetAppearance("all") end,
+    resettrackerposition = function() field:ResetAppearance("position") end,
+    resettracker = function(settings)
+        settings.autoFocusOnProgress, settings.autoCollapseCompletedQuests = nil, nil
+        pendingAutoFocus, progressSnapshots = nil, {}
+        field:ResetTrackerSettings()
+    end,
+    resetmouse = function(settings)
+        settings[mouse.quests.settingsKey], settings[mouse.headers.settingsKey] = nil, nil
+    end,
+    resetdungeons = function(settings)
+        if settings.trackCurrentDungeonQuests == false then addon.GetDungeonTrackerSettings().pausedInstance = nil end
+        settings.autoSelectDungeon, settings.trackCurrentDungeonQuests = nil, nil
+        settings.hideCompletedDungeonQuests, settings.showDungeonRun = nil, nil
+        addon.QueueDungeonTracking()
+        field:QueueRefresh()
+        if details:IsShown() then details:Refresh() end
+    end,
+    resetjournalmap = function(settings)
+        settings.resumeAfterCombat, settings.skipObjectives = nil, nil
+        settings.panStartMode, settings.waypointProvider = nil, nil
+        CancelResume()
+        if addon.ApplyObjectiveFilter then addon.ApplyObjectiveFilter() end
+    end,
+    resetnameplates = function(settings)
+        settings.showQuestObjectNameplates, settings.questObjectNameplateText = nil, nil
+        if addon.RefreshQuestObjectNameplate then addon.RefreshQuestObjectNameplate() end
+    end,
+    resetxp = function(settings)
+        for key in pairs(xpDefaultsOn) do settings[key] = nil end
+        mainMenu.xpForecast:RefreshSettings()
+    end,
+}
+
 ApplyTrackerSetting = function(command, report)
     local xpOption = xpCommands[command]
-    if not xpOption and command ~= "autofocus" and command ~= "autocollapse"
+    local resetCategory = categoryResets[command]
+    if not xpOption and not resetCategory and command ~= "autofocus" and command ~= "autocollapse"
         and command ~= "autodungeon" and command ~= "hidecompleted"
         and command ~= "trackdungeon" and command ~= "runtracker" and command ~= "skipobjectives" and command ~= "objectplates"
-        and command ~= "resume" and command ~= "reset" and command ~= "resettrackerposition"
+        and command ~= "resume" and command ~= "reset"
         and command ~= "trackerbackground" and command ~= "trackerborder" and command ~= "trackerlock" then return end
     if InCombatLockdown() then return true end
     local settings = GetJournalSettings()
     local message
-    if xpOption then
+    if resetCategory then
+        resetCategory(settings)
+        message = "Category settings reset."
+    elseif xpOption then
         local label, _, key = unpack(xpOption)
         settings[key] = settings[key] == false
         mainMenu.xpForecast:RefreshSettings()
@@ -2856,10 +2912,6 @@ ApplyTrackerSetting = function(command, report)
     elseif command == "trackerbackground" then
         local enabled = field:ToggleBackground()
         message = "Tracker background " .. (enabled and "enabled." or "disabled.")
-    elseif command == "resettrackerposition" then
-        field:ResetPosition()
-        if field.OnPositionChanged then field.OnPositionChanged() end
-        message = "Tracker position reset."
     elseif command == "trackerlock" then
         message = field:TogglePositionLock() and "Tracker position locked." or "Tracker position unlocked."
     elseif command == "trackerborder" then

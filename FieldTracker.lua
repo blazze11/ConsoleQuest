@@ -340,6 +340,31 @@ function field:ResetPosition()
     self:Refresh()
 end
 
+function field:ResetAppearance(section)
+    local settings = GetLayoutSettings()
+    if section == "size" or section == "all" then
+        settings.width, settings.height, settings.font = nil, nil, nil
+        settings.headerFont, settings.categoryFont, settings.objectiveFont = nil, nil, nil
+    end
+    if section == "backdrop" or section == "all" then
+        settings.background, settings.backgroundOpacity, settings.border = nil, nil, nil
+    end
+    if section == "position" or section == "all" then
+        FinishDrag()
+        settings.positionLocked = nil
+        self:ResetPosition()
+    else
+        self:Refresh()
+    end
+    if section ~= "backdrop" and self.OnPositionChanged then self.OnPositionChanged() end
+end
+
+function field:ResetTrackerSettings()
+    local settings = GetLayoutSettings()
+    settings.sort, settings.combatMode, settings.combatSection = nil, nil, nil
+    self:ResetAppearance("all")
+end
+
 function field:TogglePositionLock()
     local settings = GetLayoutSettings()
     settings.positionLocked = settings.positionLocked == false
