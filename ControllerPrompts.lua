@@ -210,6 +210,17 @@ local function MeasureReserve(measure, reserve, size)
     return largest
 end
 
+local function SetLegendTextShadow(text, list)
+    if list then
+        text:SetShadowColor(0, 0, 0, 0.9)
+        text:SetShadowOffset(1.5, -1.5)
+    else
+        local font = text:GetFontObject()
+        text:SetShadowColor(font:GetShadowColor())
+        text:SetShadowOffset(font:GetShadowOffset())
+    end
+end
+
 -- Prompts use {button, fallback, label} with optional disabled and reserve fields.
 -- reserve is an alternative label or list of labels that the slot must be able to fit.
 -- Centered footers with automatic columns wrap by width. Other layouts start a row
@@ -314,7 +325,12 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
                     end)
                 end
             end
-            local alpha = prompt.disabled and 0.4 or 1
+            if list or slot.listShadow then
+                SetLegendTextShadow(slot.label, list)
+                SetLegendTextShadow(slot.glyph, list)
+                slot.listShadow = list
+            end
+            local alpha = prompt.disabled and (list and 0.55 or 0.4) or 1
             slot.glyph:SetWidth(glyphWidth)
             slot.glyph:SetText(glyphs[i])
             slot.glyph:SetAlpha(alpha)

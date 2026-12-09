@@ -1777,7 +1777,8 @@ local function SetMapPrompts(prompts, columns)
         if hint.dockX ~= "list" then
             hint.dockX = "list"
             hint:ClearAllPoints()
-            hint:SetPoint("BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", coordinateInset, listBottom)
+            -- The footer already pads the glyphs. The corner buttons are below the list.
+            hint:SetPoint("BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", 4, listBottom)
         end
         SetCoordinateBottom(11)
     else
