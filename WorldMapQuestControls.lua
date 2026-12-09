@@ -221,15 +221,16 @@ playerCoordinates:Hide()
 local diamondCoordinates = CreateCoordinatePill(panInput, "MapCursorCoordinates")
 diamondCoordinates:SetFrameStrata("FULLSCREEN_DIALOG")
 
+local coordinateBottom = 11
 local function AnchorDiamond()
     local besidePlayer = playerCoordinates:IsShown()
-    if diamondCoordinates.besidePlayer == besidePlayer then return end
-    diamondCoordinates.besidePlayer = besidePlayer
+    if diamondCoordinates.besidePlayer == besidePlayer and diamondCoordinates.bottom == coordinateBottom then return end
+    diamondCoordinates.besidePlayer, diamondCoordinates.bottom = besidePlayer, coordinateBottom
     diamondCoordinates:ClearAllPoints()
     if besidePlayer then
         diamondCoordinates:SetPoint("LEFT", playerCoordinates, "RIGHT", coordinateGap, 0)
     else
-        diamondCoordinates:SetPoint("BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", coordinateInset, 11)
+        diamondCoordinates:SetPoint("BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", coordinateInset, coordinateBottom)
     end
 end
 AnchorDiamond()
@@ -1682,44 +1683,61 @@ hint:Hide()
 
 local mapPromptSignature
 local mapDragging = false
-local function UpdateHintPosition()
-    local gap = 6
-    local bottom, screenBottom = map:GetBottom(), UIParent:GetBottom()
-    local height = hint:GetHeight()
+-- OpenMap can place its quest list beside or over the canvas. Compare frame
+-- edges in the banner's units so differing effective scales don't shift it.
+local function BannerSpace(preferredWidth)
     local scale = hint:GetEffectiveScale()
-    local room = bottom and screenBottom
-        and (bottom * map:GetEffectiveScale() - screenBottom * UIParent:GetEffectiveScale()) / scale
-    local maximized = map.IsMaximized and map:IsMaximized()
-    local inside = not mapDragging and (maximized or (room and room >= 0 and room < height + gap))
-    local side, offset, strata = "TOP", -gap, map:GetFrameStrata()
-    if inside then
-        -- Leave the map's bottom controls clear when the bar needs to sit inside the map.
-        side, offset, strata = "BOTTOM", math.max(0, math.min(68, map:GetHeight() - height - gap)), "DIALOG"
+    local canvasScale = coordinateCanvas:GetEffectiveScale()
+    local edge = coordinateCanvas:GetWidth() * canvasScale / scale
+    local log = GetQuestLog()
+    if log and log:IsVisible() then
+        local left, logLeft = coordinateCanvas:GetLeft(), log:GetLeft()
+        if left and logLeft then
+            local boundary = (logLeft * log:GetEffectiveScale() - left * canvasScale) / scale
+            if boundary > 0 then edge = math.min(edge, boundary) end
+        end
     end
-    local point = side .. "LEFT"
-    local currentPoint, _, _, _, currentOffset = hint:GetPoint(1)
-    if currentPoint ~= point or currentOffset ~= offset then
+    local right = edge - coordinateInset
+    local left = coordinateInset
+    if playerCoordinates:IsShown() then left = left + playerCoordinates:GetWidth() + coordinateGap end
+    if panInput:IsShown() then left = left + diamondCoordinates:GetWidth() + coordinateGap end
+    local stack = right - left < preferredWidth
+    if stack then left = coordinateInset end
+    return math.max(1, math.floor(right - left)), left, edge, stack
+end
+
+local function SetCoordinateBottom(y)
+    if coordinateBottom == y then return end
+    coordinateBottom = y
+    playerCoordinates:ClearAllPoints()
+    playerCoordinates:SetPoint("BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", coordinateInset, y)
+    AnchorDiamond()
+end
+
+local function DockBanner(left, edge, stack)
+    local w = hint:GetWidth()
+    local x = math.max(left, math.min((edge - w) / 2, edge - coordinateInset - w))
+    if hint.dockX ~= x then
+        hint.dockX = x
         hint:ClearAllPoints()
-        hint:SetPoint(point, map, "BOTTOMLEFT", 0, offset)
-        hint:SetPoint(side .. "RIGHT", map, "BOTTOMRIGHT", 0, offset)
+        hint:SetPoint("BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", x, 0)
     end
-    if hint:GetFrameStrata() ~= strata then hint:SetFrameStrata(strata) end
-    local level = map:GetFrameLevel() + 5
-    if hint:GetFrameLevel() ~= level then hint:SetFrameLevel(level) end
+    SetCoordinateBottom(stack and (hint:GetHeight() + coordinateGap) or 11)
 end
+hint:SetFrameStrata("DIALOG")
+hint:SetFrameLevel(map:GetFrameLevel() + 5)
+hint:SetScript("OnHide", function() SetCoordinateBottom(11) end)
 
-local function SetMapDragging(dragging)
-    if mapDragging == dragging then return end
-    mapDragging = dragging
-    if hint:IsVisible() and not InCombatLockdown() then UpdateHintPosition() end
-end
-
--- Keep the bar on the same map edge throughout the drag. Dock again after the map is dropped.
-hooksecurefunc(map, "StartMoving", function() SetMapDragging(true) end)
-hooksecurefunc(map, "StopMovingOrSizing", function() SetMapDragging(false) end)
+hooksecurefunc(map, "StartMoving", function() mapDragging = true end)
+hooksecurefunc(map, "StopMovingOrSizing", function() mapDragging = false end)
 
 local function SetMapPrompts(prompts, columns)
-    local width = map:GetWidth()
+    local width, left, edge, stack = BannerSpace(#prompts > 1 and 320 or 140)
+    if columns and width < 600 then
+        for i = #prompts, 1, -1 do
+            if prompts[i].disabled then table.remove(prompts, i) end
+        end
+    end
     local fields = {width, columns or "auto"}
     for _, prompt in ipairs(prompts) do
         fields[#fields + 1] = table.concat({prompt[1], prompt[2], prompt[3],
@@ -1728,9 +1746,10 @@ local function SetMapPrompts(prompts, columns)
     local signature = table.concat(fields, "\030")
     if signature ~= mapPromptSignature then
         mapPromptSignature = signature
-        hint:SetHeight(mapFooter:SetPrompts(prompts, width, columns, true) + 7)
+        local height, used = mapFooter:SetPrompts(prompts, width, columns, true, true)
+        hint:SetSize(used, height + 7)
     end
-    UpdateHintPosition()
+    DockBanner(left, edge, stack)
 end
 
 local function UpdatePanHints(view)
@@ -1892,15 +1911,17 @@ local function UpdateHint()
     end
     if IsMapValue(mapID, "number") and mapID == 2521 and not addon.GetOpenMapDisplay(OpenMapAPI) then
         SetMapCursorBindings(nil)
-        local width = math.max(1, map:GetWidth() - 28)
+        local natural = math.ceil(islandNotice:GetUnboundedStringWidth())
+        local room, left, edge, stack = BannerSpace(natural + 28)
+        local width = math.max(1, math.min(natural, room - 28))
         if not islandNotice:IsShown() or islandNotice:GetWidth() ~= width then
             mapFooter:Hide()
             islandNotice:SetWidth(width)
             islandNotice:Show()
             mapPromptSignature = nil
-            hint:SetHeight(math.max(32, islandNotice:GetStringHeight() + 12))
+            hint:SetSize(math.min(room, width + 28), math.max(32, islandNotice:GetStringHeight() + 12))
         end
-        UpdateHintPosition()
+        DockBanner(left, edge, stack)
         hint:Show()
         return
     elseif islandNotice:IsShown() then

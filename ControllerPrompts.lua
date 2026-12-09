@@ -228,7 +228,7 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
     local measure = footer:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     measure:Hide()
 
-    function footer:SetPrompts(prompts, parentWidth, columns, centerRows)
+    function footer:SetPrompts(prompts, parentWidth, columns, centerRows, fitContent)
         local width = math.max(1, (parentWidth or parent:GetWidth()) - 2 * inset)
         local shoulderCount = 0
         for i, prompt in ipairs(prompts) do
@@ -256,7 +256,11 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
         local compactColumns = width >= 2 * (glyphWidth + glyphGap + compactLabelWidth) + gap and 2 or 1
         local columnLimit = centerRows and #prompts or defaultMaxColumns
         local columnCount = columns or math.max(1, math.min(columnLimit, #prompts, math.max(compactColumns, fittingColumns)))
-        local wrapByWidth = centerRows and not columns
+        if fitContent and columns then
+            local limit = math.floor((width + gap) / (glyphWidth + glyphGap + compactLabelWidth + gap))
+            columnCount = math.max(1, math.min(columnCount, #prompts, limit))
+        end
+        local wrapByWidth = centerRows and (not columns or fitContent)
         if wrapByWidth and #prompts > columnCount then
             columnCount = math.ceil(#prompts / math.ceil(#prompts / columnCount))
         end
@@ -339,6 +343,7 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
             slot.label:Hide()
         end
 
+        if fitContent then width = widestRow * columnWidth + math.max(0, widestRow - 1) * gap end
         local rowOffset = 0
         for _, line in ipairs(rows) do
             local rowCenterY = -rowOffset - line.height / 2
@@ -372,6 +377,7 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
                 end
             end
         end
+        if fitContent then return rowOffset + bottomPadding, width + 2 * inset end
         return rowOffset + bottomPadding
     end
 
