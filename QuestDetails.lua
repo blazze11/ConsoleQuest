@@ -1318,7 +1318,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     if dungeonComplete or state == "completed" then
         row.text:SetTextColor(unpack(colors.completed))
     elseif questRow or (quest and quest.id) or detailValue then
-        row.text:SetTextColor(unpack(colors.questTitle))
+        row.text:SetTextColor(unpack(quest and quest.isFocused and colors.active or colors.questTitle))
     elseif section or subheading then
         row.text:SetTextColor(unpack(colors.heading))
     elseif fact then
@@ -1607,7 +1607,6 @@ local function AddQuestLogRows(addRow)
         end
         local tracked = addon.IsControllerQuestTracked(quest.Id)
         local status = tracked and colorCodes.active .. "Shown|r" or colorCodes.muted .. "Hidden|r"
-        if quest.Id == focusedId then status = status .. " · Focused" end
         local complete = quest:IsComplete()
         local state = "active"
         if complete == -1 then
@@ -1620,7 +1619,7 @@ local function AddQuestLogRows(addRow)
         local weekly = weeklyQuests[quest.Id]
         local label = weekly and (text .. " " .. colorCodes.active .. "(Weekly)|r") or text
         addRow(label, "quest", weekly and symbols.weekly or QuestStatusIcon(state), quest.Id, nil,
-            {id = quest.Id, text = text, zoneName = category, zoneHeading = zoneHeading}, nil, status)
+            {id = quest.Id, text = text, zoneName = category, zoneHeading = zoneHeading, isFocused = quest.Id == focusedId}, nil, status)
     end
     if #quests == 0 then addRow("No quests in your quest log.") end
     return #quests, ready
