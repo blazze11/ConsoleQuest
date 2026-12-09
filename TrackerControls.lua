@@ -312,6 +312,7 @@ local categories = {
         panStartChoice,
         addon.MapReadouts.Choice("Player coordinates", "playerMapCoords", "Map display"),
         addon.MapReadouts.Choice("Zone text", "mapZoneText"),
+        addon.MapReadouts.Choice("Legend background", "mapLegendBackground"),
         {"Waypoint provider", icon = "waypoint", action = "Next provider", group = "Waypoints",
             value = function() return addon.AdjustWaypointProvider() end,
             adjust = function(direction) addon.AdjustWaypointProvider(direction) end},
@@ -2916,6 +2917,7 @@ local categoryResets = {
         settings.resumeAfterCombat, settings.skipObjectives = nil, nil
         settings.panStartMode, settings.waypointProvider = nil, nil
         settings.playerMapCoords, settings.mapZoneText = nil, nil
+        settings.mapLegendBackground = nil
         CancelResume()
         if addon.ApplyObjectiveFilter then addon.ApplyObjectiveFilter() end
     end,

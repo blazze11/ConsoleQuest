@@ -1728,6 +1728,7 @@ hooksecurefunc(map, "StartMoving", function() mapDragging = true end)
 hooksecurefunc(map, "StopMovingOrSizing", function() mapDragging = false end)
 
 local function SetMapPrompts(prompts)
+    hint.panel:SetShown(readouts.Mode("mapLegendBackground") == "On")
     local edge = VisibleCanvasWidth()
     local canvasHeight = coordinateCanvas:GetHeight() * coordinateCanvas:GetEffectiveScale() / hint:GetEffectiveScale()
     local top = (panZoneLabel.headerDepth or 0) + 6

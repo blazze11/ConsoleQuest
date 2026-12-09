@@ -5,6 +5,7 @@ addon.MapReadouts = readouts
 local modes = {
     playerMapCoords = {"Auto", "Always", "Off"},
     mapZoneText = {"Auto", "On", "Off"},
+    mapLegendBackground = {"On", "Off"},
 }
 
 function readouts.Mode(key)
@@ -14,7 +15,7 @@ function readouts.Mode(key)
         if value == saved then return value, i end
     end
     if key == "mapZoneText" then return "On", 2 end
-    return "Auto", 1
+    return modes[key][1], 1
 end
 
 function readouts.Choice(label, key, group)
