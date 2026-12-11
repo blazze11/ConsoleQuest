@@ -7,6 +7,7 @@ local encounterRosters = {}
 local livingGuids, livingNames = {}, {}
 local rareSightings, sightingsRun = {}, nil
 local rareBlinkSeconds = 5
+local demoRareKillTime = 9
 local resumeSeconds = 90 * 60
 local exitConfirmationSeconds = 2
 local localizedBossNames = addon.ForeverDungeonBossNames or {}
@@ -201,7 +202,8 @@ function addon.GetFieldDungeonRun(showRows)
                             displayID = portrait and portrait.displayID,
                             lootMembers = not entry.bossIndex and entry.members or nil,
                             state = done and "completed" or "active", rare = entry.rare == true, optional = entry.optional,
-                            spotted = not done and view == run and rareSightings[entry] and rareSightings[entry] > GetTime(),
+                            spotted = not done and ((view == run and rareSightings[entry] and rareSightings[entry] > GetTime())
+                                or (view == demoRun and entry == demoRun.rare and demoRun.elapsed >= demoRareKillTime - rareBlinkSeconds)),
                         }
                     end
                 end
@@ -258,7 +260,7 @@ local function UpdateDemo()
     demoRun.items[1].count = math.floor(elapsed / 2)
     demoRun.items[2].count = math.floor(elapsed / 12)
     for i = 1, math.floor(elapsed / demoBossInterval) do DefeatDemoEncounter(demoRun.bosses[i]) end
-    if demoRun.rare and elapsed >= 9 then DefeatDemoEncounter(demoRun.rare) end
+    if demoRun.rare and elapsed >= demoRareKillTime then DefeatDemoEncounter(demoRun.rare) end
     field:QueueRefresh()
 end
 
@@ -453,16 +455,17 @@ end
 
 local NameFromCombatText = addon.MatchDungeonRunText
 
-local function SpotRare(npc, name)
+local function SpotRare(npc, name, encounter)
     name = NormalizeNameForMatch(name)
-    if not (npc or name) then return end
+    if not (npc or name or encounter) then return end
     local areas = GetRunAreas(run)
     local found
     for _, area in ipairs(areas or {}) do
         for _, boss in ipairs(GetEncounterRoster(area)) do
             if boss.rare then
                 for _, member in ipairs(boss.members) do
-                    if npc and member.ids.npcs and tContains(member.ids.npcs, npc)
+                    if encounter and member.ids.encounters and tContains(member.ids.encounters, encounter)
+                        or npc and member.ids.npcs and tContains(member.ids.npcs, npc)
                         or not npc and MatchesMemberName(member, name) then
                         if found and found ~= boss then return end
                         found = boss
@@ -486,6 +489,10 @@ local function ObserveUnit(unit, changed, scanLiving)
     if type(unit) ~= "string" or not CanRecordKills() then return end
     if changed then livingNames[unit] = nil end
     local dead = GetPublicValue(UnitIsDead(unit))
+    if dead == nil and scanLiving and UnitHealth then
+        local health = GetPublicValue(UnitHealth(unit))
+        if type(health) == "number" and health > 0 then dead = false end
+    end
     if dead ~= true and not (dead == false and (scanLiving or run.manualReset)
         and UnitExists and GetPublicValue(UnitExists(unit))) then return end
     local guid = GetPublicValue(UnitGUID(unit))
@@ -517,6 +524,7 @@ local function ScanUnits(scanLiving)
     ObserveUnit("mouseover", false, scanLiving)
     ObserveUnit("focus", false, scanLiving)
     ObserveUnit("softinteract", false, scanLiving)
+    ObserveUnit("softenemy", false, scanLiving)
     local plates = C_NamePlate and C_NamePlate.GetNamePlates and GetPublicValue(C_NamePlate.GetNamePlates())
     if not plates or (issecrettable and issecrettable(plates)) then return end
     for _, plate in ipairs(plates) do
@@ -604,7 +612,7 @@ local events = addon.CreateFrame("Frame", "DungeonRunEvents")
 for _, event in ipairs({"PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED",
     "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "CHAT_MSG_SYSTEM", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_FLAGS",
     "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "PLAYER_FOCUS_CHANGED", "PLAYER_SOFT_INTERACT_CHANGED",
-    "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED",
+    "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "UNIT_NAME_UPDATE", "PLAYER_SOFT_ENEMY_CHANGED",
     "UNIT_HEALTH", "LOOT_READY", "LOOT_OPENED", "START_LOOT_ROLL",
     "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PARTY_KILL", "UNIT_DIED",
     "CHAT_MSG_COMBAT_HOSTILE_DEATH", "CHAT_MSG_COMBAT_XP_GAIN"}) do
@@ -620,6 +628,10 @@ events:SetScript("OnEvent", function(_, event, ...)
         end
     elseif event == "PLAYER_REGEN_DISABLED" or event == "ENCOUNTER_START" then
         if not (run and run.combatStarted) then SyncDungeonRun(event) end
+        if event == "ENCOUNTER_START" and CanRecordKills() then
+            local id, name = ...
+            SpotRare(nil, GetPublicValue(name), GetPublicValue(id))
+        end
     elseif event == "UNIT_FLAGS" then
         local unit = GetPublicValue((...))
         if run and not run.closed and not run.combatStarted and type(unit) == "string"
@@ -683,8 +695,10 @@ events:SetScript("OnEvent", function(_, event, ...)
         ObserveUnit("focus", true, true)
     elseif event == "PLAYER_SOFT_INTERACT_CHANGED" then
         ObserveUnit("softinteract", true, true)
-    elseif event == "NAME_PLATE_UNIT_ADDED" then
-        ObserveUnit((...), true, true)
+    elseif event == "PLAYER_SOFT_ENEMY_CHANGED" then
+        ObserveUnit("softenemy", true, true)
+    elseif event == "NAME_PLATE_UNIT_ADDED" or event == "UNIT_NAME_UPDATE" then
+        ObserveUnit((...), event == "NAME_PLATE_UNIT_ADDED", true)
     elseif event == "NAME_PLATE_UNIT_REMOVED" then
         local unit = GetPublicValue((...))
         ObserveUnit(unit)

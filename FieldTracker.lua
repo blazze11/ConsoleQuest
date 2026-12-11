@@ -1107,22 +1107,21 @@ local function DrawRow(row, entry, width, size, bodySize, focusId)
 end
 
 local function SetRarePortraitBlink(button, active)
-    local blink = button.rimBlink
+    local blink = button.portraitBlink
     if active then
         if not blink then
-            blink = button.rim:CreateAnimationGroup()
+            blink = button.portrait:CreateAnimationGroup()
             blink:SetLooping("BOUNCE")
             local fade = blink:CreateAnimation("Alpha")
             fade:SetFromAlpha(1)
             fade:SetToAlpha(0.25)
             fade:SetDuration(0.4)
             fade:SetSmoothing("IN_OUT")
-            button.rimBlink = blink
+            button.portraitBlink = blink
         end
         if not blink:IsPlaying() then blink:Play() end
     elseif blink and blink:IsPlaying() then
         blink:Stop()
-        button.rim:SetAlpha(1)
     end
 end
 
