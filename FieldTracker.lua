@@ -1188,6 +1188,9 @@ local function NewBossPortrait()
         if GameTooltip and not GameTooltip:IsForbidden() and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
     end
     button:SetScript("OnLeave", HideTooltip)
+    button:SetScript("OnShow", function(self)
+        SetRarePortraitBlink(self, self.entry and self.entry.spotted)
+    end)
     button:SetScript("OnHide", function(self)
         HideTooltip(self)
         SetRarePortraitBlink(self, false)

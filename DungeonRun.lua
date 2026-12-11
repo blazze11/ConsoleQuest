@@ -5,9 +5,6 @@ local run, currentDungeon, isExactDungeonMatch, ghostRun, demoRun
 local outsideRun, pendingExit, aliveOutsideAt
 local encounterRosters = {}
 local livingGuids, livingNames = {}, {}
-local rareSightings, sightingsRun = {}, nil
-local rareBlinkSeconds = 5
-local demoRareKillTime = 9
 local resumeSeconds = 90 * 60
 local exitConfirmationSeconds = 2
 local localizedBossNames = addon.ForeverDungeonBossNames or {}
@@ -49,7 +46,7 @@ local function GetEncounterRoster(area)
     local group = combined[area.id]
     local members = {}
     for _, name in ipairs(group or {}) do members[name] = true end
-    local combinedEntry = group and {name = group.name, members = {}, any = group.any, encounter = group.encounter,
+    local combinedEntry = group and {key = area.id .. ":" .. group.name, name = group.name, members = {}, any = group.any, encounter = group.encounter,
         requiredFor = group.requiredFor and area.id .. ":" .. group.requiredFor}
     for index, boss in ipairs(addon.ForeverDungeonLoot[area.id] or {}) do
         if group and boss.name == group.name then
@@ -69,7 +66,7 @@ local function GetEncounterRoster(area)
                 end
                 combinedEntry.members[#combinedEntry.members + 1] = record
             else
-                local entry = {name = boss.name, members = {record}, bossIndex = index,
+                local entry = {key = key, name = boss.name, members = {record}, bossIndex = index,
                     rare = boss.tag == "Rare", optional = boss.tag == "Optional"}
                 if ids.members then
                     entry.previousKey, entry.members, entry.encounters = key, {}, ids.encounters
@@ -197,13 +194,12 @@ function addon.GetFieldDungeonRun(showRows)
                     if bosses then
                         local portrait = addon.ForeverDungeonLoot[area.id][entry.bossIndex or entry.firstBossIndex]
                         bosses[#bosses + 1] = {
-                            key = area.id .. ":" .. entry.name, name = entry.name,
+                            key = entry.key, name = entry.name,
                             dungeon = area, bossIndex = entry.bossIndex, firstBossIndex = entry.firstBossIndex,
                             displayID = portrait and portrait.displayID,
                             lootMembers = not entry.bossIndex and entry.members or nil,
                             state = done and "completed" or "active", rare = entry.rare == true, optional = entry.optional,
-                            spotted = not done and ((view == run and rareSightings[entry] and rareSightings[entry] > GetTime())
-                                or (view == demoRun and entry == demoRun.rare and demoRun.elapsed >= demoRareKillTime - rareBlinkSeconds)),
+                            spotted = not done and view.rareSightings and view.rareSightings[entry.key] == true,
                         }
                     end
                 end
@@ -216,6 +212,7 @@ function addon.GetFieldDungeonRun(showRows)
 end
 
 local demoBossInterval = 6
+local demoRareSightingTime, demoRareKillTime = 4, 9
 
 local function StopDemo()
     demoRun = nil
@@ -235,7 +232,7 @@ function addon.ToggleDungeonRunDemo()
         return
     end
     demoRun = {
-        dungeon = dungeon, started = GetServerTime(), elapsed = 0, lootedCoins = 0, kills = {},
+        dungeon = dungeon, started = GetServerTime(), elapsed = 0, lootedCoins = 0, kills = {}, rareSightings = {},
         items = {{count = 0, price = 150}, {count = 0, price = 6400}}, bosses = {},
     }
     for _, entry in ipairs(GetEncounterRoster(dungeon)) do
@@ -260,7 +257,10 @@ local function UpdateDemo()
     demoRun.items[1].count = math.floor(elapsed / 2)
     demoRun.items[2].count = math.floor(elapsed / 12)
     for i = 1, math.floor(elapsed / demoBossInterval) do DefeatDemoEncounter(demoRun.bosses[i]) end
-    if demoRun.rare and elapsed >= demoRareKillTime then DefeatDemoEncounter(demoRun.rare) end
+    if demoRun.rare and elapsed >= demoRareSightingTime then
+        demoRun.rareSightings[demoRun.rare.key] = true
+        if elapsed >= demoRareKillTime then DefeatDemoEncounter(demoRun.rare) end
+    end
     field:QueueRefresh()
 end
 
@@ -353,7 +353,6 @@ local function SyncDungeonRun(event)
     run.difficulty = difficulty or run.difficulty
     outsideRun, pendingExit, aliveOutsideAt = nil, nil, nil
     if previous ~= run then livingGuids, livingNames = {}, {} end
-    if sightingsRun ~= run then rareSightings, sightingsRun = {}, run end
     if run.started then
         -- Keep the elapsed time for older runs with recorded activity. Idle runs can still wait for a pull.
         if not run.combatStarted and (next(run.kills) or (run.lootedCoins or run.gold or 0) > 0 or #(run.items or {}) > 0) then
@@ -475,13 +474,11 @@ local function SpotRare(npc, name, encounter)
             end
         end
     end
-    if not found or rareSightings[found] or IsDefeated(found, run.kills) then return end
-    rareSightings[found] = GetTime() + rareBlinkSeconds
+    if not found or IsDefeated(found, run.kills) then return end
+    run.rareSightings = run.rareSightings or {}
+    if run.rareSightings[found.key] then return end
+    run.rareSightings[found.key] = true
     field:QueueRefresh()
-    local activeRun = run
-    C_Timer.After(rareBlinkSeconds, function()
-        if run == activeRun then field:QueueRefresh() end
-    end)
 end
 
 local function ObserveUnit(unit, changed, scanLiving)
