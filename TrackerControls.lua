@@ -1083,7 +1083,7 @@ local function DetailsActionQuestID()
     if not details.chain then return details.questId end
     local row = details.focused
     local quest = row and row.quest
-    if not quest then return end
+    if not (quest and quest.id) then return end
     local function InLog(id)
         return trackerData.ContainsQuest(id) or (C_QuestLog and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id))
     end
@@ -1186,7 +1186,7 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
         Add("PADRSHOULDER", "RB", "Actions",
             not (quest and (CanOpenDetailsActions(id) or details:GetChainTrackTarget())))
         local mapLabel = QuestMapLabel(id)
-        Add("PAD1", "A", "Details", not quest)
+        Add("PAD1", "A", quest and quest.accessRoute and "How to get the key" or "Details", not quest)
         Add("PAD3", "X", mapLabel or "Show on map", not mapLabel, {"Show on map", "Show turn-in"})
         Add("PAD4", "Y", "Jump to step", not details:CanJumpToChainStep())
         if dungeon and details.expandedQuest then back = "Collapse" end

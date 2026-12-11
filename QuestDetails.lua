@@ -1331,7 +1331,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.badges:SetPoint("RIGHT", row, "RIGHT", -8, 0)
     end
     row.text:ClearAllPoints()
-    if (boss and not bossDescription) or (style == "quest" and card.questList == true) then
+    if (boss and not bossDescription) or (quest and quest.accessRoute) or (style == "quest" and card.questList == true) then
         row.text:SetPoint("LEFT", row, "LEFT", inset, 0)
     else
         row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset, prerequisite and -4 or tile and -7 or -headingInset)
@@ -1882,6 +1882,11 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             local requirement = "Requires " .. step.objectiveDungeon
             summary = summary and (summary .. "\n" .. requirement) or requirement
         end
+        if self.chain and self.chain.entranceKey and step.id == (entry or step).currentStepId then
+            local field = step.state == "ready" and "finishedBy" or "startedBy"
+            local location = addon.GetQuestLocation(step.id, field)
+            if location then summary = summary and (summary .. "\n" .. location) or location end
+        end
         if step.optional then
             if entry.expandable then
                 text = "Optional · " .. text
@@ -1980,7 +1985,13 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             zone:SetText(groups and ("Dungeon quests · %d"):format(groups.total or #groups.quests)
                 or "Unverified Questie zone list")
         end
-        if self.chain.access then Add(self.chain.access) end
+        local keyRoute = self.chain.area == 2057 and addon.GetScholomanceKeyRoute()
+        if keyRoute then
+            Add("Skeleton Key", "quest", ReadAPIResult(itemIcon, keyRoute.entranceKey), "access:skeletonKey",
+                nil, {accessRoute = keyRoute})
+        elseif self.chain.access then
+            Add(self.chain.access)
+        end
         if self.dungeon then
             for _, weekly in ipairs(addon.GetDungeonWeeklyQuests(self.dungeon.id)) do
                 Add(weekly.text, "quest", symbols.weekly, weekly.id, nil, weekly, "Weekly  ·  Collect " .. weekly.objective)
@@ -2789,6 +2800,17 @@ function card:Activate(openDetails)
         self.compareKey = self.compareKey ~= row.key and row.key or nil
         self:Refresh(false, nil, true)
     elseif row.quest then
+        local route = row.quest.accessRoute
+        if route then
+            local _, _, groups = addon.GetDungeonChainSteps(route)
+            local entry = groups and groups.quests[1]
+            if entry then
+                self.history[#self.history + 1] = CaptureNavigation(self)
+                self:LoadQuest(entry.id, route.name, {chain = route, expandedQuest = entry.id,
+                    focus = ChainFocusKey(entry.currentStepId or entry.id, entry.id), scroll = 0})
+            end
+            return
+        end
         if self.pinQuestActions and row.quest.fromPin and not openDetails then
             return addon.OpenMapQuestActions(row.quest)
         end

@@ -966,7 +966,7 @@ function addon.GetQuestAreaName(area)
     if trackerUtils.GetZoneNameByID then return trackerUtils:GetZoneNameByID(area) end
 end
 
-local function GetQuestLocation(id, field)
+function addon.GetQuestLocation(id, field)
     local name, endpoints = GetEndpoint(id, field)
     if not name or not endpoints or not distanceUtils.GetNearestFinisherOrStarter then return name end
     local _, area, nearestName = distanceUtils.GetNearestFinisherOrStarter(endpoints)
@@ -1063,6 +1063,18 @@ function addon.GetLinearQuestRoute(id)
         if not CharacterMatches(step) then return end
     end
     return route
+end
+
+local scholomanceKeyQuests = {Alliance = 5505, Horde = 5511}
+
+function addon.GetScholomanceKeyRoute()
+    local id = scholomanceKeyQuests[UnitFactionGroup("player")]
+    local route = id and addon.GetLinearQuestRoute(id)
+    if route then
+        route.name = QuestName(id)
+        route.entranceKey = 13704
+        return route
+    end
 end
 
 local dungeonShortNames = {
@@ -1182,10 +1194,10 @@ function addon.GetDungeonQuestPreview(route, id, chainRoot)
         requirement = override and override.requirement,
         requiredClasses = quest.requiredClasses,
         pickup = (location and location[1]) or (override and override.pickup)
-            or (stops and stops[1]) or GetQuestLocation(id, "startedBy"),
+            or (stops and stops[1]) or addon.GetQuestLocation(id, "startedBy"),
         pickupDungeon = quest.pickupDungeon,
         turnIn = location and (location[2] or location[1]) or (override and override.turnIn)
-            or (stops and stops[2]) or GetQuestLocation(id, "finishedBy"),
+            or (stops and stops[2]) or addon.GetQuestLocation(id, "finishedBy"),
         position = position,
         chainName = position and entry.id ~= id and entry.name or nil,
         progress = quest.status == laterPhaseStatus and laterPhaseStatus or (progress ~= prerequisite and progress or nil),
