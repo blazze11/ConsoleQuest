@@ -164,7 +164,7 @@ addon.foreverDungeonQuests = {
         Horde = {7481},
     },
     lbrs = {
-        neutral = {4729, 4743, 4788, 4862, 4866, 4867, 8966, 8989},
+        neutral = {4729, 4743, 4788, 4862, 4866, 4867, 5103, 8966, 8989},
         Alliance = {4701, 5081, 5089},
         Horde = {4724, 4903, 4983},
     },
@@ -366,6 +366,9 @@ addon.foreverDungeonQuestOverrides = {
         objectiveNote = "Pick up the quest from Kharan Mighthammer in Blackrock Depths, then deliver his news to King Magni Bronzebeard in Ironforge."},
     [4363] = {pickupDungeon = 1584},
     [5002] = {outsideDungeon = true, pickupDungeon = "lbrs"},
+    [5103] = {pickupDungeon = "lbrs", pickup = "Human Remains, on the lowest level of Lower Blackrock Spire",
+        turnIn = "Malyfous Darkhammer, Everlook, Winterspring",
+        requirement = "Requires Blacksmithing 270.", skill = {164, 270}},
 
     -- Dungeon Journal 3.0.3 dungeon quest notes.
     [4121] = {objectiveNote = "If you lose the shackles, ask Lexlort in Kargath for a replacement."},
@@ -457,6 +460,7 @@ addon.foreverDungeonQuestOverrides = {
     [1051] = {pickupDungeon = "scarletGraveyard"},
     [2240] = {breadcrumbs = {2398}, pickupDungeon = 1337},
     [96335] = {pickupDungeon = "alcaz", pickup = "Mason Connery, while still chained", level = 48,
+        turnIn = "Mason Connery in Alcaz Prison. After you free him, you can also turn it in at the prison entrance.",
         requirement = "Leave The Questioner alive until Mason Connery assigns this quest."},
     [96337] = {pickupDungeon = "alcaz", pickup = "Mason Connery, after freeing him", level = 48,
         turnIn = "Loose floorboards, Moonbrook inn, Westfall",
