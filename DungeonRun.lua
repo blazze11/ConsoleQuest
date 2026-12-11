@@ -175,8 +175,19 @@ function addon.GetDungeonRunStatus()
     end
 end
 
+function addon.GetDungeonRunReputation()
+    local view = demoRun or GetTrackedRun()
+    if view and not view.closed then return view.reputation end
+end
+
 local function RunStats(view)
-    return FormatTime(view) .. "  ·  " .. FormatCoin(addon.DungeonRunLootValue(view))
+    local text = FormatTime(view) .. "  ·  " .. FormatCoin(addon.DungeonRunLootValue(view))
+    if view.reputation then
+        local highest = 0
+        for _, gain in pairs(view.reputation) do highest = math.max(highest, gain) end
+        if highest > 0 then text = text .. "  ·  +" .. (BreakUpLargeNumbers or tostring)(highest) .. " rep" end
+    end
+    return text
 end
 
 function addon.GetFieldDungeonRun(showRows)
@@ -254,6 +265,7 @@ local function UpdateDemo()
     local elapsed = math.min(GetServerTime() - demoRun.started, #demoRun.bosses * demoBossInterval)
     if elapsed <= demoRun.elapsed then return end
     demoRun.elapsed = elapsed
+    demoRun.reputation = {["Demo faction"] = math.ceil(elapsed / 3) * 5}
     demoRun.lootedCoins = math.floor(elapsed / 3) * 211
     demoRun.items[1].count = math.floor(elapsed / 2)
     demoRun.items[2].count = math.floor(elapsed / 12)
@@ -450,6 +462,7 @@ local function StartReturnedCopy(visit)
     fresh.difficulty, fresh.instanceName = run.difficulty, run.instanceName
     fresh.combatStarted = visit.combatStarted or GetServerTime()
     fresh.kills, fresh.rareSightings = visit.kills, visit.rareSightings
+    fresh.reputation = visit.reputation
     fresh.lootedCoins = (run.lootedCoins or run.gold or 0) - visit.priorCoins
     for _, item in ipairs(run.items or {}) do
         local count = item.count - (visit.priorItemCounts[item.key] or 0)
@@ -679,6 +692,24 @@ local function ClearResetRun(message)
     end
 end
 
+local function AddReputation(view, faction, amount)
+    view.reputation = view.reputation or {}
+    view.reputation[faction] = (view.reputation[faction] or 0) + amount
+end
+
+local function RecordReputation(message)
+    message = GetPublicValue(message)
+    if type(message) ~= "string" or not CanRecordKills() then return end
+    message = message:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    local faction, points = addon.MatchDungeonRunText(message,
+        FACTION_STANDING_INCREASED or "Reputation with %s increased by %d.", "suffix")
+    local amount = points and tonumber((points:gsub("%D", "")))
+    if not faction or not amount or amount <= 0 then return end
+    AddReputation(run, faction, amount)
+    if run.returnVisit then AddReputation(run.returnVisit, faction, amount) end
+    if not demoRun then field:UpdateRunStats(RunStats(run), true) end
+end
+
 local function NeedsCombatStart()
     return not run or not run.combatStarted or (run.returnVisit and not run.returnVisit.combatStarted)
 end
@@ -690,13 +721,15 @@ for _, event in ipairs({"PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ZONE_
     "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "UNIT_NAME_UPDATE", "PLAYER_SOFT_ENEMY_CHANGED",
     "UNIT_HEALTH", "LOOT_READY", "LOOT_OPENED", "START_LOOT_ROLL",
     "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PARTY_KILL", "UNIT_DIED",
-    "CHAT_MSG_COMBAT_HOSTILE_DEATH", "CHAT_MSG_COMBAT_XP_GAIN"}) do
+    "CHAT_MSG_COMBAT_HOSTILE_DEATH", "CHAT_MSG_COMBAT_XP_GAIN", "CHAT_MSG_COMBAT_FACTION_CHANGE"}) do
     pcall(events.RegisterEvent, events, event)
 end
 local lootEvents = {CHAT_MSG_LOOT = true, CHAT_MSG_MONEY = true, GET_ITEM_INFO_RECEIVED = true}
 for event in pairs(lootEvents) do pcall(events.RegisterEvent, events, event) end
 events:SetScript("OnEvent", function(_, event, ...)
-    if lootEvents[event] then
+    if event == "CHAT_MSG_COMBAT_FACTION_CHANGE" then
+        RecordReputation((...))
+    elseif lootEvents[event] then
         if run and not run.closed and currentDungeon and IsInInstance()
             and addon.UpdateDungeonRunLoot(run, event, ...) and not demoRun then
             if field:HasVisibleRunStats() then field:UpdateRunStats(RunStats(run)) end

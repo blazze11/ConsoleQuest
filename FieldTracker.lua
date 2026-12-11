@@ -456,6 +456,28 @@ local function SetRowMouseEnabled(row, combat)
     end
 end
 
+local function ShowRunReputation(row)
+    if not (row.entry and row.entry.key == "field:run:stats" and GameTooltip) or GameTooltip:IsForbidden() then return end
+    local totals = addon.GetDungeonRunReputation()
+    if not totals or not next(totals) then return end
+    local factions = {}
+    for faction in pairs(totals) do factions[#factions + 1] = faction end
+    table.sort(factions, function(a, b)
+        if totals[a] == totals[b] then return a < b end
+        return totals[a] > totals[b]
+    end)
+    GameTooltip:SetOwner(row, "ANCHOR_LEFT")
+    GameTooltip:SetText("Reputation this run")
+    for _, faction in ipairs(factions) do
+        GameTooltip:AddDoubleLine(faction, "+" .. (BreakUpLargeNumbers or tostring)(totals[faction]))
+    end
+    GameTooltip:Show()
+end
+
+local function HideRunReputation(row)
+    if GameTooltip and not GameTooltip:IsForbidden() and GameTooltip:IsOwned(row) then GameTooltip:Hide() end
+end
+
 local function NewRow(parent)
     local row = addon.CreateFrame("Button", "FieldTrackerRow", parent)
     addon.CreateJournalSelection(row)
@@ -478,6 +500,9 @@ local function NewRow(parent)
             OpenRowDetails(self)
         end
     end)
+    row:HookScript("OnEnter", ShowRunReputation)
+    row:HookScript("OnLeave", HideRunReputation)
+    row:HookScript("OnHide", HideRunReputation)
     addon.HookJournalRowHover(row, function(self)
         if field.OnHoverRow then field.OnHoverRow(self.entry) end
     end)
@@ -1240,8 +1265,12 @@ local function DrawBossPortrait(button, entry, column, y, combat)
     addon.SetJournalSelected(button, entry.key == selectedRowKey)
 end
 
-function field:UpdateRunStats(text)
-    if runText and runText:GetText() ~= text then runText:SetText(text) end
+function field:UpdateRunStats(text, reputationChanged)
+    if not runText then return end
+    if runText:GetText() ~= text then runText:SetText(text) end
+    if reputationChanged and GameTooltip and not GameTooltip:IsForbidden() and GameTooltip:IsOwned(runText:GetParent()) then
+        ShowRunReputation(runText:GetParent())
+    end
 end
 
 function field:HasVisibleRunStats()
