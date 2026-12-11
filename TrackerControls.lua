@@ -642,7 +642,7 @@ do
 
     local resetRunMenu = CreatePanelMenu("Reset tracked run?", {
         {"Keep current run", "keep", icon = "journal"},
-        {"Reset timer, loot, and bosses", "reset", icon = "restore"},
+        {"Reset all run progress", "reset", icon = "restore"},
     }, function(choice)
         if choice == "reset" then
             addon.ApplyDungeonRunAction("reset", dungeonRunMenu.target)
@@ -654,7 +654,7 @@ do
 
     dungeonRunMenu = CreatePanelMenu("Dungeon Run", {
         {"Reset tracked run", "reset", icon = "restore"},
-        {"Close run", "close", icon = "conceal", hideWhenEmpty = true, value = function()
+        {"Stop run", "close", icon = "conceal", hideWhenEmpty = true, value = function()
             local _, open = addon.GetDungeonRunStatus()
             if open then return "" end
         end},
@@ -920,7 +920,7 @@ local function RefreshLegend(entry)
         elseif entry.runAreas then Add("PAD1", "A", "Dungeon overview")
         elseif entry.chain then Add("PAD1", "A", "Details")
         elseif entry.expandable then Add("PAD1", "A", entry.isCollapsed and "Expand" or "Collapse") end
-        if HasDungeonRunActions(entry) then Add("PADRSHOULDER", "RB", "Run actions") end
+        if HasDungeonRunActions(entry) then Add("PADRSHOULDER", "RB", "Reset / stop run") end
         if entry.destination == "dungeon" then
             Add("PAD3", "X", journalTitles.dungeons)
         elseif entry.destination == "attunements" then

@@ -168,8 +168,9 @@ local function GetRunView()
 end
 
 function addon.GetDungeonRunStatus()
+    if demoRun then return "Demo · " .. demoRun.dungeon.name, true, demoRun end
     local view = GetTrackedRun()
-    if view and not demoRun then
+    if view then
         local _, dungeon = GetRunAreas(view)
         if dungeon then return dungeon.name, not view.closed, view end
     end
@@ -231,18 +232,7 @@ local function StopDemo()
     field:QueueRefresh()
 end
 
-function addon.ToggleDungeonRunDemo()
-    if demoRun then StopDemo() return end
-    if not (Questie.IsForever and addon.IsQuestieReady()) then
-        print("Console Quest: Wait for Questie to finish loading, then try /cq rundemo again.")
-        return
-    end
-    local _, areas = addon.GetDungeonCatalogue()
-    local dungeon = areas.drowned
-    if not dungeon or #GetEncounterRoster(dungeon) == 0 then
-        print("Console Quest: Drowned City demo data is unavailable.")
-        return
-    end
+local function StartDemo(dungeon)
     demoRun = {
         dungeon = dungeon, started = GetServerTime(), elapsed = 0, lootedCoins = 0, kills = {}, rareSightings = {},
         items = {{count = 0, price = 150}, {count = 0, price = 6400}}, bosses = {},
@@ -255,6 +245,21 @@ function addon.ToggleDungeonRunDemo()
         end
     end
     field:QueueRefresh()
+end
+
+function addon.ToggleDungeonRunDemo()
+    if demoRun then StopDemo() return end
+    if not (Questie.IsForever and addon.IsQuestieReady()) then
+        print("Console Quest: Wait for Questie to finish loading, then try /cq rundemo again.")
+        return
+    end
+    local _, areas = addon.GetDungeonCatalogue()
+    local dungeon = areas.drowned
+    if not dungeon or #GetEncounterRoster(dungeon) == 0 then
+        print("Console Quest: Drowned City demo data is unavailable.")
+        return
+    end
+    StartDemo(dungeon)
 end
 
 local function DefeatDemoEncounter(entry)
@@ -652,7 +657,14 @@ local function ScanLootWindow()
 end
 
 function addon.ApplyDungeonRunAction(action, target)
-    if InCombatLockdown() or demoRun then return end
+    if InCombatLockdown() then return end
+    if demoRun then
+        if target ~= demoRun then return end
+        if action == "reset" then StartDemo(demoRun.dungeon)
+        elseif action == "close" then StopDemo()
+        else return end
+        return true
+    end
     local view = GetTrackedRun()
     local saved = GetRunSettings()
     if not view or view ~= target or view ~= saved.run then return end
