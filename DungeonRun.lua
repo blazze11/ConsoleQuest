@@ -3,12 +3,22 @@ local _, addon = ...
 local field = addon.FieldTracker
 local run, currentDungeon, isExactDungeonMatch, ghostRun, demoRun
 local outsideRun, pendingExit, aliveOutsideAt
-local encounterRosters = {}
+local encounterRosters, rareRosters = {}, {}
 local livingGuids, livingNames = {}, {}
 local resumeSeconds = 90 * 60
 local exitConfirmationSeconds = 2
 local localizedBossNames = addon.ForeverDungeonBossNames or {}
 local bossDrops = addon.ForeverDungeonBossDrops or {}
+
+-- Inferred matches belong to the visible unit token. Only identified sightings
+-- go into the saved run, so a shared level cannot permanently light two bosses.
+local possibleRares = {}
+
+local function IsPossibleRare(key)
+    for _, candidates in pairs(possibleRares) do
+        if tContains(candidates, key) then return true end
+    end
+end
 
 local function GetPublicValue(value)
     if not (issecretvalue and issecretvalue(value)) then return value end
@@ -213,6 +223,7 @@ function addon.GetFieldDungeonRun(showRows)
                             summoned = portrait and (portrait.summoned or portrait.tag == "Summoned"),
                             lootMembers = not entry.bossIndex and entry.members or nil,
                             state = done and "completed" or "active", rare = entry.rare == true, optional = entry.optional,
+                            possible = entry.rare and not done and view == run and IsPossibleRare(entry.key),
                             spotted = not done and view.rareSightings and view.rareSightings[entry.key] == true,
                         }
                     end
@@ -389,7 +400,9 @@ local function SyncDungeonRun(event)
     local saved = GetRunSettings()
     local now = GetServerTime()
     ghostRun = nil
+    local previousDungeon = currentDungeon
     currentDungeon, isExactDungeonMatch = addon.GetCurrentDungeon()
+    if currentDungeon ~= previousDungeon then possibleRares = {} end
     if not currentDungeon then
         UpdateOutsideRun(saved, event, now)
         run = nil
@@ -410,7 +423,7 @@ local function SyncDungeonRun(event)
     run.awaitingReturn, run.leftAt = nil, nil
     run.difficulty = difficulty or run.difficulty
     outsideRun, pendingExit, aliveOutsideAt = nil, nil, nil
-    if previous ~= run then livingGuids, livingNames = {}, {} end
+    if previous ~= run then livingGuids, livingNames, possibleRares = {}, {}, {} end
     if run.started then
         -- Keep the elapsed time for older runs with recorded activity. Idle runs can still wait for a pull.
         if not run.combatStarted and (next(run.kills) or (run.lootedCoins or run.gold or 0) > 0 or #(run.items or {}) > 0) then
@@ -545,27 +558,7 @@ end
 
 local NameFromCombatText = addon.MatchDungeonRunText
 
-local function SpotRare(npc, name, encounter)
-    name = NormalizeNameForMatch(name)
-    if not (npc or name or encounter) then return end
-    local areas = GetRunAreas(run)
-    local found
-    for _, area in ipairs(areas or {}) do
-        for _, boss in ipairs(GetEncounterRoster(area)) do
-            if boss.rare then
-                for _, member in ipairs(boss.members) do
-                    if encounter and member.ids.encounters and tContains(member.ids.encounters, encounter)
-                        or npc and member.ids.npcs and tContains(member.ids.npcs, npc)
-                        or not npc and MatchesMemberName(member, name) then
-                        if found and found ~= boss then return end
-                        found = boss
-                        break
-                    end
-                end
-            end
-        end
-    end
-    if not found then return end
+local function MarkRare(found)
     if run.returnVisit then run.returnVisit.rareSightings[found.key] = true end
     if IsDefeated(found, run.kills) then return end
     run.rareSightings = run.rareSightings or {}
@@ -574,24 +567,142 @@ local function SpotRare(npc, name, encounter)
     field:QueueRefresh()
 end
 
-local function ObserveUnit(unit, changed, scanLiving)
+local function GetRareRoster(area)
+    if not rareRosters[area.id] then
+        local rares = {}
+        for _, boss in ipairs(GetEncounterRoster(area)) do
+            if boss.rare then rares[#rares + 1] = boss end
+        end
+        rareRosters[area.id] = rares
+    end
+    return rareRosters[area.id]
+end
+
+local function FindRare(npc, name, encounter)
+    if not npc then name = NormalizeNameForMatch(name) end
+    if not (npc or name or encounter) then return end
+    local found
+    for _, area in ipairs(GetRunAreas(run) or {}) do
+        for _, boss in ipairs(GetRareRoster(area)) do
+            for _, member in ipairs(boss.members) do
+                if encounter and member.ids.encounters and tContains(member.ids.encounters, encounter)
+                    or npc and member.ids.npcs and tContains(member.ids.npcs, npc)
+                    or not npc and MatchesMemberName(member, name) then
+                    if found and found ~= boss then return end
+                    found = boss
+                    break
+                end
+            end
+        end
+    end
+    return found
+end
+
+local function SetPossibleRares(unit, matches)
+    local previous = possibleRares[unit]
+    if previous == matches then return end
+    if previous and matches and #previous == #matches then
+        local same = true
+        for index, key in ipairs(matches) do
+            if previous[index] ~= key then same = false break end
+        end
+        if same then return end
+    end
+    possibleRares[unit] = matches
+    field:QueueRefresh()
+end
+
+local function MatchRarePlate(unit, alive)
+    local rank = UnitClassification and GetPublicValue(UnitClassification(unit))
+    local level = UnitLevel and GetPublicValue(UnitLevel(unit))
+    if type(level) ~= "number" or level <= 0 then level = nil end
+    local silver = rank == "rare" or rank == "rareelite"
+    -- Ragglesnout can present as an ordinary level-40 elite humanoid in Forever.
+    local elite = currentDungeon.id == 722 and rank == "elite" and level == 40
+    if not silver and not elite then return end
+    if elite then
+        if not UnitCreatureType then return end
+        local kind, id = UnitCreatureType(unit)
+        if GetPublicValue(id) ~= 7 and GetPublicValue(kind) ~= "Humanoid" then return end
+    end
+    local areas = GetRunAreas(run)
+    local matches, count, candidate, candidateLevel = {}, 0, nil, nil
+    local silverBossRoom
+    for _, area in ipairs(areas or {}) do
+        -- Timmy and Urok can have silver portraits at these levels too.
+        if area.id == "stratholmeLiving" and (not level or level == 58) then silverBossRoom = "crusaderssquare" end
+        if area.id == "lbrs" and (not level or level == 60) then silverBossRoom = "hordemarcity" end
+        for _, boss in ipairs(GetRareRoster(area)) do
+            local info = addon.ForeverDungeonLoot[area.id][boss.bossIndex]
+            local bossLevel = tonumber(info.level)
+            if (silver and (not level or not bossLevel or level == bossLevel))
+                or (elite and boss.name == "Ragglesnout") then
+                count = count + 1
+                candidate, candidateLevel = boss, bossLevel
+                if not IsDefeated(boss, run.kills) then matches[#matches + 1] = boss.key end
+            end
+        end
+    end
+    if silverBossRoom then
+        if UnitIsBossMob and GetPublicValue(UnitIsBossMob(unit)) then return end
+        local subZone = GetSubZoneText and NormalizeNameForMatch(GetPublicValue(GetSubZoneText()))
+        local minimapZone = GetMinimapZoneText and NormalizeNameForMatch(GetPublicValue(GetMinimapZoneText()))
+        if subZone == silverBossRoom or minimapZone == silverBossRoom then return end
+    end
+    if alive and silver and level and count == 1 and not silverBossRoom and candidateLevel == level then
+        MarkRare(candidate)
+    elseif next(matches) then
+        return matches
+    end
+end
+
+local function ObserveUnit(unit, changed, scanLiving, sightingOnly)
     unit = GetPublicValue(unit)
     if type(unit) ~= "string" or not CanRecordKills() then return end
     if changed then livingNames[unit] = nil end
     local dead = GetPublicValue(UnitIsDead(unit))
     if dead == nil and scanLiving and UnitHealth then
         local health = GetPublicValue(UnitHealth(unit))
+        if health == 0 then
+            SetPossibleRares(unit)
+            return
+        end
         if type(health) == "number" and health > 0 then dead = false end
     end
-    if dead ~= true and not (dead == false and (scanLiving or run.manualReset)
-        and UnitExists and GetPublicValue(UnitExists(unit))) then return end
+    if dead == true then
+        SetPossibleRares(unit)
+        if sightingOnly then return end
+    elseif not (scanLiving or (run.manualReset and dead == false)) then
+        return
+    elseif not (UnitExists and GetPublicValue(UnitExists(unit))) then
+        SetPossibleRares(unit)
+        return
+    end
     local guid = GetPublicValue(UnitGUID(unit))
     local npc = CreatureID(guid)
-    -- A corpse with a restricted GUID may still have a readable NPC name.
-    if not npc and (guid or GetPublicValue(UnitIsPlayer(unit)) ~= false
-        or GetPublicValue(UnitPlayerControlled(unit)) ~= false) then return end
+    if not npc then
+        local player = GetPublicValue(UnitIsPlayer(unit))
+        local controlled = GetPublicValue(UnitPlayerControlled(unit))
+        if guid or player or controlled or (dead == true and (player ~= false or controlled ~= false)) then
+            SetPossibleRares(unit)
+            return
+        end
+    end
     local name = GetPublicValue(UnitName(unit))
-    if not dead and scanLiving then SpotRare(npc, name) end
+    if scanLiving and dead ~= true then
+        local matches
+        if npc or (type(name) == "string" and name ~= "" and name ~= UNKNOWNOBJECT and name ~= UNKNOWN) then
+            local boss = FindRare(npc, name)
+            if boss then
+                if dead == false then MarkRare(boss)
+                elseif not IsDefeated(boss, run.kills) then matches = {boss.key} end
+            end
+        else
+            matches = MatchRarePlate(unit, dead == false)
+        end
+        SetPossibleRares(unit, matches)
+    end
+    if sightingOnly or dead == nil then return end
     if run.manualReset then
         -- A corpse alone cannot establish that the enemy died after a manual reset.
         local normalized = NormalizeNameForMatch(name)
@@ -608,17 +719,28 @@ local function ObserveUnit(unit, changed, scanLiving)
     if dead then RecordKill(nil, name, npc) end
 end
 
-local function ScanUnits(scanLiving)
+local function ScanUnits(scanLiving, sightingOnly)
     if not CanRecordKills() then return end
-    ObserveUnit("target", false, scanLiving)
-    ObserveUnit("mouseover", false, scanLiving)
-    ObserveUnit("focus", false, scanLiving)
-    ObserveUnit("softinteract", false, scanLiving)
-    ObserveUnit("softenemy", false, scanLiving)
+    ObserveUnit("target", false, scanLiving, sightingOnly)
+    ObserveUnit("mouseover", false, scanLiving, sightingOnly)
+    ObserveUnit("focus", false, scanLiving, sightingOnly)
+    ObserveUnit("softinteract", false, scanLiving, sightingOnly)
+    ObserveUnit("softenemy", false, scanLiving, sightingOnly)
+    if sightingOnly then
+        for unit in pairs(possibleRares) do
+            if not GetPublicValue(UnitExists(unit)) then SetPossibleRares(unit) end
+        end
+    end
+    if sightingOnly and GetNumGroupMembers then
+        local raid = IsInRaid and IsInRaid()
+        local prefix = raid and "raid" or "party"
+        local size = math.min(GetNumGroupMembers(), raid and 40 or 4)
+        for i = 1, size do ObserveUnit(prefix .. i .. "target", false, true, true) end
+    end
     local plates = C_NamePlate and C_NamePlate.GetNamePlates and GetPublicValue(C_NamePlate.GetNamePlates())
     if not plates or (issecrettable and issecrettable(plates)) then return end
     for _, plate in ipairs(plates) do
-        if not plate:IsForbidden() then ObserveUnit(plate.namePlateUnitToken, false, scanLiving) end
+        if not plate:IsForbidden() then ObserveUnit(plate.namePlateUnitToken, false, scanLiving, sightingOnly) end
     end
 end
 
@@ -732,7 +854,7 @@ for _, event in ipairs({"PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ZONE_
     "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "CHAT_MSG_SYSTEM", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_FLAGS",
     "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "PLAYER_FOCUS_CHANGED", "PLAYER_SOFT_INTERACT_CHANGED",
     "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "UNIT_NAME_UPDATE", "PLAYER_SOFT_ENEMY_CHANGED",
-    "UNIT_HEALTH", "LOOT_READY", "LOOT_OPENED", "START_LOOT_ROLL",
+    "UNIT_TARGET", "UNIT_HEALTH", "LOOT_READY", "LOOT_OPENED", "START_LOOT_ROLL",
     "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PARTY_KILL", "UNIT_DIED",
     "CHAT_MSG_COMBAT_HOSTILE_DEATH", "CHAT_MSG_COMBAT_XP_GAIN", "CHAT_MSG_COMBAT_FACTION_CHANGE"}) do
     pcall(events.RegisterEvent, events, event)
@@ -751,7 +873,8 @@ events:SetScript("OnEvent", function(_, event, ...)
         if NeedsCombatStart() then SyncDungeonRun(event) end
         if event == "ENCOUNTER_START" and CanRecordKills() then
             local id, name = ...
-            SpotRare(nil, GetPublicValue(name), GetPublicValue(id))
+            local boss = FindRare(nil, GetPublicValue(name), GetPublicValue(id))
+            if boss then MarkRare(boss) end
         end
     elseif event == "UNIT_FLAGS" then
         local unit = GetPublicValue((...))
@@ -808,6 +931,11 @@ events:SetScript("OnEvent", function(_, event, ...)
         if type(roll) == "number" and CanRecordKills() and GetLootRollItemLink then
             RecordKillFromDrop(GetLootRollItemLink(roll))
         end
+    elseif event == "UNIT_TARGET" then
+        local unit = GetPublicValue((...))
+        if type(unit) == "string" and (unit:match("^party[1-4]$") or unit:match("^raid%d+$")) then
+            ObserveUnit(unit .. "target", true, true, true)
+        end
     elseif event == "PLAYER_TARGET_CHANGED" then
         ObserveUnit("target", true, true)
     elseif event == "UPDATE_MOUSEOVER_UNIT" then
@@ -822,8 +950,11 @@ events:SetScript("OnEvent", function(_, event, ...)
         ObserveUnit((...), event == "NAME_PLATE_UNIT_ADDED", true)
     elseif event == "NAME_PLATE_UNIT_REMOVED" then
         local unit = GetPublicValue((...))
-        ObserveUnit(unit)
-        if type(unit) == "string" then livingNames[unit] = nil end
+        ObserveUnit(unit, false, true)
+        if type(unit) == "string" then
+            livingNames[unit] = nil
+            SetPossibleRares(unit)
+        end
     elseif event == "UNIT_HEALTH" then
         ObserveUnit((...))
     else
@@ -843,6 +974,7 @@ C_Timer.NewTicker(1, function()
     if demoRun then
         UpdateDemo()
     else
+        ScanUnits(true, true)
         local view = run or ghostRun
         if view and not (view.closed or view.completedAt) and field:HasVisibleRunStats() then
             field:UpdateRunStats(RunStats(view))

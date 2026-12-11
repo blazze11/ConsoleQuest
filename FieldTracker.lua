@@ -751,7 +751,7 @@ local function AddDungeonRunRows(list, combatSection, portraitColumns)
             key = "field:run:boss:" .. boss.key, text = boss.name, state = boss.state,
             bossDungeon = boss.dungeon, bossIndex = boss.bossIndex, firstBossIndex = boss.firstBossIndex,
             portraitRow = portraitRow, displayID = boss.displayID, lootMembers = boss.lootMembers,
-            rare = boss.rare, optional = boss.optional, summoned = boss.summoned, spotted = boss.spotted,
+            rare = boss.rare, optional = boss.optional, summoned = boss.summoned, spotted = boss.spotted, possible = boss.possible,
         }
         if index - portraitRow.first + 1 == portraitColumns then portraitRow = nil end
     end
@@ -1201,7 +1201,8 @@ local function NewBossPortrait()
         if not GameTooltip or GameTooltip:IsForbidden() then return end
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:SetText(self.entry.text)
-        local status = self.entry.state == "completed" and "Defeated" or self.entry.spotted and "Spotted alive" or "Not defeated"
+        local status = self.entry.state == "completed" and "Defeated" or self.entry.spotted and "Spotted alive"
+            or self.entry.possible and "Possible sighting" or "Not defeated"
         local kind = self.entry.rare and "Rare" or self.entry.optional and "Optional"
         if self.entry.summoned then kind = kind and ("Summoned · " .. kind) or "Summoned" end
         GameTooltip:AddLine(kind and (kind .. " · " .. status) or status, unpack(colors.secondary))
@@ -1215,7 +1216,7 @@ local function NewBossPortrait()
     end
     button:SetScript("OnLeave", HideTooltip)
     button:SetScript("OnShow", function(self)
-        SetRarePortraitBlink(self, self.entry and self.entry.spotted)
+        SetRarePortraitBlink(self, self.entry and (self.entry.spotted or self.entry.possible))
     end)
     button:SetScript("OnHide", function(self)
         HideTooltip(self)
@@ -1267,7 +1268,7 @@ local function DrawBossPortrait(button, entry, column, y, combat)
     button.check:SetShown(defeated)
     button:SetMouseClickEnabled(not combat)
     button:Show()
-    SetRarePortraitBlink(button, entry.spotted)
+    SetRarePortraitBlink(button, entry.spotted or entry.possible)
     rowsByKey[entry.key] = button
     addon.SetJournalSelected(button, entry.key == selectedRowKey)
 end
@@ -1309,7 +1310,7 @@ end
 
 local visibleFields = {"key", "text", "depth", "count", "heading", "expandable", "isCollapsed", "state",
     "chain", "stepProgress", "hasCompleted", "showCompleted", "combatCollapsed",
-    "itemID", "itemLink", "itemTexture", "itemCharges", "displayID", "rare", "optional", "summoned", "spotted"}
+    "itemID", "itemLink", "itemTexture", "itemCharges", "displayID", "rare", "optional", "summoned", "spotted", "possible"}
 local function SameObjectives(currentObjectives, previousObjectives)
     if currentObjectives == previousObjectives then return true end
     if not (currentObjectives and previousObjectives) or #currentObjectives ~= #previousObjectives then return false end
