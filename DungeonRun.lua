@@ -344,6 +344,7 @@ local function SyncDungeonRun(event)
     UpdateRunCompletion(now)
     field:QueueRefresh()
 end
+addon.RefreshDungeonRunLocation = SyncDungeonRun
 
 local function CreatureID(guid)
     guid = GetPublicValue(guid)

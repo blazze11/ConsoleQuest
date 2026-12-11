@@ -9,7 +9,10 @@ local areaByInstanceID = {
     [3001] = 16985, [2970] = "drowned", [3039] = 17780, [2998] = 16732,
     [3065] = 16919, [2994] = "alcaz", [2974] = 1216,
 }
-local sharedAreaByInstanceID = {[189] = 796, [229] = 1583, [429] = 2557, [329] = 2017}
+local spireInstanceID = 229
+local sharedAreaByInstanceID = {[189] = 796, [spireInstanceID] = 1583, [429] = 2557, [329] = 2017}
+local upperSpire, pendingLowerSpire
+local lowerSpireConfirmSeconds = 6
 local wingMaps = {[302] = "scarletGraveyard", [303] = "scarletLibrary",
     [304] = "scarletArmory", [305] = "scarletCathedral"}
 -- First map tile IDs from the Forever dungeon maps. Shared Stratholme art
@@ -100,19 +103,27 @@ local function MatchesRoom(text, dungeon, family)
     return floor and key == NormalizeDungeonName(_G["DUNGEON_FLOOR_" .. floor])
 end
 
-function addon.GetCurrentDungeon()
+local function FindDungeonByRoom(texts, candidates, family)
+    for _, text in ipairs(texts) do
+        for _, dungeon in ipairs(candidates) do
+            if MatchesRoom(text, dungeon, family) then return dungeon end
+        end
+    end
+end
+
+local function ReadCurrentDungeon()
     if not (IsInInstance and IsInInstance() and GetInstanceInfo) then return end
     local name, kind, _, _, _, _, _, instance = GetInstanceInfo()
     if kind ~= "party" and kind ~= "raid" then return end
     if issecretvalue and issecretvalue(instance) then return end
     local list, areas = addon.GetDungeonCatalogue()
     local direct = areas[areaByInstanceID[instance]]
-    if direct then return direct, true end
+    if direct then return direct, true, instance end
 
     local family = sharedAreaByInstanceID[instance]
     local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
     local wing = map and areas[wingMaps[map]]
-    if wing and wing.parent.id == family then return wing, true end
+    if wing and wing.parent.id == family then return wing, true, instance end
     local info = map and C_Map.GetMapInfo and C_Map.GetMapInfo(map)
     local texts = {GetSubZoneText and GetSubZoneText() or "", GetMinimapZoneText and GetMinimapZoneText() or "",
         info and info.name or "", name or "", GetRealZoneText and GetRealZoneText() or ""}
@@ -122,20 +133,50 @@ function addon.GetCurrentDungeon()
             candidates[#candidates + 1] = dungeon
         end
     end
-    for _, text in ipairs(texts) do
-        for _, dungeon in ipairs(candidates) do
-            if MatchesRoom(text, dungeon, family) then return dungeon, true end
-        end
-    end
+    local room = FindDungeonByRoom(texts, candidates, family)
+    local contradictsUpper = upperSpire and instance == spireInstanceID and room and room.id == "lbrs"
+    if room and not contradictsUpper then return room, true, instance end
     local art = family and map and C_Map.GetMapArtLayerTextures and C_Map.GetMapArtLayerTextures(map, 1)
     for _, texture in ipairs(art or {}) do
         for _, range in ipairs(wingArt) do
             local dungeon = areas[range[3]]
             if type(texture) == "number" and texture >= range[1] and texture <= range[2]
-                and dungeon and dungeon.parent.id == family then return dungeon, true end
+                and dungeon and dungeon.parent.id == family and (not contradictsUpper or dungeon.id == "ubrs") then
+                return dungeon, true, instance
+            end
         end
     end
-    return family and candidates[1] or nil, false
+    if room then return room, true, instance end
+    return family and candidates[1] or nil, false, instance
+end
+
+function addon.GetCurrentDungeon()
+    local dungeon, exact, instance = ReadCurrentDungeon()
+    if instance ~= spireInstanceID then
+        upperSpire, pendingLowerSpire = nil, nil
+    elseif exact and dungeon.id == "ubrs" then
+        upperSpire, pendingLowerSpire = dungeon, nil
+    elseif upperSpire then
+        if not (exact and dungeon.id == "lbrs") then
+            pendingLowerSpire = nil
+        elseif not pendingLowerSpire then
+            -- The upper bridge briefly reports the lower wing. Recheck even if the player stops there.
+            local check = {}
+            pendingLowerSpire = check
+            C_Timer.After(lowerSpireConfirmSeconds, function()
+                if pendingLowerSpire ~= check then return end
+                pendingLowerSpire = nil
+                local wing, confirmed, id = ReadCurrentDungeon()
+                if id == spireInstanceID and confirmed and wing.id == "lbrs" then
+                    upperSpire = nil
+                    addon.RefreshDungeonRunLocation()
+                    addon.QueueDungeonTracking()
+                end
+            end)
+        end
+        return upperSpire, true
+    end
+    return dungeon, exact
 end
 
 local dungeonCategoryID = 2
