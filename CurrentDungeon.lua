@@ -11,7 +11,7 @@ local areaByInstanceID = {
 }
 local spireInstanceID = 229
 local sharedAreaByInstanceID = {[189] = 796, [spireInstanceID] = 1583, [429] = 2557, [329] = 2017}
-local confirmedSpireWing, encounterSpireWing, pendingLowerSpire
+local confirmedSpireWing, spireVisitRun, pendingLowerSpire
 local lowerSpireConfirmSeconds = 6
 local wingMaps = {[302] = "scarletGraveyard", [303] = "scarletLibrary",
     [304] = "scarletArmory", [305] = "scarletCathedral"}
@@ -113,10 +113,18 @@ end
 
 local function ReadCurrentDungeon()
     if not (IsInInstance and IsInInstance() and GetInstanceInfo) then return end
-    local name, kind, _, _, _, _, _, instance = GetInstanceInfo()
+    local name, kind, difficulty, _, _, _, _, instance = GetInstanceInfo()
     if kind ~= "party" and kind ~= "raid" then return end
     if issecretvalue and issecretvalue(instance) then return end
     local list, areas = addon.GetDungeonCatalogue()
+    if instance == spireInstanceID then
+        local view = addon.GetResumableDungeonRun(sharedAreaByInstanceID[instance], difficulty, GetServerTime())
+        if spireVisitRun ~= view then
+            confirmedSpireWing, pendingLowerSpire, spireVisitRun = nil, nil, view
+        end
+        local wing = view and areas[view.encounterWing]
+        if wing then return wing, true, instance, true end
+    end
     local direct = areas[areaByInstanceID[instance]]
     if direct then return direct, true, instance end
 
@@ -173,11 +181,11 @@ local function RecheckLowerSpire()
 end
 
 function addon.GetCurrentDungeon()
-    local dungeon, exact, instance = ReadCurrentDungeon()
+    local dungeon, exact, instance, bossConfirmed = ReadCurrentDungeon()
     if instance ~= spireInstanceID then
-        confirmedSpireWing, encounterSpireWing, pendingLowerSpire = nil, nil, nil
-    elseif encounterSpireWing then
-        return encounterSpireWing, true
+        confirmedSpireWing, spireVisitRun, pendingLowerSpire = nil, nil, nil
+    elseif bossConfirmed then
+        return dungeon, true
     elseif not exact then
         pendingLowerSpire = nil
         if confirmedSpireWing then return confirmedSpireWing, true end
@@ -195,11 +203,12 @@ function addon.GetCurrentDungeon()
     return dungeon, exact
 end
 
-function addon.ConfirmSpireEncounter(wing)
-    if (wing.id ~= "ubrs" and wing.id ~= "lbrs") or encounterSpireWing == wing then return end
-    local _, _, instance = ReadCurrentDungeon()
-    if instance ~= spireInstanceID then return end
-    confirmedSpireWing, encounterSpireWing, pendingLowerSpire = wing, wing, nil
+function addon.ConfirmSpireEncounter(wing, view)
+    if (wing.id ~= "ubrs" and wing.id ~= "lbrs") or view.encounterWing == wing.id then return end
+    local instance = select(8, GetInstanceInfo())
+    if (issecretvalue and issecretvalue(instance)) or instance ~= spireInstanceID then return end
+    view.encounterWing = wing.id
+    pendingLowerSpire = nil
     RefreshSpireTrackers()
     return true
 end

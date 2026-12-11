@@ -265,7 +265,7 @@ local function UpdateDemo()
 end
 
 local function NewRun(area)
-    return {area = area, lootedCoins = 0, kills = {}}
+    return {area = area, lootedCoins = 0, kills = {}, encounterWing = false}
 end
 
 local function GetRunSettings()
@@ -283,6 +283,35 @@ end
 
 local function ResumeExpired(view, now)
     return view.leftAt and now - view.leftAt >= resumeSeconds
+end
+
+-- Earlier saves have boss checks but no order for kills in different wings.
+local function RestoreSpireEncounterWing(view)
+    local _, areas = addon.GetDungeonCatalogue()
+    if not (areas.lbrs and areas.ubrs) then return end
+    local confirmed
+    for _, id in ipairs({"lbrs", "ubrs"}) do
+        for _, boss in ipairs(GetEncounterRoster(areas[id])) do
+            for _, member in ipairs(boss.members) do
+                if member.encounterWing and view.kills[member.key] then
+                    if confirmed and confirmed ~= id then return false end
+                    confirmed = id
+                end
+            end
+        end
+    end
+    return confirmed or false
+end
+
+function addon.GetResumableDungeonRun(area, difficulty, now)
+    local view = GetRunSettings().run
+    if not view or view.area ~= area then return end
+    difficulty = GetPublicValue(difficulty)
+    if type(difficulty) == "number" and difficulty > 0 and view.difficulty and view.difficulty > 0
+        and view.difficulty ~= difficulty then return end
+    if view.leftAt and (view.completedAt or ResumeExpired(view, now)) then return end
+    if area == 1583 and view.encounterWing == nil then view.encounterWing = RestoreSpireEncounterWing(view) end
+    return view
 end
 
 local function UpdateOutsideRun(saved, event, now)
@@ -342,12 +371,7 @@ local function SyncDungeonRun(event)
     local instanceName, _, difficulty = GetInstanceInfo()
     difficulty = GetPublicValue(difficulty)
     if type(difficulty) ~= "number" or difficulty == 0 then difficulty = nil end
-    run = saved.run
-    if not run or run.area ~= area
-        or (difficulty and run.difficulty and run.difficulty ~= 0 and run.difficulty ~= difficulty)
-        or (run.leftAt and (run.completedAt or ResumeExpired(run, now))) then
-        run = NewRun(area)
-    end
+    run = addon.GetResumableDungeonRun(area, difficulty, now) or NewRun(area)
     saved.run = run
     run.leftAt = nil
     run.difficulty = difficulty or run.difficulty
@@ -370,6 +394,7 @@ local function SyncDungeonRun(event)
         and PlayerIsDeadOrGhost() == false then run.corpseRun = nil end
     if isExactDungeonMatch then run.wing = currentDungeon.id end
     UpdateRunCompletion(now)
+    if previous ~= run and addon.QueueDungeonTracking then addon.QueueDungeonTracking() end
     field:QueueRefresh()
 end
 addon.RefreshDungeonRunLocation = SyncDungeonRun
@@ -434,7 +459,7 @@ local function RecordKill(encounter, name, npc, liveKill)
             changed = true
         end
     end
-    if wing and addon.ConfirmSpireEncounter(wing) then return end
+    if wing and addon.ConfirmSpireEncounter(wing, run) then return end
     if changed then
         UpdateRunCompletion(GetServerTime())
         field:QueueRefresh()
