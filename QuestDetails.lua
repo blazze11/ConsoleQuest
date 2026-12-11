@@ -1170,6 +1170,54 @@ local function LayoutStepColumns(row, columns, quest)
     return numberSpace + levelSpace
 end
 
+local function SetRowBadges(row, badges, maxWidth)
+    if not row.badges then
+        row.badges = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        row.badges:SetJustifyH("RIGHT")
+        row.badges:SetWordWrap(true)
+    end
+    row.badges:SetText(badges)
+    local width = math.min(maxWidth, math.ceil(row.badges:GetUnboundedStringWidth()) + 1)
+    row.badges:SetWidth(width)
+    row.badges:ClearAllPoints()
+    row.badges:Show()
+    return width
+end
+
+-- Lay out a chain row using the strings at the active font and UI scale.
+local function LayoutChainRow(row, width, prefixWidth, description, badges, prerequisite, color)
+    local padding = prerequisite and 4 or 7
+    local height = math.ceil(row.text:GetStringHeight())
+    local hasDescription = description and description ~= ""
+    row.description:SetShown(not not hasDescription)
+    if hasDescription then
+        row.description:ClearAllPoints()
+        row.description:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", -prefixWidth, -3)
+        row.description:SetJustifyH("LEFT")
+        row.description:SetTextColor(unpack(color or colors.secondary))
+        row.description:SetText(description)
+        row.description:SetWidth(width)
+    end
+    local badgeTop
+    if badges then
+        local badgeWidth = SetRowBadges(row, badges, width)
+        row.badges:SetTextColor(unpack(colors.muted))
+        local inline = hasDescription and row.description or row.text
+        local available = width - badgeWidth - 8
+        if inline:GetUnboundedStringWidth() <= available and (hasDescription or prerequisite) then
+            inline:SetWidth(available)
+            badgeTop = hasDescription and height + 3 or 0
+        end
+    end
+    if hasDescription then height = height + 3 + math.ceil(row.description:GetStringHeight()) end
+    if badges then
+        badgeTop = badgeTop or height + 3
+        row.badges:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -padding - badgeTop)
+        height = math.max(height, badgeTop + math.ceil(row.badges:GetStringHeight()))
+    end
+    return height
+end
+
 local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, description, badges, stepColumns)
     local trackedChain = rows == trackedChainRows
     local row = rows[index]
@@ -1273,37 +1321,24 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     local grouped = quest and quest.grouped
     local questRow = grouped or (style == "quest" and quest and quest.status)
     local width = detailContentWidth - inset - edgeInset
-    local stepPosition = grouped and not prerequisite and quest.stepPosition
-    local reserve = dungeon and (hasArtwork and 62 or 90) or boss and 68 or stepPosition and 82
-        or filterRow and 45 or 0
-    if stepPosition then
-        stepMeasure:SetText(stepPosition)
-        reserve = math.max(reserve, math.ceil(stepMeasure:GetUnboundedStringWidth()) + 12)
+    local reserve = dungeon and (hasArtwork and 62 or 90) or boss and 68 or filterRow and 45 or 0
+    if row.badges then row.badges:Hide() end
+    local chainLayout = grouped or prerequisite or (badges and card.chain)
+    if chainLayout then
+        width = detailContentWidth - inset - 8
+    elseif badges then
+        reserve = SetRowBadges(row, badges, math.floor(width / 2)) + 12
+        row.badges:SetPoint("RIGHT", row, "RIGHT", -8, 0)
     end
-    local badgeWidth, badgeHeight = 0, 0
-    if badges then
-        if not row.badges then
-            row.badges = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-            row.badges:SetPoint("RIGHT", row, "RIGHT", -8, 0)
-            row.badges:SetJustifyH("RIGHT")
-            row.badges:SetWordWrap(true)
-        end
-        row.badges:SetText(badges)
-        badgeWidth = math.min(math.ceil(row.badges:GetUnboundedStringWidth()) + 1, math.floor(width / 2))
-        row.badges:SetWidth(badgeWidth)
-        badgeHeight = math.ceil(row.badges:GetStringHeight())
-        badgeWidth = badgeWidth + 12
-    end
-    if row.badges then row.badges:SetShown(badges ~= nil) end
     row.text:ClearAllPoints()
-    if prerequisite or (boss and not bossDescription) or (style == "quest" and card.questList == true) then
+    if (boss and not bossDescription) or (style == "quest" and card.questList == true) then
         row.text:SetPoint("LEFT", row, "LEFT", inset, 0)
     else
-        row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset, tile and -7 or -headingInset)
+        row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset, prerequisite and -4 or tile and -7 or -headingInset)
     end
     local factLabelWidth = 96
     local columnWidth = math.floor((width - 16) / 2)
-    row.text:SetWidth(paired and columnWidth or fact and factLabelWidth or width - reserve - badgeWidth)
+    row.text:SetWidth(paired and columnWidth or fact and factLabelWidth or width - reserve)
     row.text:SetMaxLines(boss and 1 or 0)
     row.text:SetFontObject(section and GameFontNormalLarge or subheading and GameFontNormal or GameFontHighlight)
     row.text:SetSpacing(reading and 3 or 0)
@@ -1337,7 +1372,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.titleLevel:SetPoint("TOPLEFT", row, "TOPLEFT", inset, -7)
         row.titleLevel:Show()
         prefixWidth = math.ceil(row.titleLevel:GetUnboundedStringWidth()) + 5
-        row.text:SetWidth(width - reserve - badgeWidth - prefixWidth)
+        row.text:SetWidth(width - reserve - prefixWidth)
         row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset + prefixWidth, -7)
         row.text:SetText(text:sub(#prefix + 1))
     end
@@ -1368,14 +1403,10 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.rightText:Hide()
     end
     row.levels:SetShown(not not (dungeon or quest and quest.filterState))
-    row.progress:SetShown(not not (dungeon or boss and not boss.lootUnavailable or stepPosition))
-    if not dungeon and (boss or stepPosition) then
+    row.progress:SetShown(not not (dungeon or boss and not boss.lootUnavailable))
+    if boss then
         row.progress:ClearAllPoints()
-        if boss then
-            row.progress:SetPoint("RIGHT", row, "RIGHT", -8, 0)
-        else
-            row.progress:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -7)
-        end
+        row.progress:SetPoint("RIGHT", row, "RIGHT", -8, 0)
         row.progress:SetWidth(reserve - 8)
         row.progress:SetWordWrap(false)
         row.progress:SetJustifyH("RIGHT")
@@ -1439,7 +1470,9 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
             row.progress:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -progressTop)
             height = height + 3 + (sameLine and math.max(zoneHeight, progressHeight) or zoneHeight + 2 + progressHeight)
         end
-    elseif boss or (questRow and not prerequisite) then
+    elseif chainLayout then
+        height = LayoutChainRow(row, width, prefixWidth, description, badges, prerequisite, not prerequisite and color)
+    elseif boss or questRow then
         local statusGap = wrapsTitle and 5 or 3
         row.description:ClearAllPoints()
         row.description:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", -prefixWidth, -statusGap)
@@ -1454,9 +1487,6 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         if boss then
             row.progress:SetText(("%d drops"):format(#(boss.loot or {}) + #(boss.shared or {})))
             row.progress:SetTextColor(unpack(colors.secondary))
-        elseif stepPosition then
-            row.progress:SetText(stepPosition)
-            row.progress:SetTextColor(unpack(colors.muted))
         end
         height = height + statusGap + math.ceil(row.description:GetStringHeight())
     elseif reward then
@@ -1489,7 +1519,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         end
     end
     local rowHeight = boss and bossRowHeight
-        or prerequisite and math.max(trackedChain and 26 or 24, height + 8, badgeHeight + 4)
+        or prerequisite and math.max(trackedChain and 26 or 24, height + 8)
         or tile and math.max(32, height + 14) or math.max(14, height)
     rowHeight = SnapRowSize(rowHeight, scale)
     row:SetHeight(rowHeight)
@@ -1498,7 +1528,11 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         -- Keep a reward icon beside its name and type when the stats expand below them.
         local expandedOffset = math.floor((row.expandedHeight or 0) / 2 + 0.5)
         local iconLeft = hasArtwork and 7 + (dungeonThumbnailWidth - 24) / 2 or prerequisite and 22 or 5
-        row.icon:SetPoint("LEFT", row, "LEFT", iconLeft, expandedOffset)
+        if prerequisite then
+            row.icon:SetPoint("TOPLEFT", row, "TOPLEFT", iconLeft, -4)
+        else
+            row.icon:SetPoint("LEFT", row, "LEFT", iconLeft, expandedOffset)
+        end
     end
     if reward or quest then focusRows[#focusRows + 1] = row end
     -- Round height and spacing separately so consecutive cards have the same edges at fractional UI scales.
@@ -1828,22 +1862,25 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
     local measuredEntry, stepColumns
     local function AddChainStep(step, style, entry, tracked)
         local text = step.text
-        local classIcons = addon.GetQuestClassRequirements(step.requiredClasses)
-        local badges
+        local badges = {}
+        local summary = step.summary or step.status
         if style == "prerequisite" then
             if entry ~= measuredEntry then
                 stepColumns = MeasureStepColumns(entry)
                 measuredEntry = entry
             end
             text = step.name
-            badges = classIcons
-            if step.pickupDungeon then badges = (badges and badges .. "  " or "") .. dungeonStepIcon end
-        else
-            if classIcons then text = text .. "  " .. classIcons end
-            if step.pickupDungeon then text = text .. dungeonPickupIcon end
+            summary = nil
+        elseif step.stepPosition then
+            badges[#badges + 1] = ("%d/%d"):format(step.stepNumbers[step.currentStepId], step.stepCount)
+        end
+        badges[#badges + 1] = addon.GetQuestClassRequirements(step.requiredClasses)
+        if step.pickupDungeon or (style == "quest" and step.chainPickup) then
+            badges[#badges + 1] = style == "prerequisite" and dungeonStepIcon or dungeonPickupIcon
         end
         if step.objectiveDungeon and (not self.dungeon or step.objectiveDungeon ~= self.dungeon.name) then
-            text = text .. "  ·  Requires " .. step.objectiveDungeon
+            local requirement = "Requires " .. step.objectiveDungeon
+            summary = summary and (summary .. "\n" .. requirement) or requirement
         end
         if step.optional then
             if entry.expandable then
@@ -1853,16 +1890,15 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             end
         end
         local state = style == "quest" and step.grouped and (step.listState or "available") or step.state
-        local summary = step.summary or step.status
-        if style == "quest" and step.chainPickup then text = text .. dungeonPickupIcon end
         if style == "quest" and step.expandable then
             local target = addon.GetChainTrackTarget(self.chain, step)
-            if target and addon.GetChainTracking(target.key) then text = text .. trackedChainBadge end
+            if target and addon.GetChainTracking(target.key) then badges[#badges + 1] = trackedChainBadge end
         end
         local key = tracked and (tracked.key .. ":" .. step.id) or ChainFocusKey(step.id, entry and entry.id)
         local rowQuest = tracked and {id = step.id, text = step.text, levelText = step.levelText, state = step.state, grouped = true, track = tracked} or step
         local icon = step.optional and not state and symbols.note or QuestStatusIcon(state)
-        Add(text, style, icon, key, nil, rowQuest, summary, badges, style == "prerequisite" and stepColumns or nil)
+        local badgeText = #badges > 0 and table.concat(badges, "  ") or nil
+        Add(text, style, icon, key, nil, rowQuest, summary, badgeText, style == "prerequisite" and stepColumns or nil)
     end
     if self.boss then
         AddBossLootRows(self.boss, self.lootDungeon, Add)
@@ -1890,14 +1926,15 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         for _, chain in ipairs(chains) do
             local step = chain.current
             local tracked = chain.saved or addon.GetChainTracking(chain.key)
-            local title = chain.label .. (tracked and trackedChainBadge or "")
+            local badges = chain.stepPosition
+            if tracked then badges = (badges or "") .. trackedChainBadge end
             local state = step and step.state
             if step and not state and step.id ~= chain.root then state = "chain" end
-            Add(title, "quest", step and QuestStatusIcon(state) or symbols.chain,
+            Add(chain.label, "quest", step and QuestStatusIcon(state) or symbols.chain,
                 chain.key, nil, {
                 id = step and step.id or chain.root, text = step and (step.text or step.name) or chain.label, track = chain,
-                chainHeader = true, grouped = true, listState = step and step.state, stepPosition = chain.stepPosition,
-            }, chain.status)
+                chainHeader = true, grouped = true, listState = step and step.state,
+            }, chain.status, badges)
             if self:IsShelfChainExpanded(chain) and chain.group then
                 local header = rows[index]
                 if chain.route and chain.route.area ~= "onyxia" and chain.route.area ~= "quest" then

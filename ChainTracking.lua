@@ -91,7 +91,7 @@ local function BuildChainItem(key, route, group, record, logIDs)
     if group.state == "completed" then completed = completed + 1 end
     current = current or group
     local label = record and record.label or (route.area == "onyxia" or route.area == "quest") and route.name or group.name
-    local stepPosition = ("Step %d of %d"):format(group.stepNumbers[current.id], group.stepCount)
+    local stepPosition = ("%d/%d"):format(group.stepNumbers[current.id], group.stepCount)
     return {
         key = key, area = route.area, root = group.id, route = route, group = group, current = current, saved = record,
         label = label, status = addon.GetJournalStepAction(label, current),
