@@ -51,6 +51,7 @@ local function GetEncounterRoster(area)
             local key = area.id .. ":" .. boss.name
             local ids = metadata[boss.name] or {}
             local record = {key = key, name = boss.name, ids = ids, bossIndex = index,
+                encounterWing = area.parent and not (boss.tag == "Rare" or boss.tag == "Optional") and area,
                 localizedName = NormalizeNameForMatch(localizedBossNames[boss.name])}
             if members[boss.name] then
                 if #combinedEntry.members == 0 then
@@ -65,6 +66,7 @@ local function GetEncounterRoster(area)
                     entry.previousKey, entry.members, entry.encounters = key, {}, ids.encounters
                     for _, part in ipairs(ids.members) do
                         entry.members[#entry.members + 1] = {key = area.id .. ":" .. part.name, name = part.name, ids = part,
+                            encounterWing = record.encounterWing,
                             localizedName = NormalizeNameForMatch(localizedBossNames[part.name])}
                     end
                 end
@@ -375,7 +377,7 @@ local function MatchesMemberName(member, name)
     return false
 end
 
-local function RecordKill(encounter, name, npc)
+local function RecordKill(encounter, name, npc, liveKill)
     if not CanRecordKills() then return end
     name = NormalizeNameForMatch(GetPublicValue(name))
     if not (encounter or npc or name) then return end
@@ -389,20 +391,24 @@ local function RecordKill(encounter, name, npc)
                 local ids = member.ids
                 if groupEncounterMatches or encounter and ids.encounters and tContains(ids.encounters, encounter)
                     or npc and ids.npcs and tContains(ids.npcs, npc) then
-                    matchesByID[#matchesByID + 1] = member.key
+                    matchesByID[#matchesByID + 1] = member
                 elseif groupNameMatches or MatchesMemberName(member, name) then
-                    matchesByName[#matchesByName + 1] = member.key
+                    matchesByName[#matchesByName + 1] = member
                 end
             end
         end
     end
+    local matches = #matchesByID > 0 and matchesByID or matchesByName
+    local wing = liveKill and matches[1] and matches[1].encounterWing
     local changed
-    for _, key in ipairs(#matchesByID > 0 and matchesByID or matchesByName) do
-        if not run.kills[key] then
-            run.kills[key] = true
+    for _, member in ipairs(matches) do
+        if wing and wing ~= member.encounterWing then wing = nil end
+        if not run.kills[member.key] then
+            run.kills[member.key] = true
             changed = true
         end
     end
+    if wing and addon.ConfirmSpireEncounter(wing) then return end
     if changed then
         UpdateRunCompletion(GetServerTime())
         field:QueueRefresh()
@@ -612,15 +618,15 @@ events:SetScript("OnEvent", function(_, event, ...)
         local id, name, _, _, success = ...
         id = GetPublicValue(id)
         success = GetPublicValue(success)
-        if success == 1 or success == true then RecordKill(id, name)
+        if success == 1 or success == true then RecordKill(id, name, nil, true)
         elseif success == 0 or success == false then ClearFailedGroup(id) end
     elseif event == "BOSS_KILL" then
         local id, name = ...
-        RecordKill(GetPublicValue(id), name)
+        RecordKill(GetPublicValue(id), name, nil, true)
     elseif event == "PARTY_KILL" then
-        RecordKill(nil, nil, CreatureID(select(2, ...)))
+        RecordKill(nil, nil, CreatureID(select(2, ...)), true)
     elseif event == "UNIT_DIED" then
-        RecordKill(nil, nil, CreatureID((...)))
+        RecordKill(nil, nil, CreatureID((...)), true)
     elseif event == "CHAT_MSG_COMBAT_HOSTILE_DEATH" then
         if not (run and currentDungeon) then return end
         local message = ...

@@ -11,7 +11,7 @@ local areaByInstanceID = {
 }
 local spireInstanceID = 229
 local sharedAreaByInstanceID = {[189] = 796, [spireInstanceID] = 1583, [429] = 2557, [329] = 2017}
-local upperSpire, pendingLowerSpire
+local confirmedSpireWing, encounterSpireWing, pendingLowerSpire
 local lowerSpireConfirmSeconds = 6
 local wingMaps = {[302] = "scarletGraveyard", [303] = "scarletLibrary",
     [304] = "scarletArmory", [305] = "scarletCathedral"}
@@ -134,7 +134,8 @@ local function ReadCurrentDungeon()
         end
     end
     local room = FindDungeonByRoom(texts, candidates, family)
-    local contradictsUpper = upperSpire and instance == spireInstanceID and room and room.id == "lbrs"
+    local contradictsUpper = instance == spireInstanceID and confirmedSpireWing
+        and confirmedSpireWing.id == "ubrs" and room and room.id == "lbrs"
     if room and not contradictsUpper then return room, true, instance end
     local art = family and map and C_Map.GetMapArtLayerTextures and C_Map.GetMapArtLayerTextures(map, 1)
     for _, texture in ipairs(art or {}) do
@@ -150,34 +151,66 @@ local function ReadCurrentDungeon()
     return family and candidates[1] or nil, false, instance
 end
 
+local function RefreshSpireTrackers()
+    addon.RefreshDungeonRunLocation()
+    addon.QueueDungeonTracking()
+end
+
+local function RecheckLowerSpire()
+    if pendingLowerSpire then return end
+    -- The upper bridge briefly reports the lower wing. Recheck even if the player stops there.
+    local check = {}
+    pendingLowerSpire = check
+    C_Timer.After(lowerSpireConfirmSeconds, function()
+        if pendingLowerSpire ~= check then return end
+        pendingLowerSpire = nil
+        local wing, exact, instance = ReadCurrentDungeon()
+        if instance == spireInstanceID and exact and wing.id == "lbrs" then
+            confirmedSpireWing = wing
+            RefreshSpireTrackers()
+        end
+    end)
+end
+
 function addon.GetCurrentDungeon()
     local dungeon, exact, instance = ReadCurrentDungeon()
     if instance ~= spireInstanceID then
-        upperSpire, pendingLowerSpire = nil, nil
-    elseif exact and dungeon.id == "ubrs" then
-        upperSpire, pendingLowerSpire = dungeon, nil
-    elseif upperSpire then
-        if not (exact and dungeon.id == "lbrs") then
-            pendingLowerSpire = nil
-        elseif not pendingLowerSpire then
-            -- The upper bridge briefly reports the lower wing. Recheck even if the player stops there.
-            local check = {}
-            pendingLowerSpire = check
-            C_Timer.After(lowerSpireConfirmSeconds, function()
-                if pendingLowerSpire ~= check then return end
-                pendingLowerSpire = nil
-                local wing, confirmed, id = ReadCurrentDungeon()
-                if id == spireInstanceID and confirmed and wing.id == "lbrs" then
-                    upperSpire = nil
-                    addon.RefreshDungeonRunLocation()
-                    addon.QueueDungeonTracking()
-                end
-            end)
+        confirmedSpireWing, encounterSpireWing, pendingLowerSpire = nil, nil, nil
+    elseif encounterSpireWing then
+        return encounterSpireWing, true
+    elseif not exact then
+        pendingLowerSpire = nil
+        if confirmedSpireWing then return confirmedSpireWing, true end
+        local members = GetNumGroupMembers and GetNumGroupMembers()
+        if type(members) == "number" and not (issecretvalue and issecretvalue(members)) and members > 5 then
+            local _, areas = addon.GetDungeonCatalogue()
+            if areas.ubrs then return areas.ubrs, true end
         end
-        return upperSpire, true
+    elseif dungeon.id == "lbrs" and confirmedSpireWing and confirmedSpireWing.id == "ubrs" then
+        RecheckLowerSpire()
+        return confirmedSpireWing, true
+    else
+        confirmedSpireWing, pendingLowerSpire = dungeon, nil
     end
     return dungeon, exact
 end
+
+function addon.ConfirmSpireEncounter(wing)
+    if (wing.id ~= "ubrs" and wing.id ~= "lbrs") or encounterSpireWing == wing then return end
+    local _, _, instance = ReadCurrentDungeon()
+    if instance ~= spireInstanceID then return end
+    confirmedSpireWing, encounterSpireWing, pendingLowerSpire = wing, wing, nil
+    RefreshSpireTrackers()
+    return true
+end
+
+local rosterEvents = addon.CreateFrame("Frame", "BlackrockSpireRosterEvents")
+rosterEvents:RegisterEvent("GROUP_ROSTER_UPDATE")
+rosterEvents:SetScript("OnEvent", function()
+    if confirmedSpireWing then return end
+    local _, exact, instance = ReadCurrentDungeon()
+    if instance == spireInstanceID and not exact then RefreshSpireTrackers() end
+end)
 
 local dungeonCategoryID = 2
 local groupActivityAliases = {
