@@ -1050,7 +1050,7 @@ local function ClassIcon(class)
     return ("|TInterface\\Icons\\ClassIcon_%s:17:17|t"):format(class)
 end
 
-function addon.GetQuestClassRequirements(mask, includeNames)
+function addon.GetQuestClassRequirements(mask, includeNames, separator)
     if not mask or mask == 0 then return end
     local classes = {}
     for id, class in ipairs(foreverClasses) do
@@ -1062,7 +1062,7 @@ function addon.GetQuestClassRequirements(mask, includeNames)
         end
     end
     if #classes > 0 then
-        return table.concat(classes, includeNames and " or " or " "), #classes
+        return table.concat(classes, separator or (includeNames and " or " or " ")), #classes
     end
 end
 
@@ -1781,7 +1781,7 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     local prerequisite = preview and preview.prerequisite
     local reputation = addon.GetQuestReputationProgress(id)
     local requiredClasses, classCount
-    if preview then requiredClasses, classCount = addon.GetQuestClassRequirements(preview.requiredClasses, true) end
+    if preview then requiredClasses, classCount = addon.GetQuestClassRequirements(preview.requiredClasses, true, "\n") end
     if requiredClasses or prerequisite or requirement or (reputation and reputation.name) then
         addRow("Requirements", "heading")
         local function AddFact(label, value)
