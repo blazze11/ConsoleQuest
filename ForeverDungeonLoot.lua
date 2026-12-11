@@ -509,7 +509,7 @@ addon.ForeverDungeonLoot = {
             name = "Electrocutioner 6000", level = "32", displayID = 6915,
             loot = {
                 9446, 9447, 9448, 251350, 251351, 251352, 251353, 251354, 252814, 252815, 252816, 252817,
-                252818, 252819, 253976, 253978, 253980, 253982, 253984, 253986,
+                252818, 252819, 253976, 253978, 253980, 253982, 253984, 253986, 6893,
             },
         },
         {
@@ -679,7 +679,6 @@ addon.ForeverDungeonLoot = {
         },
     },
     drowned = { -- The Drowned City
-        partial = true,
         {
             name = "Zul'Alai", level = "37", displayID = 144475,
             loot = {
@@ -739,11 +738,17 @@ addon.ForeverDungeonLoot = {
             loot = {
                 286662, 286658,
             },
+            shared = {
+                271718,
+            },
         },
         {
             name = "\"Pyromancer\" Braxton", level = "38", tag = "Rare", displayID = 142457,
             loot = {
                 286650, 286651,
+            },
+            shared = {
+                271718,
             },
         },
         {
@@ -767,7 +772,6 @@ addon.ForeverDungeonLoot = {
         },
     },
     scarletCathedral = { -- Scarlet Monastery: Cathedral
-        partial = true,
         {
             name = "High Inquisitor Fairbanks", level = "40", displayID = 2605,
             loot = {
@@ -791,7 +795,6 @@ addon.ForeverDungeonLoot = {
         },
     },
     [722] = { -- Razorfen Downs
-        partial = true,
         {
             name = "Tuten'kash", level = "40", summoned = true, displayID = 7845,
             loot = {
@@ -835,7 +838,6 @@ addon.ForeverDungeonLoot = {
         },
     },
     [17780] = { -- Krol'dok Stronghold
-        partial = true,
         {
             name = "Slavecrusher Grox", level = "42", displayID = 141217,
             loot = {
@@ -880,7 +882,6 @@ addon.ForeverDungeonLoot = {
         },
     },
     [1337] = { -- Uldaman
-        partial = true,
         {
             name = "Revelosh", level = "40", displayID = 5945,
             loot = {
@@ -931,7 +932,6 @@ addon.ForeverDungeonLoot = {
         },
     },
     [1176] = { -- Zul'Farrak
-        partial = true,
         {
             name = "Theka the Martyr", level = "46", displayID = 6696,
             loot = {
@@ -1013,7 +1013,6 @@ addon.ForeverDungeonLoot = {
         },
     },
     [2100] = { -- Maraudon
-        partial = true,
         {
             name = "Noxxion", level = "48", displayID = 11172,
             loot = {
@@ -1071,7 +1070,6 @@ addon.ForeverDungeonLoot = {
         },
     },
     alcaz = { -- Alcaz Prison
-        partial = true,
         {
             name = "Overseer Wrex", level = "50", displayID = 7914,
             loot = {
@@ -1104,7 +1102,6 @@ addon.ForeverDungeonLoot = {
         },
     },
     [1477] = { -- Sunken Temple
-        partial = true,
         {
             name = "Altar Bosses", displayID = 6698,
             loot = {
@@ -1191,11 +1188,10 @@ addon.ForeverDungeonLoot = {
         },
     },
     [1584] = { -- Blackrock Depths
-        partial = true,
         {
             name = "High Interrogator Gerstahn", level = "52", displayID = 8761,
             loot = {
-                11624, 11625, 11626, 22240,
+                11624, 11625, 11626, 22240, 11140,
             },
         },
         {
@@ -1295,7 +1291,7 @@ addon.ForeverDungeonLoot = {
         {
             name = "Golem Lord Argelmach", level = "57", displayID = 8759,
             loot = {
-                11822, 11823, 11669, 11819, 273113,
+                11822, 11823, 11669, 11819, 273113, 273127,
             },
         },
         {
@@ -1360,7 +1356,6 @@ addon.ForeverDungeonLoot = {
         },
     },
     lbrs = { -- Lower Blackrock Spire
-        partial = true,
         {
             name = "Spirestone Butcher", level = "57", tag = "Rare", displayID = 11574,
             loot = {
@@ -1465,7 +1460,6 @@ addon.ForeverDungeonLoot = {
         },
     },
     ubrs = { -- Upper Blackrock Spire
-        partial = true,
         {
             name = "Pyroguard Emberseer", level = "60", displayID = 2172,
             loot = {
@@ -1523,11 +1517,10 @@ addon.ForeverDungeonLoot = {
         },
     },
     direMaulEast = { -- Dire Maul: East
-        partial = true,
         {
             name = "Pusillin", level = "57", displayID = 7552,
             loot = {
-                18316, 18320, 18267,
+                18316, 18320, 18267, 18249,
             },
         },
         {
@@ -1562,7 +1555,6 @@ addon.ForeverDungeonLoot = {
         },
     },
     direMaulWest = { -- Dire Maul: West
-        partial = true,
         {
             name = "Tendris Warpwood", level = "60", displayID = 14383,
             loot = {
@@ -1607,7 +1599,6 @@ addon.ForeverDungeonLoot = {
         },
     },
     direMaulNorth = { -- Dire Maul: North
-        partial = true,
         {
             name = "Guard Mol'dar", level = "59", displayID = 11561,
             loot = {
@@ -1655,7 +1646,6 @@ addon.ForeverDungeonLoot = {
         },
     },
     [1216] = { -- Blackmaw Hold
-        partial = true,
         {
             name = "Impaan the Imprisoner", level = "57", displayID = 130432,
             loot = {
@@ -1726,7 +1716,6 @@ addon.ForeverDungeonLoot = {
         },
     },
     stratholmeLiving = { -- Stratholme: Living
-        partial = true,
         {
             name = "Skul", level = "58", tag = "Rare", displayID = 2606,
             loot = {
@@ -1800,7 +1789,6 @@ addon.ForeverDungeonLoot = {
         },
     },
     stratholmeUndead = { -- Stratholme: Undead
-        partial = true,
         {
             name = "Stonespine", level = "60", tag = "Rare", displayID = 7856,
             loot = {
@@ -1816,7 +1804,7 @@ addon.ForeverDungeonLoot = {
         {
             name = "Baroness Anastari", level = "59", displayID = 10698,
             loot = {
-                16704, 13534, 18728, 18730, 18729, 13514, 13535, 13537, 13538, 13539, 273124,
+                16704, 13534, 18728, 18730, 18729, 13514, 13535, 13537, 13538, 13539, 273124, 273131,
             },
         },
         {
@@ -1832,7 +1820,7 @@ addon.ForeverDungeonLoot = {
         {
             name = "Magistrate Barthilas", level = "58", displayID = 10433,
             loot = {
-                18722, 13376, 18725, 18727, 18726, 23198,
+                18722, 13376, 18725, 18727, 18726, 23198, 12382,
             },
         },
         {
@@ -1845,12 +1833,11 @@ addon.ForeverDungeonLoot = {
             name = "Baron Rivendare", level = "62", displayID = 10729,
             loot = {
                 13340, 22408, 22409, 13346, 22412, 13344, 13349, 13361, 13368, 22410, 22411, 13345,
-                16678, 16687, 16694, 16709, 16668, 16699, 16719, 16728, 16732, 13251, 13505,
+                16678, 16687, 16694, 16709, 16668, 16699, 16719, 16728, 16732, 13251, 13505, 13335,
             },
         },
     },
     [2057] = { -- Scholomance
-        partial = true,
         {
             name = "Kirtonos the Herald", level = "60", summoned = true, displayID = 143673,
             loot = {
@@ -1866,7 +1853,7 @@ addon.ForeverDungeonLoot = {
         {
             name = "Rattlegore", level = "61", displayID = 12073,
             loot = {
-                16711, 14528, 14531, 14537, 14538, 14539, 18686,
+                16711, 14528, 14531, 14537, 14538, 14539, 18686, 13873,
             },
         },
         {
@@ -1878,14 +1865,14 @@ addon.ForeverDungeonLoot = {
         {
             name = "Vectus", level = "60", displayID = 2606,
             loot = {
-                14577, 18691, 276073, 276072, 273121,
+                14577, 18691, 276073, 276072, 273121, 273130,
             },
         },
         {
             name = "Ras Frostwhisper", level = "62", displayID = 7919,
             loot = {
                 16689, 14487, 14502, 18694, 18696, 13952, 14340, 14522, 14525, 18693, 13314, 14503,
-                18695, 13521, 273112,
+                18695, 13521, 273112, 273125,
             },
         },
         {
@@ -1957,7 +1944,6 @@ addon.ForeverDungeonLoot = {
         },
     },
     [16985] = { -- Shaper's Terrace
-        partial = true,
         {
             name = "Titanosaur", level = "61", displayID = 142989,
             loot = {

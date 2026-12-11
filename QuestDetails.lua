@@ -1558,13 +1558,9 @@ local function AddBossLootRows(boss, dungeon, addRow)
     zone:SetText(dungeon.name)
     local facts = BossSummary(boss)
     local dropCount = #(boss.loot or {}) + #(boss.shared or {})
-    if not boss.lootUnavailable then
-        if dropCount > 0 then
-            facts = (facts ~= "" and facts .. "  ·  " or "") .. ("%d listed drops"):format(dropCount)
-        end
-        if addon.ForeverDungeonLoot[dungeon.id].partial then
-            facts = (facts ~= "" and facts .. "\n" or "") .. "Loot table still being verified"
-        end
+    if dropCount > 0 and not boss.lootUnavailable then
+        local countText = dropCount == 1 and "1 listed drop" or ("%d listed drops"):format(dropCount)
+        facts = (facts ~= "" and facts .. "  ·  " or "") .. countText
     end
     bossMeta:SetText(facts)
 
