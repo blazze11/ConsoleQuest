@@ -266,14 +266,18 @@ local function SyncDungeonRun(event)
         local previous = saved.run
         if not IsInInstance() and previous then
             local now = GetServerTime()
-            local deadOrGhost = GetPublicValue(UnitIsDeadOrGhost("player")) == true
+            local deadOrGhost = event == "PLAYER_DEAD" or GetPublicValue(UnitIsDeadOrGhost("player"))
             if deadOrGhost and run == previous and not previous.corpseRun then
                 previous.corpseRun = now
             end
             if previous.corpseRun then
-                if (event == "PLAYER_DEAD" and not run) or now - previous.corpseRun > resumeTimeout then
+                -- A death event can reach us after zoning has moved the active run to the ghost view.
+                if now - previous.corpseRun > resumeTimeout then
                     saved.run = nil
-                elseif deadOrGhost then
+                elseif event == "PLAYER_UNGHOST" then
+                    previous.leftAt = previous.corpseRun
+                    previous.corpseRun = nil
+                elseif deadOrGhost ~= false or event == "PLAYER_ALIVE" then
                     ghostRun = previous
                 end
             elseif previous.leftAt then
@@ -535,10 +539,12 @@ local function ClearResetRun(message)
     message = GetPublicValue(message)
     if type(message) ~= "string" then return end
     message = message:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):match("^%s*(.-)%s*$")
-    -- On Forever, these two notices can accompany a reset for players who are already outside.
     local reset = NameFromCombatText(message, INSTANCE_RESET_SUCCESS or "%s has been reset.")
-        or NameFromCombatText(message, INSTANCE_RESET_FAILED)
-        or NameFromCombatText(message, INSTANCE_RESET_FAILED_ZONING)
+    if not reset and not previous.corpseRun then
+        -- Forever can send these notices to players who are already outside during a reset.
+        reset = NameFromCombatText(message, INSTANCE_RESET_FAILED)
+            or NameFromCombatText(message, INSTANCE_RESET_FAILED_ZONING)
+    end
     local name = NormalizeNameForMatch(reset)
     if not name or name == "" then return end
     local _, areas = addon.GetDungeonCatalogue()
