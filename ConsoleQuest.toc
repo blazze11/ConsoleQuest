@@ -1,8 +1,8 @@
 ## Interface: 16001
-## Title: Console Quest|cFFCD946F v1.0.0|r
+## Title: Console Quest|cFFCD946F v1.0.1|r
 ## IconTexture: Interface\AddOns\ConsoleQuest\Media\icon.tga
 ## Notes: Adds controller controls for Questie map pins and the quest tracker.
-## Version: 1.0.0
+## Version: 1.0.1
 ## RequiredDeps: Questie
 ## OptionalDeps: ConsolePort, Immersion, OpenMap, TomTom
 ## SavedVariables: QuestieControllerDetailsSettings
