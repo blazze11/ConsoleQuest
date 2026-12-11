@@ -162,17 +162,24 @@ local dungeonFacts = {
     [16985] = {58, 60, "Un'Goro Crater", 9},
 }
 
-local dungeonAccess = {
-    scarletArmory = "Access: Scarlet Key from Doan's Strongbox in the Library, or Lockpicking 175.",
-    scarletCathedral = "Access: Scarlet Key from Doan's Strongbox in the Library, or Lockpicking 175.",
-    direMaulWest = "Access: Crescent Key from Pusillin in East, or Lockpicking 300.",
-    direMaulNorth = "Access: Crescent Key from Pusillin in East, or Lockpicking 300.",
-    ubrs = "A group member needs the Seal of Ascension. The quest starts in Lower Blackrock Spire.",
-    [1584] = "The Shadowforge Key opens shortcuts through the dungeon.",
-    [2057] = "A group member can use the Skeleton Key to open the entrance in Caer Darrow.",
-    stratholmeLiving = "The Scarlet Key opens the Scarlet Hold. Lockpicking 275 also works.",
-    stratholmeUndead = "The Key to the City opens the side entrance. Lockpicking 275 also works.",
-}
+local accessByArea, accessByQuest = {}, {}
+for _, entry in ipairs(addon.dungeonAccessItems or {}) do
+    for _, area in ipairs(entry.areas or {}) do
+        accessByArea[area] = accessByArea[area] or {}
+        table.insert(accessByArea[area], entry)
+    end
+    for _, field in ipairs({"quest", "Alliance", "Horde"}) do
+        if entry[field] then accessByQuest[entry[field]] = entry end
+    end
+end
+
+function addon.GetDungeonAccessItems(area)
+    return accessByArea[area]
+end
+
+function addon.IsAttunementChain(chain)
+    return chain.area == "onyxia" or accessByQuest[chain.root] ~= nil
+end
 
 local function AddDungeon(list, areas, id, name, aliases, parent)
     local facts = dungeonFacts[id]
@@ -397,7 +404,7 @@ local function AddRouteQuest(route, seen, id)
         AddRouteQuest(route, seen, math.abs(requirement))
     end
     route[#route + 1] = id
-    if not routeByQuest[id] then routeByQuest[id] = route end
+    if not route.accessItem and not routeByQuest[id] then routeByQuest[id] = route end
 end
 
 local function GetCatalogueEntries(area)
@@ -419,7 +426,7 @@ local function GetCatalogueRoute(area, name)
     if knownRoutes[area] then return knownRoutes[area] end
     local entries = GetCatalogueEntries(area)
     if not entries then return end
-    local route, seen = {name = name, area = area, grouped = true, entries = entries, access = dungeonAccess[area]}, {}
+    local route, seen = {name = name, area = area, grouped = true, entries = entries}, {}
     for _, id in ipairs(entries) do AddRouteQuest(route, seen, id) end
     for index = 1, #route do
         for _, id in ipairs(GetBreadcrumbs(route[index]) or {}) do
@@ -1065,16 +1072,14 @@ function addon.GetLinearQuestRoute(id)
     return route
 end
 
-local scholomanceKeyQuests = {Alliance = 5505, Horde = 5511}
-
-function addon.GetScholomanceKeyRoute()
-    local id = scholomanceKeyQuests[UnitFactionGroup("player")]
-    local route = id and addon.GetLinearQuestRoute(id)
-    if route then
-        route.name = QuestName(id)
-        route.entranceKey = 13704
-        return route
-    end
+-- Stop at the quest that grants the item. Some access quests have later
+-- follow-ups or parallel prerequisites, so a linear chain can miss the key.
+function addon.GetAccessQuestRoute(id)
+    local item = accessByQuest[id]
+    if not item or not QuestName(id) or not CharacterMatches(id) then return end
+    local route = {area = "quest", name = QuestName(id), entries = {id}, grouped = true, accessItem = item}
+    AddRouteQuest(route, {}, id)
+    return route
 end
 
 local dungeonShortNames = {

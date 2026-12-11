@@ -1331,7 +1331,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.badges:SetPoint("RIGHT", row, "RIGHT", -8, 0)
     end
     row.text:ClearAllPoints()
-    if (boss and not bossDescription) or (quest and quest.accessRoute) or (style == "quest" and card.questList == true) then
+    if (boss and not bossDescription) or (style == "quest" and card.questList == true) then
         row.text:SetPoint("LEFT", row, "LEFT", inset, 0)
     else
         row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset, prerequisite and -4 or tile and -7 or -headingInset)
@@ -1859,6 +1859,12 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         rowOffset = AddRow(index, rowOffset, text, style, icon, key, reward, nextQuest, description, badges, stepColumns)
         return rows[index]
     end
+    local function AddAccessItem(item, area)
+        local usage = item.wingUse and item.wingUse[area] or item.use
+        local subtitle = area and usage or item.place
+        Add(item.name, "quest", ReadAPIResult(itemIcon, item.item), "access:" .. item.item,
+            nil, {accessItem = item, status = subtitle}, subtitle)
+    end
     local measuredEntry, stepColumns
     local function AddChainStep(step, style, entry, tracked)
         local text = step.text
@@ -1882,7 +1888,13 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             local requirement = "Requires " .. step.objectiveDungeon
             summary = summary and (summary .. "\n" .. requirement) or requirement
         end
-        if self.chain and self.chain.entranceKey and step.id == (entry or step).currentStepId then
+        local accessItem = self.chain and self.chain.accessItem
+        if style == "quest" and accessItem then
+            summary = summary .. "\n" .. accessItem.source
+        elseif style == "quest" and self.chain and self.chain.access then
+            summary = summary .. "\n" .. self.chain.access
+        end
+        if accessItem and step.id == (entry or step).currentStepId then
             local field = step.state == "ready" and "finishedBy" or "startedBy"
             local location = addon.GetQuestLocation(step.id, field)
             if location then summary = summary and (summary .. "\n" .. location) or location end
@@ -1976,6 +1988,12 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         if index == 0 then
             Add("No dungeons match your filters.")
         end
+    elseif self.chain and self.chain.accessIndex then
+        for _, item in ipairs(addon.dungeonAccessItems) do AddAccessItem(item) end
+    elseif self.chain and self.chain.sourceGuide then
+        local item = self.chain.sourceGuide
+        Add(self.chain.usage)
+        Add(item.source)
     elseif self.chain then
         local steps, _, groups = addon.GetDungeonChainSteps(self.chain)
         self.dungeonProgress = groups
@@ -1985,14 +2003,10 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             zone:SetText(groups and ("Dungeon quests · %d"):format(groups.total or #groups.quests)
                 or "Unverified Questie zone list")
         end
-        local keyRoute = self.chain.area == 2057 and addon.GetScholomanceKeyRoute()
-        if keyRoute then
-            Add("Skeleton Key", "quest", ReadAPIResult(itemIcon, keyRoute.entranceKey), "access:skeletonKey",
-                nil, {accessRoute = keyRoute})
-        elseif self.chain.access then
-            Add(self.chain.access)
-        end
         if self.dungeon then
+            for _, item in ipairs(addon.GetDungeonAccessItems(self.dungeon.id) or {}) do
+                AddAccessItem(item, self.dungeon.id)
+            end
             for _, weekly in ipairs(addon.GetDungeonWeeklyQuests(self.dungeon.id)) do
                 Add(weekly.text, "quest", symbols.weekly, weekly.id, nil, weekly, "Weekly  ·  Collect " .. weekly.objective)
             end
@@ -2595,11 +2609,25 @@ function card:OpenDungeonBosses()
     self:LoadQuest(nil, dungeon.name .. " · Bosses", {lootDungeon = dungeon, focus = "boss:1", scroll = 0})
 end
 
-function addon.GetRaidAttunementView()
-    local route = addon.GetRaidAttunement()
-    if not route then return end
-    local root = route.entries[1]
-    return {id = root, name = route.name, chain = route, expandedQuest = root, focus = ChainFocusKey(root), scroll = 0}
+function addon.GetAccessIndexView()
+    local name = "Keys & Attunements"
+    return {name = name, chain = {name = name, area = "quest", accessIndex = true},
+        focus = "access:" .. addon.dungeonAccessItems[1].item, scroll = 0}
+end
+
+local function GetAccessItemView(item, area)
+    local quest = item.quest or item[UnitFactionGroup("player")]
+    local route = item.raid and addon.GetRaidAttunement() or quest and addon.GetAccessQuestRoute(quest)
+    if route then
+        local _, _, groups = addon.GetDungeonChainSteps(route)
+        local entry = groups and groups.quests[1]
+        if entry then
+            return {id = entry.id, name = route.name, chain = route, expandedQuest = entry.id,
+                focus = ChainFocusKey(entry.currentStepId or entry.id, entry.id), scroll = 0}
+        end
+    end
+    local usage = item.wingUse and item.wingUse[area] or item.use
+    return {name = item.name, chain = {name = item.name, area = "quest", sourceGuide = item, usage = usage}, scroll = 0}
 end
 
 function card:SwitchChainView()
@@ -2718,9 +2746,10 @@ function addon.GetDungeonQuestView(dungeon)
     local route = addon.GetDungeonRoute(dungeon)
     local _, selected, groups = addon.GetDungeonChainSteps(route)
     if groups then selected = groups.quests[1] and groups.quests[1].id end
+    local access = addon.GetDungeonAccessItems(dungeon.id)
     return {
         id = selected, name = route.name, chain = route, dungeon = dungeon,
-        focus = selected and "chain:" .. selected, scroll = 0,
+        focus = access and "access:" .. access[1].item or selected and "chain:" .. selected, scroll = 0,
     }
 end
 
@@ -2800,15 +2829,10 @@ function card:Activate(openDetails)
         self.compareKey = self.compareKey ~= row.key and row.key or nil
         self:Refresh(false, nil, true)
     elseif row.quest then
-        local route = row.quest.accessRoute
-        if route then
-            local _, _, groups = addon.GetDungeonChainSteps(route)
-            local entry = groups and groups.quests[1]
-            if entry then
-                self.history[#self.history + 1] = CaptureNavigation(self)
-                self:LoadQuest(entry.id, route.name, {chain = route, expandedQuest = entry.id,
-                    focus = ChainFocusKey(entry.currentStepId or entry.id, entry.id), scroll = 0})
-            end
+        if row.quest.accessItem then
+            local view = GetAccessItemView(row.quest.accessItem, self.dungeon and self.dungeon.id)
+            self.history[#self.history + 1] = CaptureNavigation(self)
+            self:LoadQuest(view.id, view.name, view)
             return
         end
         if self.pinQuestActions and row.quest.fromPin and not openDetails then

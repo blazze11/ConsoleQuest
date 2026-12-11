@@ -51,7 +51,7 @@ local combatOptions = {
     combatMode = {{"keep", "Keep visible"}, {"minimize", "Minimize"}, {"hide", "Hide"}},
     combatSection = {
         {"field:all", "All objectives"}, {"field:quests", "Quests"}, {"field:chains", "Tracked Chains"},
-        {"field:attunements", "Raid Attunements"}, {"field:run", "Dungeon Run"},
+        {"field:attunements", "Keys & Attunements"}, {"field:run", "Dungeon Run"},
     },
 }
 
@@ -691,7 +691,7 @@ local function AddChains(list, combatSection)
         cachedQuestStates = states
         trackedChains, trackedAttunements = {}, {}
         for _, chain in ipairs(addon.GetTrackedChains()) do
-            local target = chain.area == "onyxia" and trackedAttunements or trackedChains
+            local target = addon.IsAttunementChain(chain) and trackedAttunements or trackedChains
             target[#target + 1] = chain
         end
     end
@@ -709,7 +709,7 @@ local function AddChains(list, combatSection)
         end
     end
     Section("field:chains", "Tracked Chains", trackedChains)
-    Section("field:attunements", "Raid Attunements", trackedAttunements)
+    Section("field:attunements", "Keys & Attunements", trackedAttunements)
 end
 
 local function AddWatchedQuestRows(list, sort, combatSection)
@@ -806,7 +806,7 @@ function field:RevealQuest(id)
 end
 
 function field:RevealChain(chain)
-    local section = chain.area == "onyxia" and "field:attunements" or "field:chains"
+    local section = addon.IsAttunementChain(chain) and "field:attunements" or "field:chains"
     collapsed["field:all"] = false
     collapsed[section] = false
     collapsed["field:chain:" .. chain.key] = false

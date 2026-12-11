@@ -676,7 +676,7 @@ do
         {journalTitles.dungeons, "dungeon", icon = "dungeon", value = GetCurrentDungeonName},
         {"Dungeon Run", "run", icon = "watch", value = addon.GetDungeonRunStatus, hideWhenEmpty = true},
         {journalTitles.questChains, "chains", icon = "chain"},
-        {"Raid Attunements", "attunements", icon = "key"},
+        {"Keys & Attunements", "attunements", icon = "key"},
         {journalTitles.settings, "settings", icon = "tools"},
     }, function(choice)
         if choice == "restore" then
@@ -924,7 +924,7 @@ local function RefreshLegend(entry)
         if entry.destination == "dungeon" then
             Add("PAD3", "X", journalTitles.dungeons)
         elseif entry.destination == "attunements" then
-            Add("PAD3", "X", "Raid Attunements")
+            Add("PAD3", "X", "Keys & Attunements")
         end
     end
     if entry and entry.sortable then
@@ -1168,6 +1168,11 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
             local count = details:GetDungeonFilterCount()
             Add("PAD4", "Y", count > 0 and ("Filters (%d)"):format(count) or "Filters")
         end
+    elseif details.chain and details.chain.accessIndex then
+        Add("DIRPADVERTICAL", "↑↓", "Select")
+        Add("PAD1", "A", "Details", not hasChoices)
+    elseif details.chain and details.chain.sourceGuide then
+        if canScroll then Add("DIRPADVERTICAL", "↑↓", "Scroll") end
     elseif details.chain then
         local row = details.focused
         local dungeon = details.dungeon
@@ -1186,7 +1191,7 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
         Add("PADRSHOULDER", "RB", "Actions",
             not (quest and (CanOpenDetailsActions(id) or details:GetChainTrackTarget())))
         local mapLabel = QuestMapLabel(id)
-        Add("PAD1", "A", quest and quest.accessRoute and "How to get the key" or "Details", not quest)
+        Add("PAD1", "A", quest and quest.accessItem and (quest.accessItem.action or "How to get the key") or "Details", not quest)
         Add("PAD3", "X", mapLabel or "Show on map", not mapLabel, {"Show on map", "Show turn-in"})
         Add("PAD4", "Y", "Jump to step", not details:CanJumpToChainStep())
         if dungeon and details.expandedQuest then back = "Collapse" end
@@ -2358,7 +2363,7 @@ details:HookScript("OnHide", StopDetailScroll)
 
 local function HandleDetailsButton(button)
     if button == "PADDUP" or button == "PADDDOWN" then
-        local hasSelectableRows = details.chain or (details.lootDungeon and not details.boss)
+        local hasSelectableRows = (details.chain and not details.chain.sourceGuide) or (details.lootDungeon and not details.boss)
             or details.trackShelf or details.questList
         if hasSelectableRows then
             details:MoveSelection(button == "PADDUP" and -1 or 1)
@@ -2455,8 +2460,8 @@ local function HandleTrackerButton(button)
         if entry and entry.destination == "dungeon" then
             OpenDungeonCatalogue()
         elseif entry and entry.destination == "attunements" then
-            local view = addon.GetRaidAttunementView()
-            if view then OpenDetails({id = view.id, text = view.name}, view) end
+            local view = addon.GetAccessIndexView()
+            OpenDetails({text = view.name}, view)
         elseif entry then
             ChangeFocus(entry.id)
         end
@@ -2782,11 +2787,7 @@ OpenTracker = function(state, journal, returnToMenu)
         and (directJournal or field:IsAvailable())) then
         if not state then print("Console Quest: Tracker controls require a compatible Questie version.") end
     else
-        local attunement = journal == "attunements" and addon.GetRaidAttunementView()
-        if journal == "attunements" and not attunement then
-            print("Console Quest: No raid attunement is available for this character.")
-            return
-        end
+        local attunement = journal == "attunements" and addon.GetAccessIndexView()
         entries, index = {}, state and state.index or 1
         panel.directJournal = directJournal
         panel.returnToMenu = returnToMenu or state and state.returnToMenu

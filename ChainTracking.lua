@@ -107,7 +107,7 @@ local function GetTrackedRoute(record, areas, routeCache)
 
     local dungeon = areas[area]
     local route = area == "onyxia" and addon.GetRaidAttunement()
-        or area == "quest" and addon.GetLinearQuestRoute(record.root)
+        or area == "quest" and (addon.GetAccessQuestRoute(record.root) or addon.GetLinearQuestRoute(record.root))
         or dungeon and addon.GetDungeonRoute(dungeon)
     local groups
     if route then
