@@ -2,15 +2,23 @@ local _, addon = ...
 
 local field = addon.FieldTracker
 local run, currentDungeon, isExactDungeonMatch, ghostRun, demoRun
+local outsideRun, pendingExit, aliveOutsideAt
 local encounterRosters = {}
 local livingGuids, livingNames = {}, {}
 local rareSightings, sightingsRun = {}, nil
 local rareBlinkSeconds = 5
+local resumeSeconds = 90 * 60
+local exitConfirmationSeconds = 2
 local localizedBossNames = addon.ForeverDungeonBossNames or {}
 local bossDrops = addon.ForeverDungeonBossDrops or {}
 
 local function GetPublicValue(value)
     if not (issecretvalue and issecretvalue(value)) then return value end
+end
+
+local function PlayerIsDeadOrGhost()
+    if UnitIsGhost and GetPublicValue(UnitIsGhost("player")) then return true end
+    return GetPublicValue(UnitIsDeadOrGhost("player"))
 end
 
 local function NormalizeNameForMatch(name)
@@ -258,73 +266,90 @@ local function NewRun(area)
     return {area = area, lootedCoins = 0, kills = {}}
 end
 
-local function SaveRun(saved, view, difficulty)
-    local dungeon = saved.runs[view.area]
-    if not dungeon then
-        dungeon = {byDifficulty = {}}
-        saved.runs[view.area] = dungeon
-    end
-    dungeon.byDifficulty[difficulty] = view
-    dungeon.lastDifficulty = difficulty
-    saved.runArea = view.area
-end
-
 local function GetRunSettings()
     local saved = addon.GetDungeonTrackerSettings()
-    if not saved.runs then saved.runs = {} end
-    local legacy = saved.run
-    if legacy then
-        if legacy.area then SaveRun(saved, legacy, legacy.difficulty or 0) end
-        saved.run = nil
+    if saved.runs then
+        local dungeon = saved.runs[saved.runArea]
+        if not saved.run and dungeon then
+            saved.run = dungeon.byDifficulty[dungeon.lastDifficulty]
+            if saved.run then saved.run.difficulty = dungeon.lastDifficulty end
+        end
+        saved.runs, saved.runArea = nil, nil
     end
     return saved
 end
 
-local function GetLastRun(saved)
-    local dungeon = saved.runs[saved.runArea]
-    if dungeon then return dungeon.byDifficulty[dungeon.lastDifficulty], dungeon.lastDifficulty end
+local function ResumeExpired(view, now)
+    return view.leftAt and now - view.leftAt >= resumeSeconds
+end
+
+local function UpdateOutsideRun(saved, event, now)
+    local previous = saved.run
+    if not previous or IsInInstance() then
+        outsideRun, pendingExit, aliveOutsideAt = nil, nil, nil
+        return
+    end
+
+    local deadOrGhost = event == "PLAYER_DEAD" or PlayerIsDeadOrGhost()
+    local justLeft = pendingExit == previous and now - previous.leftAt <= exitConfirmationSeconds
+    if deadOrGhost and (not previous.leftAt or justLeft) then
+        previous.corpseRun, previous.leftAt = true, nil
+        pendingExit = nil
+    end
+
+    if previous.corpseRun then
+        -- Releasing can report alive briefly. A confirmed resurrection starts the normal return window.
+        if deadOrGhost == false and event ~= "PLAYER_ALIVE" then
+            aliveOutsideAt = aliveOutsideAt or now
+        else
+            aliveOutsideAt = nil
+            ghostRun = previous
+        end
+        if event == "PLAYER_UNGHOST" or aliveOutsideAt and now - aliveOutsideAt >= exitConfirmationSeconds then
+            previous.corpseRun, previous.leftAt = nil, now
+            aliveOutsideAt, ghostRun = nil, nil
+        end
+    else
+        if not previous.leftAt then
+            previous.leftAt, pendingExit = now, previous
+        end
+        if now - previous.leftAt >= exitConfirmationSeconds then pendingExit = nil end
+    end
+
+    if previous.leftAt and (ResumeExpired(previous, now)
+        or (previous.completedAt and not pendingExit)) then
+        saved.run = nil
+    end
+    outsideRun = saved.run
 end
 
 local function SyncDungeonRun(event)
     if not (Questie.IsForever and addon.IsQuestieReady()) then return end
     local saved = GetRunSettings()
+    local now = GetServerTime()
     ghostRun = nil
     currentDungeon, isExactDungeonMatch = addon.GetCurrentDungeon()
     if not currentDungeon then
-        local previous = GetLastRun(saved)
-        if not IsInInstance() and previous then
-            local deadOrGhost = event == "PLAYER_DEAD" or GetPublicValue(UnitIsDeadOrGhost("player"))
-            if event == "PLAYER_UNGHOST" then
-                previous.corpseRun = nil
-            elseif deadOrGhost and run == previous then
-                previous.corpseRun = true
-            end
-            -- Death and release can arrive before or after zoning updates the player state.
-            if previous.corpseRun and (deadOrGhost ~= false or event == "PLAYER_ALIVE") then
-                ghostRun = previous
-            end
-        end
+        UpdateOutsideRun(saved, event, now)
         run = nil
         field:QueueRefresh()
         return
     end
     local area = (currentDungeon.parent or currentDungeon).id
     local previous = run
-    local now = GetServerTime()
     local instanceName, _, difficulty = GetInstanceInfo()
     difficulty = GetPublicValue(difficulty)
-    local dungeon = saved.runs[area]
-    if type(difficulty) ~= "number" or difficulty == 0 then
-        difficulty = dungeon and dungeon.lastDifficulty or 0
+    if type(difficulty) ~= "number" or difficulty == 0 then difficulty = nil end
+    run = saved.run
+    if not run or run.area ~= area
+        or (difficulty and run.difficulty and run.difficulty ~= 0 and run.difficulty ~= difficulty)
+        or (run.leftAt and (run.completedAt or ResumeExpired(run, now))) then
+        run = NewRun(area)
     end
-    run = dungeon and dungeon.byDifficulty[difficulty]
-    if not run and dungeon and difficulty ~= 0 then
-        -- A run recorded before the client provided a difficulty can adopt it once.
-        run = dungeon.byDifficulty[0]
-        dungeon.byDifficulty[0] = nil
-    end
-    run = run or NewRun(area)
-    SaveRun(saved, run, difficulty)
+    saved.run = run
+    run.leftAt = nil
+    run.difficulty = difficulty or run.difficulty
+    outsideRun, pendingExit, aliveOutsideAt = nil, nil, nil
     if previous ~= run then livingGuids, livingNames = {}, {} end
     if sightingsRun ~= run then rareSightings, sightingsRun = {}, run end
     if run.started then
@@ -341,7 +366,7 @@ local function SyncDungeonRun(event)
     instanceName = GetPublicValue(instanceName)
     if type(instanceName) == "string" then run.instanceName = instanceName end
     if event == "PLAYER_UNGHOST" or (previous ~= run or event == "PLAYER_ALIVE")
-        and GetPublicValue(UnitIsDeadOrGhost("player")) == false then run.corpseRun = nil end
+        and PlayerIsDeadOrGhost() == false then run.corpseRun = nil end
     if isExactDungeonMatch then run.wing = currentDungeon.id end
     UpdateRunCompletion(now)
     field:QueueRefresh()
@@ -538,13 +563,13 @@ function addon.ApplyDungeonRunAction(action, target)
     if InCombatLockdown() or demoRun then return end
     local view = GetTrackedRun()
     local saved = GetRunSettings()
-    local last, difficulty = GetLastRun(saved)
-    if not view or view ~= target or view ~= last then return end
+    if not view or view ~= target or view ~= saved.run then return end
     if action == "reset" then
         local fresh = NewRun(view.area)
         fresh.wing, fresh.instanceName, fresh.corpseRun = view.wing, view.instanceName, view.corpseRun
+        fresh.difficulty = view.difficulty
         fresh.manualReset = true
-        SaveRun(saved, fresh, difficulty)
+        saved.run = fresh
     elseif action == "close" and not view.closed then
         view.closed = true
     else
@@ -563,27 +588,16 @@ local function ClearResetRun(message)
     local name = NormalizeNameForMatch(reset)
     if not name or name == "" then return end
     local saved = GetRunSettings()
+    local previous = saved.run
+    if not previous then return end
     local _, areas = addon.GetDungeonCatalogue()
-    local refresh
-    for area, dungeon in pairs(saved.runs) do
-        -- Reset notices name the dungeon. Use its last visited difficulty.
-        local previous = dungeon.byDifficulty[dungeon.lastDifficulty]
-        if previous then
-            local wing, parent = areas[previous.wing], areas[area]
-            if name == NormalizeNameForMatch(previous.instanceName)
-                or (wing and name == NormalizeNameForMatch(wing.name))
-                or (parent and name == NormalizeNameForMatch(parent.name)) then
-                dungeon.byDifficulty[dungeon.lastDifficulty] = nil
-                dungeon.lastDifficulty = nil
-                if not next(dungeon.byDifficulty) then saved.runs[area] = nil end
-                if saved.runArea == area then
-                    saved.runArea = nil
-                    refresh = true
-                end
-            end
-        end
+    local wing, dungeon = areas[previous.wing], areas[previous.area]
+    if name == NormalizeNameForMatch(previous.instanceName)
+        or (wing and name == NormalizeNameForMatch(wing.name))
+        or (dungeon and name == NormalizeNameForMatch(dungeon.name)) then
+        saved.run = nil
+        SyncDungeonRun()
     end
-    if refresh then SyncDungeonRun() end
 end
 
 local events = addon.CreateFrame("Frame", "DungeonRunEvents")
@@ -688,6 +702,9 @@ events:SetScript("OnEvent", function(_, event, ...)
     end
 end)
 C_Timer.NewTicker(1, function()
+    if outsideRun and (pendingExit or aliveOutsideAt or ResumeExpired(outsideRun, GetServerTime())) then
+        SyncDungeonRun()
+    end
     if demoRun then
         UpdateDemo()
     else
