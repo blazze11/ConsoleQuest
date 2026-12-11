@@ -751,7 +751,7 @@ local function AddDungeonRunRows(list, combatSection, portraitColumns)
             key = "field:run:boss:" .. boss.key, text = boss.name, state = boss.state,
             bossDungeon = boss.dungeon, bossIndex = boss.bossIndex, firstBossIndex = boss.firstBossIndex,
             portraitRow = portraitRow, displayID = boss.displayID, lootMembers = boss.lootMembers,
-            rare = boss.rare, optional = boss.optional, spotted = boss.spotted,
+            rare = boss.rare, optional = boss.optional, summoned = boss.summoned, spotted = boss.spotted,
         }
         if index - portraitRow.first + 1 == portraitColumns then portraitRow = nil end
     end
@@ -1203,6 +1203,7 @@ local function NewBossPortrait()
         GameTooltip:SetText(self.entry.text)
         local status = self.entry.state == "completed" and "Defeated" or self.entry.spotted and "Spotted alive" or "Not defeated"
         local kind = self.entry.rare and "Rare" or self.entry.optional and "Optional"
+        if self.entry.summoned then kind = kind and ("Summoned · " .. kind) or "Summoned" end
         GameTooltip:AddLine(kind and (kind .. " · " .. status) or status, unpack(colors.secondary))
         if not InCombatLockdown() then
             GameTooltip:AddLine(self.entry.bossIndex and "Click for loot" or "Click for bosses", 1, 1, 1)
@@ -1247,7 +1248,13 @@ local function DrawBossPortrait(button, entry, column, y, combat)
     button.entry, button.y = entry, y
     button:SetPoint("TOPLEFT", portraitInset + column * portraitStep, -y)
     local defeated = entry.state == "completed"
-    if entry.rare or entry.optional then
+    if defeated then
+        button.rim:SetVertexColor(unpack(colors.completed))
+        button.selectionFill:SetVertexColor(0.72, 1, 0.74)
+    elseif entry.summoned then
+        button.rim:SetVertexColor(0.22, 0.64, 1)
+        button.selectionFill:SetVertexColor(0.66, 0.86, 1)
+    elseif entry.rare or entry.optional then
         if entry.spotted then button.rim:SetVertexColor(0.94, 0.72, 1)
         else button.rim:SetVertexColor(0.66, 0.47, 0.85) end
         button.selectionFill:SetVertexColor(0.90, 0.74, 1)
@@ -1302,7 +1309,7 @@ end
 
 local visibleFields = {"key", "text", "depth", "count", "heading", "expandable", "isCollapsed", "state",
     "chain", "stepProgress", "hasCompleted", "showCompleted", "combatCollapsed",
-    "itemID", "itemLink", "itemTexture", "itemCharges", "displayID", "rare", "optional", "spotted"}
+    "itemID", "itemLink", "itemTexture", "itemCharges", "displayID", "rare", "optional", "summoned", "spotted"}
 local function SameObjectives(currentObjectives, previousObjectives)
     if currentObjectives == previousObjectives then return true end
     if not (currentObjectives and previousObjectives) or #currentObjectives ~= #previousObjectives then return false end

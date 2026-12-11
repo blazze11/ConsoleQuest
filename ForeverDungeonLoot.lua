@@ -334,7 +334,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Baron Aquanis", level = "28", tag = "Optional", displayID = 110, trackInRun = true,
+            name = "Baron Aquanis", level = "28", tag = "Optional", summoned = true, displayID = 110, trackInRun = true,
             loot = {16782},
         },
         {
@@ -478,7 +478,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Lyn the Ignored", tag = "Rare", displayID = 130235,
+            name = "Lyn the Ignored", tag = "Rare", summoned = true, displayID = 130235,
             loot = {
                 273055, 273054, 273053,
             },
@@ -793,7 +793,7 @@ addon.ForeverDungeonLoot = {
     [722] = { -- Razorfen Downs
         partial = true,
         {
-            name = "Tuten'kash", level = "40", displayID = 7845,
+            name = "Tuten'kash", level = "40", summoned = true, displayID = 7845,
             loot = {
                 10776, 10775, 10777, 251398, 254042, 254040, 251402, 254038, 254046, 252844, 252846, 251401,
                 252896, 252847, 252843, 254048, 252845, 251399, 251400,
@@ -1148,7 +1148,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Atal'alarion", level = "50", displayID = 7873,
+            name = "Atal'alarion", level = "50", summoned = true, displayID = 7873,
             loot = {
                 10800, 10798, 10799,
             },
@@ -1184,7 +1184,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Avatar of Hakkar", level = "55", displayID = 8053,
+            name = "Avatar of Hakkar", level = "55", summoned = true, displayID = 8053,
             loot = {
                 12462, 10838, 10842, 10843, 10844, 10845, 10846, 252871, 10663,
             },
@@ -1247,7 +1247,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Theldren", level = "60", tag = "Rare", displayID = 15981,
+            name = "Theldren", level = "60", tag = "Rare", summoned = true, displayID = 15981,
             loot = {
                 22330, 22305, 22317, 22318,
             },
@@ -1398,7 +1398,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Mor Grayhoof", tag = "Rare", displayID = 15997, trackInRun = false,
+            name = "Mor Grayhoof", tag = "Rare", summoned = true, displayID = 15997, trackInRun = false,
             loot = {
                 22306, 22319, 22322, 22325, 22398,
             },
@@ -1416,7 +1416,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Urok Doomhowl", level = "60", displayID = 11583,
+            name = "Urok Doomhowl", level = "60", summoned = true, displayID = 11583,
             loot = {
                 13258, 13259, 22232, 13178, 13053,
             },
@@ -1509,7 +1509,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Lord Valthalak", level = "62", tag = "Rare", displayID = 14308,
+            name = "Lord Valthalak", level = "62", tag = "Rare", summoned = true, displayID = 14308,
             loot = {
                 22335, 22336, 22337, 22339, 22340, 22342, 22343, 22302,
             },
@@ -1555,7 +1555,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Isalien", tag = "Rare", displayID = 16000,
+            name = "Isalien", tag = "Rare", summoned = true, displayID = 16000,
             loot = {
                 22314, 22472, 22315, 22304, 22401, 22345, 21984, 22046,
             },
@@ -1594,7 +1594,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Lord Hel'nurath", level = "62", tag = "Optional", displayID = 14556, trackInRun = true,
+            name = "Lord Hel'nurath", level = "62", tag = "Optional", summoned = true, displayID = 14556, trackInRun = true,
             loot = {
                 18755, 18756, 18754, 18757,
             },
@@ -1758,19 +1758,19 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Postmaster Malown", level = "60", tag = "Optional", displayID = 10669, trackInRun = true,
+            name = "Postmaster Malown", level = "60", tag = "Optional", summoned = true, displayID = 10669, trackInRun = true,
             loot = {
                 13392, 13388, 13389, 13391, 13393, 13390,
             },
         },
         {
-            name = "Ezra Grimm", level = "61", tag = "Optional", displayID = 10475, trackInRun = true,
+            name = "Ezra Grimm", level = "61", tag = "Optional", summoned = true, displayID = 10475, trackInRun = true,
             loot = {
                 276396, 276395, 276394, 13172, 273129, 273117,
             },
         },
         {
-            name = "Crimson Hammersmith", tag = "Optional", displayID = 10637, trackInRun = true,
+            name = "Crimson Hammersmith", tag = "Optional", summoned = true, displayID = 10637, trackInRun = true,
             loot = {276403, 276404, 276419, 18781, 13351},
         },
         {
@@ -1793,7 +1793,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Jarien and Sothos", tag = "Rare", displayID = 16018,
+            name = "Jarien and Sothos", tag = "Rare", summoned = true, displayID = 16018,
             loot = {
                 22301, 22327, 22328, 22329, 22334,
             },
@@ -1820,7 +1820,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Black Guard Swordsmith", level = "61-62", tag = "Optional", displayID = 775, trackInRun = true,
+            name = "Black Guard Swordsmith", level = "61-62", tag = "Optional", summoned = true, displayID = 775, trackInRun = true,
             loot = {276434, 276456, 276455, 18783, 13350},
         },
         {
@@ -1852,7 +1852,7 @@ addon.ForeverDungeonLoot = {
     [2057] = { -- Scholomance
         partial = true,
         {
-            name = "Kirtonos the Herald", level = "60", displayID = 143673,
+            name = "Kirtonos the Herald", level = "60", summoned = true, displayID = 143673,
             loot = {
                 13960, 13967, 13969, 14024, 13957, 16734, 13955, 13956, 13983,
             },
@@ -1944,13 +1944,13 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Death Knight Darkreaver", level = "62", tag = "Rare", displayID = 14591,
+            name = "Death Knight Darkreaver", level = "62", tag = "Rare", summoned = true, displayID = 14591,
             loot = {
                 18758, 18759, 18760, 18761, 18749, 18880,
             },
         },
         {
-            name = "Kormok", level = "60", tag = "Rare", displayID = 16020,
+            name = "Kormok", level = "60", tag = "Rare", summoned = true, displayID = 16020,
             loot = {
                 22332, 22303, 22326, 22331, 22333, 21984, 22046,
             },

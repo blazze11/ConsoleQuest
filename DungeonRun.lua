@@ -210,6 +210,7 @@ function addon.GetFieldDungeonRun(showRows)
                             key = entry.key, name = entry.name,
                             dungeon = area, bossIndex = entry.bossIndex, firstBossIndex = entry.firstBossIndex,
                             displayID = portrait and portrait.displayID,
+                            summoned = portrait and (portrait.summoned or portrait.tag == "Summoned"),
                             lootMembers = not entry.bossIndex and entry.members or nil,
                             state = done and "completed" or "active", rare = entry.rare == true, optional = entry.optional,
                             spotted = not done and view.rareSightings and view.rareSightings[entry.key] == true,
