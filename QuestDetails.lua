@@ -507,9 +507,7 @@ local function CreateBossPortraitBorder(anchor)
 end
 
 local card = addon.CreateFrame("Frame", "QuestDetails", UIParent, "BackdropTemplate")
-local detailTop, detailBottom = 87, 65
-local detailWidth = 480
-local detailContentWidth = detailWidth - 20 - 33
+local detailTop, detailBottom, detailContentWidth = 87, 65, 351
 local dungeonListTop, dungeonListHeight = 49, 500
 local dungeonSummaryTop, dungeonFactsHeight, dungeonFactsSecondRow = 52, 78, 42
 local dungeonBannerHeight, dungeonBannerGap = 120, 6
@@ -518,7 +516,7 @@ local bossRowHeight = 40
 local dungeonQuestHeight, dungeonOverviewHeight = 560, 680
 local sectionGap = 13
 addon.QuestDetails = card
-card:SetSize(detailWidth, 368)
+card:SetSize(addon.QuestPanelWidth, 368)
 card:SetFrameStrata("FULLSCREEN_DIALOG")
 card:SetClampedToScreen(true)
 card:SetMovable(true)
@@ -2079,7 +2077,7 @@ function card:UpdateKeyHint()
         local prompts = self.hint(action, destination, scroll:GetVerticalScrollRange() > 0, #focusRows > 0)
         local emptyShelf = self.trackShelf and #focusRows == 0
         local columns = not emptyShelf and (self.questList == true or self.chain or self.trackShelf) and 2 or nil
-        local bottom = detailFooter:SetPrompts(prompts, detailWidth, columns, emptyShelf) + 10
+        local bottom = detailFooter:SetPrompts(prompts, addon.QuestPanelWidth, columns, emptyShelf) + 10
         if bottom ~= detailBottom then
             detailBottom = bottom
             local refreshing = self.refreshing
