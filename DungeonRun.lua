@@ -68,6 +68,7 @@ local function GetEncounterRoster(area)
             else
                 local entry = {key = key, name = boss.name, members = {record}, bossIndex = index,
                     rare = boss.tag == "Rare", optional = boss.tag == "Optional"}
+                record.identifiesCopy = not (entry.rare or entry.optional or ids.members)
                 if ids.members then
                     entry.previousKey, entry.members, entry.encounters = key, {}, ids.encounters
                     for _, part in ipairs(ids.members) do
@@ -314,6 +315,16 @@ function addon.GetResumableDungeonRun(area, difficulty, now)
     return view
 end
 
+-- Keep a boundary inside the single saved run until a later encounter can
+-- establish whether this return was to the same copy.
+local function BeginReturnVisit(view)
+    local visit = {priorKills = {}, kills = {}, rareSightings = {},
+        priorCoins = view.lootedCoins or view.gold or 0, priorItemCounts = {}}
+    for key in pairs(view.kills) do visit.priorKills[key] = true end
+    for _, item in ipairs(view.items or {}) do visit.priorItemCounts[item.key] = item.count end
+    view.returnVisit = visit
+end
+
 local function UpdateOutsideRun(saved, event, now)
     local previous = saved.run
     if not previous or IsInInstance() then
@@ -321,6 +332,7 @@ local function UpdateOutsideRun(saved, event, now)
         return
     end
 
+    previous.awaitingReturn = true
     local deadOrGhost = event == "PLAYER_DEAD" or PlayerIsDeadOrGhost()
     local justLeft = pendingExit == previous and now - previous.leftAt <= exitConfirmationSeconds
     if deadOrGhost and (not previous.leftAt or justLeft) then
@@ -373,7 +385,11 @@ local function SyncDungeonRun(event)
     if type(difficulty) ~= "number" or difficulty == 0 then difficulty = nil end
     run = addon.GetResumableDungeonRun(area, difficulty, now) or NewRun(area)
     saved.run = run
-    run.leftAt = nil
+    if (run.awaitingReturn or run.leftAt) and not run.closed and next(run.kills)
+        and (not run.corpseRun or not run.returnVisit) then
+        BeginReturnVisit(run)
+    end
+    run.awaitingReturn, run.leftAt = nil, nil
     run.difficulty = difficulty or run.difficulty
     outsideRun, pendingExit, aliveOutsideAt = nil, nil, nil
     if previous ~= run then livingGuids, livingNames = {}, {} end
@@ -384,9 +400,10 @@ local function SyncDungeonRun(event)
         end
         run.started = nil
     end
-    if not run.closed and not run.combatStarted and (event == "PLAYER_REGEN_DISABLED" or event == "ENCOUNTER_START"
+    if not run.closed and (event == "PLAYER_REGEN_DISABLED" or event == "ENCOUNTER_START"
         or event == "UNIT_FLAGS" or InCombatLockdown()) then
-        run.combatStarted = now
+        run.combatStarted = run.combatStarted or now
+        if run.returnVisit then run.returnVisit.combatStarted = run.returnVisit.combatStarted or now end
     end
     instanceName = GetPublicValue(instanceName)
     if type(instanceName) == "string" then run.instanceName = instanceName end
@@ -428,7 +445,24 @@ local function MatchesMemberName(member, name)
     return false
 end
 
-local function RecordKill(encounter, name, npc, liveKill)
+local function StartReturnedCopy(visit)
+    local fresh = NewRun(run.area)
+    fresh.difficulty, fresh.instanceName = run.difficulty, run.instanceName
+    fresh.combatStarted = visit.combatStarted or GetServerTime()
+    fresh.kills, fresh.rareSightings = visit.kills, visit.rareSightings
+    fresh.lootedCoins = (run.lootedCoins or run.gold or 0) - visit.priorCoins
+    for _, item in ipairs(run.items or {}) do
+        local count = item.count - (visit.priorItemCounts[item.key] or 0)
+        if count > 0 then
+            fresh.items = fresh.items or {}
+            fresh.items[#fresh.items + 1] = {key = item.key, link = item.link, price = item.price, count = count}
+        end
+    end
+    GetRunSettings().run = fresh
+    SyncDungeonRun()
+end
+
+local function RecordKill(encounter, name, npc, source)
     if not CanRecordKills() then return end
     name = NormalizeNameForMatch(GetPublicValue(name))
     if not (encounter or npc or name) then return end
@@ -450,10 +484,17 @@ local function RecordKill(encounter, name, npc, liveKill)
         end
     end
     local matches = #matchesByID > 0 and matchesByID or matchesByName
-    local wing = liveKill and matches[1] and matches[1].encounterWing
+    local visit = run.returnVisit
+    if visit and #matches == 1 and matches[1].identifiesCopy and visit.priorKills[matches[1].key]
+        and (source == "BOSS_KILL" or source == "ENCOUNTER_END") then
+        StartReturnedCopy(visit)
+        visit = nil
+    end
+    local wing = source and matches[1] and matches[1].encounterWing
     local changed
     for _, member in ipairs(matches) do
         if wing and wing ~= member.encounterWing then wing = nil end
+        if visit and (source or not visit.priorKills[member.key]) then visit.kills[member.key] = true end
         if not run.kills[member.key] then
             run.kills[member.key] = true
             changed = true
@@ -470,8 +511,14 @@ local function ClearFailedGroup(encounter)
     if not encounter or not CanRecordKills() then return end
     for _, area in ipairs(GetEncounterAreas()) do
         for _, boss in ipairs(GetEncounterRoster(area)) do
-            if boss.encounters and tContains(boss.encounters, encounter) and not IsDefeated(boss, run.kills) then
-                for _, member in ipairs(boss.members) do run.kills[member.key] = nil end
+            if boss.encounters and tContains(boss.encounters, encounter) then
+                local clearRun = not IsDefeated(boss, run.kills)
+                local visit = run.returnVisit
+                local clearVisit = visit and not IsDefeated(boss, visit.kills)
+                for _, member in ipairs(boss.members) do
+                    if clearRun then run.kills[member.key] = nil end
+                    if clearVisit then visit.kills[member.key] = nil end
+                end
             end
         end
     end
@@ -499,7 +546,9 @@ local function SpotRare(npc, name, encounter)
             end
         end
     end
-    if not found or IsDefeated(found, run.kills) then return end
+    if not found then return end
+    if run.returnVisit then run.returnVisit.rareSightings[found.key] = true end
+    if IsDefeated(found, run.kills) then return end
     run.rareSightings = run.rareSightings or {}
     if run.rareSightings[found.key] then return end
     run.rareSightings[found.key] = true
@@ -630,6 +679,10 @@ local function ClearResetRun(message)
     end
 end
 
+local function NeedsCombatStart()
+    return not run or not run.combatStarted or (run.returnVisit and not run.returnVisit.combatStarted)
+end
+
 local events = addon.CreateFrame("Frame", "DungeonRunEvents")
 for _, event in ipairs({"PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED",
     "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "CHAT_MSG_SYSTEM", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_FLAGS",
@@ -649,14 +702,14 @@ events:SetScript("OnEvent", function(_, event, ...)
             if field:HasVisibleRunStats() then field:UpdateRunStats(RunStats(run)) end
         end
     elseif event == "PLAYER_REGEN_DISABLED" or event == "ENCOUNTER_START" then
-        if not (run and run.combatStarted) then SyncDungeonRun(event) end
+        if NeedsCombatStart() then SyncDungeonRun(event) end
         if event == "ENCOUNTER_START" and CanRecordKills() then
             local id, name = ...
             SpotRare(nil, GetPublicValue(name), GetPublicValue(id))
         end
     elseif event == "UNIT_FLAGS" then
         local unit = GetPublicValue((...))
-        if run and not run.closed and not run.combatStarted and type(unit) == "string"
+        if run and not run.closed and NeedsCombatStart() and type(unit) == "string"
             and (unit:match("^party[1-4]$") or unit:match("^raid%d+$"))
             and GetPublicValue(UnitIsVisible(unit)) and GetPublicValue(UnitAffectingCombat(unit)) then
             SyncDungeonRun(event)
@@ -666,15 +719,15 @@ events:SetScript("OnEvent", function(_, event, ...)
         local id, name, _, _, success = ...
         id = GetPublicValue(id)
         success = GetPublicValue(success)
-        if success == 1 or success == true then RecordKill(id, name, nil, true)
+        if success == 1 or success == true then RecordKill(id, name, nil, event)
         elseif success == 0 or success == false then ClearFailedGroup(id) end
     elseif event == "BOSS_KILL" then
         local id, name = ...
-        RecordKill(GetPublicValue(id), name, nil, true)
+        RecordKill(GetPublicValue(id), name, nil, event)
     elseif event == "PARTY_KILL" then
-        RecordKill(nil, nil, CreatureID(select(2, ...)), true)
+        RecordKill(nil, nil, CreatureID(select(2, ...)), event)
     elseif event == "UNIT_DIED" then
-        RecordKill(nil, nil, CreatureID((...)), true)
+        RecordKill(nil, nil, CreatureID((...)), event)
     elseif event == "CHAT_MSG_COMBAT_HOSTILE_DEATH" then
         if not (run and currentDungeon) then return end
         local message = ...
