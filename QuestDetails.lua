@@ -2440,9 +2440,10 @@ function card:UpdateKeyHint()
         local row = self.focused
         local action = row and (row.reward and (self.expandedLootKey == row.key and "Collapse item" or "Expand item")
             or row.quest and (row.quest.boss and "Loot" or row.quest.followUps and "Open" or "Details"))
-        local hasChoices = #focusRows > 0
-        if self.expandedLootKey then hasChoices = self.itemCount > 1 end
-        local bottom = detailFooter:SetPrompts(self.hint(action, destination, canScroll, hasChoices)) + 10
+        -- A single row can still be activated, but once focused it has no neighbour.
+        local canSelect = #focusRows > 1 or (#focusRows == 1 and not row)
+        if self.expandedLootKey then canSelect = self.itemCount > 1 end
+        local bottom = detailFooter:SetPrompts(self.hint(action, destination, canScroll, canSelect)) + 10
         if bottom ~= detailBottom then
             detailBottom = bottom
             local refreshing = self.refreshing
@@ -2451,9 +2452,9 @@ function card:UpdateKeyHint()
             scroll:UpdateScrollChildRect()
             local nowScrollable = scroll:GetVerticalScrollRange() > 0
             if scrollBar then scrollBar:SetShown(nowScrollable) end
-            if reading and nowScrollable ~= canScroll then
+            if nowScrollable ~= canScroll then
                 -- Entering from a shorter footer can make the first page scrollable.
-                detailFooter:SetPrompts(self.hint(action, destination, nowScrollable, hasChoices))
+                detailFooter:SetPrompts(self.hint(action, destination, nowScrollable, canSelect))
             end
             self.refreshing = refreshing
         end
@@ -2980,8 +2981,8 @@ end
 function card:ChangeTrackedChain(change)
     local target = self:GetChainTrackTarget()
     if not (self.trackShelf and target) then return end
+    if change == "expansion" and not target.group then return end
     if self.trackShelf == "current" and change == "expansion" then
-        if not target.group then return end
         self.currentChainExpanded = self.currentChainExpanded ~= target.key and target.key or nil
         self.focusKey = target.key
         return self:Refresh(false, nil, true)

@@ -430,6 +430,16 @@ local function CreatePromptFooter(parent, inset, divider, activate)
         divider:SetPoint("BOTTOMRIGHT", footer, "TOPRIGHT", 0, 4)
     end
     local slots = {}
+    if activate then
+        -- Hardware input and footer clicks share the binding assigned by ShowPrompt.
+        -- A single left arrow must not authorize the other half of the D-pad.
+        parent.promptFooter = footer
+        function footer:AllowsButton(button)
+            local direction = directionSlots[button]
+            local slot = slots[direction or button]
+            return slot ~= nil and slot.key ~= nil and (slot.key == button or slot.key == direction)
+        end
+    end
     local measure = footer:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     measure:SetWordWrap(true)
     if activate and measure.SetNonSpaceWrap then measure:SetNonSpaceWrap(true) end

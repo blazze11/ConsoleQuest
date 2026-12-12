@@ -480,15 +480,18 @@ do
             if self.previewAppearance then field:SetAppearanceOutlineShown(not choice.previewBackdrop) end
             local action = row.action
             local adjust = not not choice.adjust
-            local restore = self == mainMenu and not not addon.GetDungeonTrackingScope()
+            local restore = self == mainMenu and choice[2] ~= "restore" and not not addon.GetDungeonTrackingScope()
             if not fromHover or action ~= hintAction or adjust ~= hintAdjust or restore ~= hintRestore then
                 local prompts = {
-                    {"DIRPADVERTICAL", "↑↓", "Select"},
-                    {"PAD1", "A", action, reserve = actionLabels},
+                    {"DIRPADVERTICAL", "↑↓", "Select", disabled = #visibleRows < 2},
+                    {"PAD1", "A", action, reserve = actionLabels, disabled = row.unavailable},
                     {"PAD2", "B", backLabel},
                 }
-                if hasAdjust then prompts[#prompts + 1] = {"DIRPADHORIZONTAL", "←→", "Adjust", hidden = not adjust} end
-                if restore then prompts[#prompts + 1] = {"PADRTRIGGER", "RT", "Restore tracker"} end
+                if self == mainMenu then
+                    prompts[#prompts + 1] = {"PADRTRIGGER", "RT", "Restore tracker", disabled = not restore}
+                elseif hasAdjust then
+                    prompts[#prompts + 1] = {"DIRPADHORIZONTAL", "←→", "Adjust", disabled = not adjust}
+                end
                 hintHeight = footer:SetPrompts(prompts, self == mainMenu and "mainMenu" or "menu")
                 hintAction, hintAdjust, hintRestore = action, adjust, restore
             end
@@ -507,7 +510,7 @@ do
         end
 
         function menu:OpenSelection()
-            if InCombatLockdown() then return end
+            if InCombatLockdown() or visibleRows[selected].unavailable then return end
             local choice = visibleRows[selected].choice
             if choice.adjust then self:AdjustSelection(1) else onChoose(choice[2]) end
         end
@@ -561,7 +564,8 @@ do
                     if choice[3] then
                         local enabled = self:GetValue(choice[3])
                         row.settingValue = enabled
-                        row.action = enabled == nil and "Unavailable" or (enabled and "Turn off" or "Turn on")
+                        row.unavailable = enabled == nil
+                        row.action = row.unavailable and "Unavailable" or (enabled and "Turn off" or "Turn on")
                         ReserveAction("Turn on")
                         ReserveAction("Turn off")
                         value = enabled == nil and "Unavailable" or (enabled and colorCodes.completed .. "On|r" or "Off")
@@ -695,7 +699,7 @@ do
 
     mainMenu = CreatePanelMenu("Field Journal", {
         {"Restore quest tracker", "restore", icon = "restore", value = addon.GetDungeonTrackingScope,
-            hideWhenEmpty = true, action = "Restore tracker"},
+            hideWhenEmpty = true, action = "Confirm"},
         {BINDING_NAME_QUESTIE_CONTROLLER_TRACKER, icon = "journal", xpForecastAbove = true},
         {journalTitles.questLog, "quests", icon = "note"},
         {journalTitles.dungeons, "dungeon", icon = "dungeon", value = GetCurrentDungeonName},
@@ -938,9 +942,8 @@ local function RefreshLegend(entry)
             action = entry.bossIndex and "Loot details" or "Bosses"
             if lootPreview:CanPage(-1) then left = previous end
             if lootPreview:CanPage(1) then right = "More drops" end
-        elseif entry.runAreas then action = overview
-        elseif entry.chain then action = "Details"
-        elseif entry.expandable then action = left end
+        elseif entry.runAreas and entry.runAreas[1] then action = overview
+        elseif entry.chain and entry.chain.current and entry.chain.current.id then action = "Details" end
         if HasDungeonRunActions(entry) then right = reset end
         if entry.destination == "dungeon" then
             shortcut = journalTitles.dungeons
@@ -956,22 +959,22 @@ local function RefreshLegend(entry)
         extra = "Hide"
     end
 
-    local function Prompt(key, fallback, label, reserve)
-        return {key, fallback, label or "", reserve = reserve, hidden = not label}
+    local function Prompt(key, fallback, label, inactive, reserve)
+        return {key, fallback, label or inactive, reserve = reserve, disabled = not label}
     end
     local portrait = entry and entry.portraitRow
     local destinations = {"Focus", "Unfocus"}
     if hasRun then destinations[#destinations + 1] = journalTitles.dungeons end
     if hasKeys then destinations[#destinations + 1] = attunements end
     controlsFooter:SetPrompts({
-        {"DIRPADVERTICAL", "↑↓", "Select", hidden = #entries <= 1},
-        portrait and {"DIRPADHORIZONTAL", "←→", "Across row", hidden = portrait.first >= portrait.last}
+        {"DIRPADVERTICAL", "↑↓", "Select", disabled = #entries <= 1},
+        portrait and {"DIRPADHORIZONTAL", "←→", "Across row", disabled = portrait.first >= portrait.last}
             or {"PADDLEFT", "←", journalTitles.questLog},
-        Prompt("PADLSHOULDER", "LB", left, hasRun and previous or {"Expand", "Collapse"}),
-        Prompt("PADRSHOULDER", "RB", right, hasRun and reset or "Actions"),
-        Prompt("PAD1", "A", action, hasRun and overview or "Details"),
-        Prompt("PAD3", "X", shortcut, destinations),
-        Prompt("PAD4", "Y", extra, hasCompleted and {hide, show}),
+        Prompt("PADLSHOULDER", "LB", left, portrait and previous or "Collapse", hasRun and previous or {"Expand", "Collapse"}),
+        Prompt("PADRSHOULDER", "RB", right, portrait and "More drops" or "Actions", hasRun and reset or "Actions"),
+        Prompt("PAD1", "A", action, "Details", hasRun and overview or "Details"),
+        Prompt("PAD3", "X", shortcut, "Focus", destinations),
+        Prompt("PAD4", "Y", extra, "Hide", hasCompleted and {hide, show}),
         {"PAD2", "B", panel.returnToMenu and "Back" or "Close"},
     }, "standard")
 end
@@ -1146,12 +1149,12 @@ local function DetailsLeftShoulder()
     end
 end
 
-local function DetailsHint(action, destination, canScroll, hasChoices)
+local function DetailsHint(action, destination, canScroll, canSelect)
     local prompts, back = {}, "Back"
     local layout = "standard"
     local backReserve
-    local function Add(key, fallback, label, disabled, reserve, hidden)
-        prompts[#prompts + 1] = {key, fallback, label, disabled = disabled, reserve = reserve, hidden = hidden}
+    local function Add(key, fallback, label, disabled, reserve)
+        prompts[#prompts + 1] = {key, fallback, label, disabled = disabled, reserve = reserve}
     end
     local function AddDungeonTracking()
         local tracking = details.dungeonTracking
@@ -1161,7 +1164,7 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
     local function AddItemControls()
         local binding = DetailsLeftShoulder()
         local label = binding == "share" and "Share quest" or details.compareKey and "Hide comparison" or "Compare stats"
-        Add("PADLSHOULDER", "LB", label, nil, {"Compare stats", "Hide comparison", "Share quest"}, not binding)
+        Add("PADLSHOULDER", "LB", label, not binding, {"Compare stats", "Hide comparison", "Share quest"})
         if not details.boss then
             local actions = details.pinQuest or details:GetQuestChain() or CanOpenDetailsActions(details.questId)
             Add("PADRSHOULDER", "RB", "Actions", not actions)
@@ -1171,51 +1174,49 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
     end
     if details.boss then
         layout = "shoulderMenu"
-        Add("DIRPADVERTICAL", "↑↓", details.expandedLootKey and "Change item" or "Select", not hasChoices, "Change item")
+        Add("DIRPADVERTICAL", "↑↓", details.expandedLootKey and "Change item" or "Select", not canSelect, "Change item")
         Add("DIRPADHORIZONTAL", "←→", "Change boss")
         AddItemControls()
     elseif details.lootDungeon then
         layout = "triggerMenu"
-        if hasChoices then Add("DIRPADVERTICAL", "↑↓", "Select") end
+        Add("DIRPADVERTICAL", "↑↓", "Select", not canSelect)
         Add("DIRPADHORIZONTAL", "←→", "Change dungeon")
         AddDungeonTracking()
-        if action then Add("PAD1", "A", action) end
+        Add("PAD1", "A", action or "Loot", not action)
     elseif details.questList then
         local id = DetailsActionQuestID()
         local pinList = type(details.questList) == "table"
         if pinList then layout = "shoulderMenu" end
-        Add("DIRPADVERTICAL", "↑↓", "Select", not hasChoices)
+        Add("DIRPADVERTICAL", "↑↓", "Select", not canSelect)
         if not pinList then
             Add("DIRPADHORIZONTAL", "←→", "Change zone", not details:GetAdjacentQuestLogZones())
         end
-        if not details.pinQuestActions then
-            Add("PADRSHOULDER", "RB", "Actions", not (id and pinList or CanOpenDetailsActions(id)))
-        end
-        Add("PAD1", "A", details.pinQuestActions and "Actions" or "Details", not id)
+        -- When opened with RB the picker is already choosing a quest for Actions.
+        local canOpenActions = not details.pinQuestActions and (id and pinList or CanOpenDetailsActions(id))
+        Add("PADRSHOULDER", "RB", "Actions", not canOpenActions)
+        Add("PAD1", "A", details.pinQuestActions and "Confirm" or "Details", not id)
         if not pinList then
             local canFocus, focused = GetFocusTarget(id)
             Add("PAD3", "X", focused and "Unfocus" or "Focus", not canFocus, {"Unfocus", "Focus"})
             Add("PAD4", "Y", id and addon.IsControllerQuestTracked(id) and "Hide" or "Show", not id, {"Hide", "Show"})
         end
     elseif details.trackShelf then
+        local track = details:GetChainTrackTarget()
+        local group = track and track.group
+        local id = DetailsActionQuestID()
+        local canFocus, focused = GetFocusTarget(id)
+        Add("DIRPADVERTICAL", "↑↓", "Select", not canSelect)
         Add("DIRPADHORIZONTAL", "←→", "Change view")
-        if hasChoices then
-            local track = details:GetChainTrackTarget()
-            local group = track and track.group
-            local id = DetailsActionQuestID()
-            local canFocus, focused = GetFocusTarget(id)
-            Add("DIRPADVERTICAL", "↑↓", "Select")
-            Add("PADRSHOULDER", "RB", "Actions", not (track or CanOpenDetailsActions(id)))
-            Add("PADLSHOULDER", "LB", group and details:IsShelfChainExpanded(track) and "Collapse" or "Expand",
-                not group, {"Collapse", "Expand"})
-            Add("PAD1", "A", "Details", not group)
-            Add("PAD3", "X", focused and "Unfocus" or "Focus", not canFocus, {"Unfocus", "Focus"})
-            local tracked = details.trackShelf == "tracked" or (track and addon.GetChainTracking(track.key))
-            Add("PAD4", "Y", tracked and "Untrack chain" or "Track chain", not track, {"Track chain", "Untrack chain"})
-        end
+        Add("PADLSHOULDER", "LB", group and details:IsShelfChainExpanded(track) and "Collapse" or "Expand",
+            not group, {"Collapse", "Expand"})
+        Add("PADRSHOULDER", "RB", "Actions", not (track or CanOpenDetailsActions(id)))
+        Add("PAD1", "A", "Details", not group)
+        Add("PAD3", "X", focused and "Unfocus" or "Focus", not canFocus, {"Unfocus", "Focus"})
+        local tracked = details.trackShelf == "tracked" or (track and addon.GetChainTracking(track.key))
+        Add("PAD4", "Y", tracked and "Untrack chain" or "Track chain", not track, {"Track chain", "Untrack chain"})
     elseif details.dungeonFilterMenu then
         layout = "menu"
-        Add("DIRPADVERTICAL", "↑↓", "Select")
+        Add("DIRPADVERTICAL", "↑↓", "Select", not canSelect)
         local row = details.focused
         if row then
             local filter = row.quest
@@ -1225,29 +1226,27 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
         end
     elseif details.dungeons then
         layout = details.filterDungeonList and "actions" or "menu"
-        if hasChoices then
-            Add("DIRPADVERTICAL", "↑↓", "Select")
-            Add("DIRPADHORIZONTAL", "←→", "Page")
-        end
-        if action then Add("PAD1", "A", "Open") end
+        Add("DIRPADVERTICAL", "↑↓", "Select", not canSelect)
+        Add("DIRPADHORIZONTAL", "←→", "Page", not (canSelect and action))
+        Add("PAD1", "A", "Open", not action)
         if details.filterDungeonList then
-            if addon.OpenDungeonGroupBrowser then Add("PAD3", "X", "Looking for Group", nil, nil, not action) end
+            Add("PAD3", "X", "Looking for Group", not (action and addon.OpenDungeonGroupBrowser))
             local count = details:GetDungeonFilterCount()
             Add("PAD4", "Y", count > 0 and ("Filters (%d)"):format(count) or "Filters")
         end
     elseif details.chain and details.chain.accessIndex then
         layout = "menu"
-        Add("DIRPADVERTICAL", "↑↓", "Select")
-        Add("PAD1", "A", "Details", not hasChoices)
+        Add("DIRPADVERTICAL", "↑↓", "Select", not canSelect)
+        Add("PAD1", "A", "Details", not action)
     elseif details.chain and details.chain.sourceGuide then
         layout = "menu"
-        if canScroll then Add("DIRPADVERTICAL", "↑↓", "Scroll") end
+        Add("DIRPADVERTICAL", "↑↓", "Scroll", not canScroll)
     elseif details.chain then
         local row = details.focused
         local dungeon = details.dungeon
         local quest = row and row.quest
         local id = DetailsActionQuestID()
-        Add("DIRPADVERTICAL", "↑↓", "Select", not hasChoices)
+        Add("DIRPADVERTICAL", "↑↓", "Select", not canSelect)
         if dungeon then
             layout = "extended"
             Add("DIRPADHORIZONTAL", "←→", "Change dungeon")
@@ -1275,8 +1274,8 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
     else
         local mapLabel = QuestMapLabel(details.questId)
         Add("DIRPADVERTICAL", "↑↓", details.expandedLootKey and "Change item" or "Scroll / select",
-            not (hasChoices or canScroll and not details.expandedLootKey), {"Scroll / select", "Change item"})
-        Add("DIRPADHORIZONTAL", "←→", "Change quest", nil, nil, not details:CanBrowseQuests())
+            not (canSelect or canScroll and not details.expandedLootKey), {"Scroll / select", "Change item"})
+        Add("DIRPADHORIZONTAL", "←→", "Change quest", not details:CanBrowseQuests())
         AddItemControls()
         Add("PAD3", "X", mapLabel or "Show on map", not mapLabel, {"Show on map", "Show turn-in"})
         Add("PAD4", "Y", destination or "Quest text", not destination, "Hide quest text")
@@ -1743,8 +1742,6 @@ local function ActivateTrackerEntry(entry)
         OpenTrackerQuest(entry)
     elseif entry.bossDungeon or entry.runAreas then
         OpenDungeonRunDetails(entry)
-    else
-        ChangeExpansion(entry)
     end
 end
 
@@ -2270,7 +2267,7 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
     questActions.loadingObjectives = entry.fromPin and questLib.ContinueOnQuestObjectivesLoad ~= nil
     questActions.nameText:SetText(entry.text)
     questActions.footerHeight = questActions.footer:SetPrompts({
-        {"DIRPADVERTICAL", "↑↓", "Select"},
+        {"DIRPADVERTICAL", "↑↓", "Select", disabled = #options < 2},
         {"PAD1", "A", "Confirm"},
         {"PAD2", "B", "Back"},
     }, "menu")
@@ -2618,8 +2615,6 @@ local function HandleDetailsButton(button)
                     end
                 end
             end
-        else
-            details:MoveSelection(direction)
         end
     end
 end
@@ -2700,6 +2695,14 @@ local function HandleDungeonListButton(button)
     end
 end
 
+-- Use the same live slots as footer clicks. A modal may cover another footer
+-- that still has its own bindings, so only the foreground page gets input.
+local function AllowsJournalButton(button, menu)
+    local owner = menu or (questActions and questActions:IsShown() and questActions)
+        or (details:IsShown() and details) or chrome
+    return owner.promptFooter and owner.promptFooter:AllowsButton(button)
+end
+
 panel:SetScript("OnGamePadButtonDown", function(self, button, fromFooter)
     if InCombatLockdown() then
         CloseForCombat()
@@ -2712,7 +2715,7 @@ panel:SetScript("OnGamePadButtonDown", function(self, button, fromFooter)
     if not fromFooter and IsGameMenuInput(button) then
         StopDetailScroll()
         menuKey = button
-    elseif menuKey or showOnMapKey then
+    elseif menuKey or showOnMapKey or not AllowsJournalButton(button, menu) then
         return false
     elseif menu then
         if button == "PADDUP" or button == "PADDDOWN" then
@@ -2778,6 +2781,7 @@ panel:SetScript("OnGamePadButtonUp", function(self, button)
     if button == "PADRTRIGGER" then restoreOnRelease = nil end
     local dungeon = button == "PAD3" and dungeonGroupSearch
     if button == "PAD3" then dungeonGroupSearch = nil end
+    local menu = GetActiveMenu()
     self:SetPropagateKeyboardInput(false)
     if button == menuKey then
         CloseForGameMenu()
@@ -2790,15 +2794,15 @@ panel:SetScript("OnGamePadButtonUp", function(self, button)
         end
     elseif button == showOnMapKey and not menuKey then
         showOnMapKey = nil
-        QuestieControllerDetails_ShowQuestOnMap()
+        if details:IsShown() and AllowsJournalButton(button, menu) then QuestieControllerDetails_ShowQuestOnMap() end
     elseif dungeon and not menuKey and details:IsShown() and details.dungeons and details.filterDungeonList then
         local row = details.focused
-        if row and row.quest and row.quest.dungeon == dungeon then
+        if row and row.quest and row.quest.dungeon == dungeon and AllowsJournalButton(button, menu) then
             local opened, message = addon.OpenDungeonGroupBrowser(dungeon)
             if opened then panel:Hide() end
             if message then print("Console Quest: " .. message) end
         end
-    elseif restore and not menuKey and not showOnMapKey and GetActiveMenu() == mainMenu then
+    elseif restore and not menuKey and not showOnMapKey and menu == mainMenu and AllowsJournalButton(button, menu) then
         RestoreDungeonTracker()
     elseif not menuKey and not showOnMapKey and button == "PAD2" and closeOnRelease then
         NavigateBack()
@@ -2942,7 +2946,8 @@ function addon.OpenWorldMapQuestChoices(quests, onClose, actions)
         quest.label = formatted and addon.ColorJournalQuestPrefix(formatted) or quest.text
     end
     OpenWorldMapPanel(onClose)
-    OpenDetails({text = "Quests at this marker"}, {questList = quests, pinQuestActions = actions,
+    local title = actions and "Choose a quest for actions" or "Quests at this marker"
+    OpenDetails({text = title}, {questList = quests, pinQuestActions = actions,
         focus = quests[1].id, scroll = 0})
     return true
 end
