@@ -7,7 +7,7 @@ local events = addon.CreateFrame("Frame", "QuestSharingEvents")
 
 local function RefreshSharePrompt()
     local details = addon.QuestDetails
-    if details:IsShown() and details:IsQuestPage() then details:UpdateKeyHint() end
+    if details:IsShown() and (details.questList == true or details:IsQuestPage()) then details:UpdateKeyHint() end
 end
 
 local function InQuestLog(id)

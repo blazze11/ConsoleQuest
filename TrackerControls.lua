@@ -1142,11 +1142,15 @@ local function CanSetQuestWaypoint(point)
 end
 
 local function DetailsLeftShoulder()
-    if details:CanCompareReward() then
+    local id
+    if details.questList == true then
+        id = DetailsActionQuestID()
+    elseif details:CanCompareReward() then
         return "compare"
-    elseif details:IsQuestPage() and not details.followUpList and addon.CanStartQuestShare(details.questId) then
-        return "share"
+    elseif details:IsQuestPage() and not details.followUpList then
+        id = details.questId
     end
+    if id and addon.CanStartQuestShare(id) then return "share", id end
 end
 
 local function DetailsHint(action, destination, canScroll, canSelect)
@@ -1190,6 +1194,7 @@ local function DetailsHint(action, destination, canScroll, canSelect)
         Add("DIRPADVERTICAL", "↑↓", "Select", not canSelect)
         if not pinList then
             Add("DIRPADHORIZONTAL", "←→", "Change zone", not details:GetAdjacentQuestLogZones())
+            Add("PADLSHOULDER", "LB", "Share quest", DetailsLeftShoulder() ~= "share")
         end
         -- When opened with RB the picker is already choosing a quest for Actions.
         local canOpenActions = not details.pinQuestActions and (id and pinList or CanOpenDetailsActions(id))
@@ -2572,11 +2577,11 @@ local function HandleDetailsButton(button)
     elseif button == "PADLSHOULDER" and details.chain then
         if details:CanExpandQuest(details.focused) then details:Activate() end
     elseif button == "PADLSHOULDER" then
-        local binding = DetailsLeftShoulder()
+        local binding, id = DetailsLeftShoulder()
         if binding == "compare" then
             details:ToggleRewardComparison()
         elseif binding == "share" then
-            addon.ShareQuests({details.questId})
+            addon.ShareQuests({id})
         end
     elseif button == "PADRSHOULDER" then
         OpenDetailsActions()
