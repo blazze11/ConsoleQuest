@@ -1330,7 +1330,12 @@ chrome:HookScript("OnHide", function()
     field:Select(nil)
 end)
 chrome:HookScript("OnShow", function()
-    if panel.fieldTracking and entries[index] then Render(false) else UpdateTrackerHighlight() end
+    if panel.fieldTracking and entries[index] then
+        Render(panel.revealQuestKey == entries[index].key)
+    else
+        UpdateTrackerHighlight()
+    end
+    panel.revealQuestKey = nil
 end)
 
 Render = function(reveal)
@@ -2520,7 +2525,10 @@ local function HandleDetailsButton(button)
             local key = details:BrowseQuests(direction)
             if key then
                 for i, entry in ipairs(entries) do
-                    if entry.key == key then index = i break end
+                    if entry.key == key then
+                        index, panel.revealQuestKey = i, key
+                        break
+                    end
                 end
             end
         else
@@ -2760,6 +2768,7 @@ panel:SetScript("OnHide", function(self)
     restoreOnRelease = nil
     dungeonGroupSearch = nil
     self.directJournal, self.returnToMenu, self.fieldTracking = nil, nil, nil
+    self.revealQuestKey = nil
     self.closeWithDetails = nil
     if closeMapDetails then
         local callback = closeMapDetails
