@@ -543,7 +543,7 @@ card:SetClampedToScreen(true)
 card:SetMovable(true)
 card:EnableMouse(true)
 local detailRule = addon.StyleQuestPanel(card, 82, 60)
-local detailFooter = addon.CreateJournalFooter(card, 17, detailRule)
+local detailFooter = addon.CreateJournalFooter(card, detailRule)
 card:Hide()
 
 local nameText = card:CreateFontString(nil, "OVERLAY", addon.JournalTitleFont)
@@ -2443,9 +2443,7 @@ function card:UpdateKeyHint()
         local hasChoices = #focusRows > 0
         if self.expandedLootKey then hasChoices = self.itemCount > 1 end
         local prompts = self.hint(action, destination, canScroll, hasChoices)
-        local emptyShelf = self.trackShelf and #focusRows == 0
-        local columns = not emptyShelf and (reading or self.boss or self.questList == true or self.chain or self.trackShelf) and 2 or nil
-        local bottom = detailFooter:SetPrompts(prompts, addon.QuestPanelWidth, columns, emptyShelf) + 10
+        local bottom = detailFooter:SetPrompts(prompts) + 10
         if bottom ~= detailBottom then
             detailBottom = bottom
             local refreshing = self.refreshing
@@ -2456,7 +2454,7 @@ function card:UpdateKeyHint()
             if scrollBar then scrollBar:SetShown(nowScrollable) end
             if reading and nowScrollable ~= canScroll then
                 -- Entering from a shorter footer can make the first page scrollable.
-                detailFooter:SetPrompts(self.hint(action, destination, nowScrollable, hasChoices), addon.QuestPanelWidth, columns)
+                detailFooter:SetPrompts(self.hint(action, destination, nowScrollable, hasChoices))
             end
             self.refreshing = refreshing
         end

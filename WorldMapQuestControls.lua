@@ -1647,7 +1647,7 @@ hint:SetHeight(32)
 hint.panel = addon.CreateFrame("Frame", "MapLegendBackdrop", hint, "BackdropTemplate")
 hint.panel:SetAllPoints(hint)
 addon.StyleQuestPanel(hint.panel, 28)
-local mapFooter = addon.CreatePromptFooter(hint, 14)
+local mapFooter = addon.CreateMapFooter(hint)
 mapFooter:SetFrameLevel(hint.panel:GetFrameLevel() + 1)
 
 local function UpdatePlayerReadout()
@@ -1741,8 +1741,8 @@ hint:SetFrameLevel(map:GetFrameLevel() + 5)
 hooksecurefunc(map, "StartMoving", function() mapDragging = true end)
 hooksecurefunc(map, "StopMovingOrSizing", function() mapDragging = false end)
 
-local function SetMapPrompts(prompts, columns)
-    hint.prompts, hint.columns = prompts, columns
+local function SetMapPrompts(prompts)
+    hint.prompts = prompts
     local scale = hint:GetEffectiveScale()
     local width = map:GetWidth() * map:GetEffectiveScale() / scale
     local bottom, screenBottom = map:GetBottom(), UIParent:GetBottom()
@@ -1751,15 +1751,15 @@ local function SetMapPrompts(prompts, columns)
     local edge = VisibleCanvasWidth()
     local canvasHeight = coordinateCanvas:GetHeight() * coordinateCanvas:GetEffectiveScale() / scale
     local availableHeight = math.max(1, canvasHeight - (panZoneLabel.headerDepth or 0) - 6)
-    local fields = {width, edge, availableHeight, room or "unknown", columns or "auto"}
+    local fields = {width, edge, availableHeight, room or "unknown"}
     for _, prompt in ipairs(prompts) do
-        fields[#fields + 1] = table.concat({prompt[1], prompt[2], prompt[3],
+        fields[#fields + 1] = table.concat({prompt[1], prompt[2], prompt[3], prompt.slot or "",
             prompt.disabled and "1" or "0", prompt.reserve or ""}, "\031")
     end
     local signature = table.concat(fields, "\030")
     if signature == mapPromptSignature then return end
     mapPromptSignature = signature
-    local height = mapFooter:SetPrompts(prompts, width, columns, true) + 7
+    local height = mapFooter:SetPrompts(prompts, width) + 7
     if not room or room >= height + 6 then
         mapFooter:SetScale(1)
         hint:SetHeight(height)
@@ -1773,7 +1773,7 @@ local function SetMapPrompts(prompts, columns)
         -- Keep the same grid at the canvas edge, clear of the quest list and corner buttons.
         local innerWidth = math.max(1, edge - 2 * coordinateInset)
         local layoutWidth = math.max(innerWidth, math.min(540, width))
-        if layoutWidth ~= width then height = mapFooter:SetPrompts(prompts, layoutWidth, columns, true) + 7 end
+        if layoutWidth ~= width then height = mapFooter:SetPrompts(prompts, layoutWidth) + 7 end
         local fit = math.min(1, innerWidth / layoutWidth, availableHeight / height)
         mapFooter:SetScale(fit)
         hint:SetSize(layoutWidth * fit, height * fit)
@@ -1806,14 +1806,16 @@ local function UpdatePanHints(view)
         {questFocusKey, "X", QuestFocusLabel(focused), reserve = "Unfocus", disabled = focused == nil},
         {panCenterKey, "Y", "Center pin", disabled = not hasTarget},
         {mapBackKey, "B", "Back"},
-    }, 4)
+    })
 end
 
 local function AddCursorPrompt(prompts, setting, defaultKey, fallback, label)
     local db = cursorAPI.GetData and cursorAPI:GetData()
     local key = defaultKey
     if db then key = db("Settings/" .. setting) end
-    if key then prompts[#prompts + 1] = {key, key == defaultKey and fallback or key, label} end
+    -- ConsolePort can bind a chord or another button already present on the map.
+    -- Keep the action in its own cell while showing the configured binding.
+    if key then prompts[#prompts + 1] = {key, key == defaultKey and fallback or key, label, slot = defaultKey} end
 end
 
 local cursor = ConsolePortCursor
@@ -2035,7 +2037,7 @@ map:HookScript("OnUpdate", function(_, elapsed)
             if islandNotice:IsShown() then
                 LayoutIslandNotice()
             elseif hint.prompts then
-                SetMapPrompts(hint.prompts, hint.columns)
+                SetMapPrompts(hint.prompts)
             end
         end
     end

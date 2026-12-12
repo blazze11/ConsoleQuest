@@ -41,7 +41,7 @@ panel:Hide()
 local chrome = addon.CreateFrame("Frame", "FieldJournalChrome", panel, "BackdropTemplate")
 chrome:SetAllPoints()
 local controlsRule = addon.StyleQuestPanel(chrome, 58, 65)
-local controlsFooter = addon.CreateJournalFooter(chrome, 17, controlsRule)
+local controlsFooter = addon.CreateJournalFooter(chrome, controlsRule)
 
 local title = chrome:CreateFontString(nil, "ARTWORK", addon.JournalTitleFont)
 local headerInset, titleTop, titleGap = 18, 12, 8
@@ -454,7 +454,7 @@ do
         menu:SetAllPoints()
         menu:Hide()
         local divider = addon.StyleQuestPanel(menu, 54, 41)
-        local footer = addon.CreateJournalFooter(menu, 17, divider)
+        local footer = addon.CreateJournalFooter(menu, divider)
         addon.CreateQuestPanelCloseButton(menu, close)
         local heading = menu:CreateFontString(nil, "ARTWORK", addon.JournalTitleFont)
         heading:SetPoint("TOP", 0, -11)
@@ -492,7 +492,7 @@ do
                 }
                 if adjust then prompts[#prompts + 1] = {"DIRPADHORIZONTAL", "←→", "Adjust"} end
                 if restore then prompts[#prompts + 1] = {"PADRTRIGGER", "RT", "Restore tracker"} end
-                hintHeight = footer:SetPrompts(prompts, panelWidth)
+                hintHeight = footer:SetPrompts(prompts)
                 hintAction, hintAdjust, hintRestore = action, adjust, restore
             end
             local height = self.rowsBottom + noteHeight + 11 + hintHeight
@@ -950,7 +950,7 @@ local function RefreshLegend(entry)
         Add("PAD4", "Y", "Hide")
     end
     Add("PAD2", "B", panel.returnToMenu and "Back" or "Close")
-    controlsFooter:SetPrompts(prompts, panelWidth, 2)
+    controlsFooter:SetPrompts(prompts)
 end
 
 local function IsOnLeft(frame)
@@ -2178,7 +2178,7 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
         questActions:SetFrameStrata("DIALOG")
         questActions:SetClampedToScreen(true)
         local divider = addon.StyleQuestPanel(questActions, 55, 40)
-        questActions.footer = addon.CreateJournalFooter(questActions, 17, divider)
+        questActions.footer = addon.CreateJournalFooter(questActions, divider)
         addon.CreateQuestPanelCloseButton(questActions, DismissQuestActions)
         local heading = questActions:CreateFontString(nil, "ARTWORK", addon.JournalTitleFont)
         heading:SetPoint("TOP", 0, -9)
@@ -2234,7 +2234,7 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
         {"DIRPADVERTICAL", "↑↓", "Select"},
         {"PAD1", "A", "Confirm"},
         {"PAD2", "B", "Back"},
-    }, panelWidth)
+    })
     for i, action in ipairs(questActions.options) do
         local row = questActions.rows[i]
         if not row then

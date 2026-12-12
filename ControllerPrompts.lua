@@ -175,46 +175,119 @@ function addon.ControlPrompt(key, fallback, label)
     return PromptGlyph(key, fallback) .. " " .. label
 end
 
--- The tens digit identifies the control family and the units digit orders its buttons.
-local orders = {
-    PADLSTICKAXIS = 1, PADRSTICKAXIS = 2, PADLSTICK = 3, PADRSTICK = 4,
-    DIRPADVERTICAL = 11, PADDUP = 12, PADDDOWN = 13,
-    DIRPADHORIZONTAL = 14, PADDLEFT = 15, PADDRIGHT = 16,
-    PADLSHOULDER = 21, PADRSHOULDER = 22, PADLTRIGGER = 31, PADRTRIGGER = 32,
-    PAD1 = 41, PAD3 = 42, PAD4 = 43, PAD2 = 44,
+-- Each key owns a cell. In particular RB, X and B stay on the right even
+-- when the corresponding left-hand action is missing. Only triggers add a row.
+local journalGrid = {
+    {"DIRPADVERTICAL", "DIRPADHORIZONTAL", minHeight = combinedDpadSize + 6},
+    {"PADLSHOULDER", "PADRSHOULDER"},
+    {"PADLTRIGGER", "PADRTRIGGER", optional = true},
+    {"PAD1", "PAD3"},
+    {"PAD4", "PAD2"},
 }
-local defaultMaxColumns = 4
-local gap = 15
-local minRowHeight = 26
-local bottomPadding = 7
-local minGlyphWidth = 2 * glyphSize
-local glyphGap = 5
-local compactLabelWidth = 72
+local mapGrid = {
+    {"PADLSTICKAXIS", "PADRSTICKAXIS", "PADLSTICK", "PADRSTICK"},
+    {"PADLSHOULDER", "PADRSHOULDER", "PADLTRIGGER", "PADRTRIGGER"},
+    {"PAD1", "PAD3", "PAD4", "PAD2"},
+    maxColumnWidth = 178, -- Keep the four columns together on wide maps.
+}
+local directionSlots = {
+    PADDUP = "DIRPADVERTICAL", PADDDOWN = "DIRPADVERTICAL",
+    PADDLEFT = "DIRPADHORIZONTAL", PADDRIGHT = "DIRPADHORIZONTAL",
+}
+local gap, minRowHeight, bottomPadding = 15, 26, 7
+local glyphWidth, glyphGap = 2 * glyphSize, 5
 
-local function Measure(measure, text)
-    measure:SetText(text)
-    return math.ceil(measure:GetUnboundedStringWidth())
-end
-
-local function MeasureReserve(measure, reserve, size)
+local function ReservedHeight(measure, reserve)
     if not reserve then return 0 end
     if type(reserve) == "string" then
         measure:SetText(reserve)
-        return size(measure)
+        return measure:GetStringHeight()
     end
     local largest = 0
     for _, label in ipairs(reserve) do
         measure:SetText(label)
-        largest = math.max(largest, size(measure))
+        largest = math.max(largest, measure:GetStringHeight())
     end
     return largest
 end
 
--- Prompts use {button, fallback, label} with optional disabled and reserve fields.
--- reserve is an alternative label or list of labels that the slot must be able to fit.
--- Centered footers with automatic columns wrap by width. Other layouts start a row
--- for each family, with bumpers and triggers together when they fit.
-function addon.CreatePromptFooter(parent, inset, divider, activate)
+local function CreatePromptSlot(footer, activate)
+    local button = activate and addon.CreateFrame("Button", "PromptButton", footer)
+    local owner = button or footer
+    local slot = {
+        button = button,
+        glyph = owner:CreateFontString(nil, "OVERLAY", "GameFontHighlight"),
+        label = owner:CreateFontString(nil, "OVERLAY", "GameFontHighlight"),
+    }
+    -- Remapped map shortcuts can contain several glyphs or a long text fallback.
+    slot.glyph:SetWordWrap(not button)
+    if not button and slot.glyph.SetNonSpaceWrap then slot.glyph:SetNonSpaceWrap(true) end
+    slot.glyph:SetJustifyH("CENTER")
+    slot.label:SetWordWrap(true)
+    slot.label:SetJustifyH("LEFT")
+    if button then
+        button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        button:SetScript("OnEnter", function()
+            if slot.key then slot.label:SetTextColor(unpack(colors.heading)) end
+        end)
+        button:SetScript("OnLeave", function()
+            slot.label:SetTextColor(1, 1, 1)
+        end)
+        button:SetScript("OnClick", function(_, mouseButton)
+            if mouseButton == "RightButton" and button:IsShown() then
+                activate("PAD2")
+            elseif slot.key then
+                local pair = directionPairs[slot.key]
+                activate(pair and pair[2] or slot.key)
+            end
+        end)
+        button:SetScript("OnMouseWheel", function(_, delta)
+            local pair = directionPairs[slot.key]
+            if pair and delta ~= 0 then activate(pair[delta > 0 and 1 or 2]) end
+        end)
+    end
+    return slot
+end
+
+local function HidePrompt(slot)
+    if slot.button then
+        slot.key = nil
+        slot.button:EnableMouseWheel(false)
+        slot.button:Hide()
+    end
+    slot.glyph:Hide()
+    slot.label:Hide()
+end
+
+local function ShowPrompt(slot, prompt, footer, x, y, width, height, labelOffset)
+    if slot.button then
+        slot.key = not prompt.disabled and prompt[1] or nil
+        slot.button:EnableMouseWheel(directionPairs[slot.key] ~= nil)
+        slot.button:ClearAllPoints()
+        slot.button:SetPoint("TOPLEFT", footer, "TOPLEFT", x, -y)
+        slot.button:SetSize(width, height)
+        slot.button:Show()
+        if slot.key and slot.button:IsMouseOver() then
+            slot.label:SetTextColor(unpack(colors.heading))
+        else
+            slot.label:SetTextColor(1, 1, 1)
+        end
+    end
+    local alpha = prompt.disabled and 0.4 or 1
+    local center = -y - height / 2
+    slot.glyph:ClearAllPoints()
+    slot.glyph:SetPoint("LEFT", footer, "TOPLEFT", x, center)
+    slot.glyph:SetAlpha(alpha)
+    slot.glyph:Show()
+    slot.label:ClearAllPoints()
+    slot.label:SetPoint("LEFT", footer, "TOPLEFT", x + labelOffset, center)
+    slot.label:SetAlpha(alpha)
+    slot.label:Show()
+end
+
+-- Prompts are {button, fallback, label}. Disabled controls stay dimmed, hidden
+-- controls reserve their label height, and reserve can list alternate labels.
+local function CreatePromptFooter(parent, grid, inset, divider, activate)
     local footer = addon.CreateFrame("Frame", "PromptFooter", parent)
     footer:SetPoint("BOTTOMLEFT", inset, bottomPadding)
     footer:SetPoint("BOTTOMRIGHT", -inset, bottomPadding)
@@ -226,155 +299,58 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
     end
     local slots = {}
     local measure = footer:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    measure:SetWordWrap(true)
     measure:Hide()
 
-    function footer:SetPrompts(prompts, parentWidth, columns, centerRows)
-        local width = math.max(1, (parentWidth or parent:GetWidth()) - 2 * inset)
-        local shoulderCount = 0
-        for i, prompt in ipairs(prompts) do
-            local button = prompt[1]:match("[^-]+$") or prompt[1]
-            prompt.position = orders[button] or 50
-            if prompt.position >= 20 and prompt.position < 40 then shoulderCount = shoulderCount + 1 end
-            prompt.index = i
-        end
-        table.sort(prompts, function(firstPrompt, secondPrompt)
-            if firstPrompt.position ~= secondPrompt.position then return firstPrompt.position < secondPrompt.position end
-            return firstPrompt.index < secondPrompt.index
-        end)
-
-        local glyphs = {}
-        local glyphWidth, widestLabel = minGlyphWidth, 0
-        for i, prompt in ipairs(prompts) do
-            glyphs[i] = PromptGlyph(prompt[1], prompt[2])
-            glyphWidth = math.max(glyphWidth, Measure(measure, glyphs[i]))
-            widestLabel = math.max(widestLabel, Measure(measure, prompt[3]))
-            local reserveWidth = MeasureReserve(measure, prompt.reserve, measure.GetUnboundedStringWidth)
-            widestLabel = math.max(widestLabel, math.ceil(reserveWidth))
-        end
-        local naturalWidth = glyphWidth + glyphGap + widestLabel
-        local fittingColumns = math.floor((width + gap) / (naturalWidth + gap))
-        local compactColumns = width >= 2 * (glyphWidth + glyphGap + compactLabelWidth) + gap and 2 or 1
-        local columnLimit = centerRows and #prompts or defaultMaxColumns
-        local columnCount = columns or math.max(1, math.min(columnLimit, #prompts, math.max(compactColumns, fittingColumns)))
-        local wrapByWidth = centerRows and not columns
-        if wrapByWidth and #prompts > columnCount then
-            columnCount = math.ceil(#prompts / math.ceil(#prompts / columnCount))
-        end
-        local columnWidth = math.max(1, math.floor((width - (columnCount - 1) * gap) / columnCount))
-        if centerRows or not columns then columnWidth = math.min(columnWidth, naturalWidth) end
-        glyphWidth = math.min(glyphWidth, math.max(1, columnWidth - glyphGap - 1))
-        local labelOffset = glyphWidth + glyphGap
+    function footer:SetPrompts(prompts, mapWidth)
+        local parentWidth = grid == mapGrid and mapWidth or addon.QuestPanelWidth
+        local width = math.max(1, parentWidth - 2 * inset)
+        local columns = #grid[1]
+        local columnWidth = math.max(1, math.floor((width - (columns - 1) * gap) / columns))
+        if grid.maxColumnWidth then columnWidth = math.min(columnWidth, grid.maxColumnWidth) end
+        local left = (width - columns * columnWidth - (columns - 1) * gap) / 2
+        local iconWidth = math.min(glyphWidth, math.max(1, columnWidth - glyphGap - 1))
+        local labelOffset = iconWidth + glyphGap
         local labelWidth = math.max(1, columnWidth - labelOffset)
         measure:SetWidth(labelWidth)
-        measure:SetWordWrap(true)
 
-        local rows, row = {}
-        local widestRow = 0
-        for i, prompt in ipairs(prompts) do
-            local slot = slots[i]
-            if not slot then
-                local button = activate and addon.CreateFrame("Button", "PromptButton", footer)
-                local owner = button or footer
-                slot = {
-                    button = button,
-                    glyph = owner:CreateFontString(nil, "OVERLAY", "GameFontHighlight"),
-                    label = owner:CreateFontString(nil, "OVERLAY", "GameFontHighlight"),
-                }
-                slot.glyph:SetWordWrap(false)
-                slot.glyph:SetJustifyH("CENTER")
-                slot.label:SetWordWrap(true)
-                slot.label:SetJustifyH("LEFT")
-                slots[i] = slot
-                if button then
-                    button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-                    button:SetScript("OnEnter", function()
-                        if slot.key then slot.label:SetTextColor(unpack(colors.heading)) end
-                    end)
-                    button:SetScript("OnLeave", function()
-                        slot.label:SetTextColor(1, 1, 1)
-                    end)
-                    button:SetScript("OnClick", function(_, mouseButton)
-                        if mouseButton == "RightButton" then
-                            activate("PAD2")
-                        elseif slot.key then
-                            local pair = directionPairs[slot.key]
-                            activate(pair and pair[2] or slot.key)
-                        end
-                    end)
-                    button:SetScript("OnMouseWheel", function(_, delta)
-                        local pair = directionPairs[slot.key]
-                        if pair and delta ~= 0 then activate(pair[delta > 0 and 1 or 2]) end
-                    end)
-                end
-            end
-            -- Reserve a contextual control's slot without showing a dead button.
-            slot.hidden = prompt.hidden
-            local alpha = prompt.disabled and 0.4 or 1
-            slot.glyph:SetWidth(glyphWidth)
-            slot.glyph:SetText(glyphs[i])
-            slot.glyph:SetAlpha(alpha)
-            slot.label:SetWidth(labelWidth)
-            slot.label:SetText(prompt[3])
-            slot.label:SetAlpha(alpha)
-            local labelHeight = slot.label:GetStringHeight()
-            if slot.button then
-                slot.key = not slot.hidden and not prompt.disabled and prompt[1] or nil
-                slot.button:EnableMouseWheel(directionPairs[slot.key] ~= nil)
-            end
-            local group = math.floor(prompt.position / 10)
-            if group == 3 and shoulderCount <= columnCount then group = 2 end
-            if not row or #row == columnCount or (not wrapByWidth and row.group ~= group) then
-                row = {group = group, height = minRowHeight}
-                rows[#rows + 1] = row
-            end
-            row[#row + 1] = slot
-            widestRow = math.max(widestRow, #row)
-            local height = math.max(labelHeight, slot.glyph:GetStringHeight())
-            height = math.max(height, MeasureReserve(measure, prompt.reserve, measure.GetStringHeight))
-            row.height = math.max(row.height, math.ceil(height) + 6)
-        end
-        for i = #prompts + 1, #slots do
-            local slot = slots[i]
-            slot.key = nil
-            if slot.button then slot.button:Hide() end
-            slot.glyph:Hide()
-            slot.label:Hide()
+        local cells = {}
+        for _, prompt in ipairs(prompts) do
+            local key = prompt.slot or directionSlots[prompt[1]] or prompt[1]
+            cells[key] = prompt
         end
 
-        local rowOffset = 0
-        for _, line in ipairs(rows) do
-            local rowCenterY = -rowOffset - line.height / 2
-            local columnsInRow = centerRows and #line or widestRow
-            local left = (width - columnsInRow * columnWidth - (columnsInRow - 1) * gap) / 2
-            for column, slot in ipairs(line) do
-                local columnLeft = left + (column - 1) * (columnWidth + gap)
-                if slot.button then
-                    slot.button:ClearAllPoints()
-                    slot.button:SetPoint("TOPLEFT", footer, "TOPLEFT", columnLeft, -rowOffset)
-                    slot.button:SetSize(columnWidth, line.height)
-                    slot.button:SetShown(not slot.hidden)
+        local y = 0
+        for _, row in ipairs(grid) do
+            local height = row.optional and 0 or row.minHeight or minRowHeight
+            for _, key in ipairs(row) do
+                local prompt, slot = cells[key], slots[key]
+                if prompt then
+                    if not slot then
+                        slot = CreatePromptSlot(footer, activate)
+                        slots[key] = slot
+                    end
+                    slot.glyph:SetWidth(iconWidth)
+                    slot.glyph:SetText(PromptGlyph(prompt[1], prompt[2]))
+                    slot.label:SetWidth(labelWidth)
+                    slot.label:SetText(prompt[3])
+                    local textHeight = math.max(slot.label:GetStringHeight(), slot.glyph:GetStringHeight(),
+                        ReservedHeight(measure, prompt.reserve))
+                    height = math.max(height, minRowHeight, math.ceil(textHeight) + 6)
                 end
-                slot.glyph:ClearAllPoints()
-                slot.glyph:SetPoint("LEFT", footer, "TOPLEFT", columnLeft, rowCenterY)
-                slot.glyph:SetShown(not slot.hidden)
-                slot.label:ClearAllPoints()
-                slot.label:SetPoint("LEFT", footer, "TOPLEFT", columnLeft + labelOffset, rowCenterY)
-                slot.label:SetShown(not slot.hidden)
+                if slot and (not prompt or prompt.hidden) then HidePrompt(slot) end
             end
-            rowOffset = rowOffset + line.height
-        end
-        if self:GetHeight() ~= math.max(1, rowOffset) then self:SetHeight(math.max(1, rowOffset)) end
-        if activate then
-            for i = 1, #prompts do
-                local slot = slots[i]
-                if slot.key and slot.button:IsMouseOver() then
-                    slot.label:SetTextColor(unpack(colors.heading))
-                else
-                    slot.label:SetTextColor(1, 1, 1)
+            for column, key in ipairs(row) do
+                local prompt = cells[key]
+                if prompt and not prompt.hidden then
+                    local x = left + (column - 1) * (columnWidth + gap)
+                    ShowPrompt(slots[key], prompt, self, x, y, columnWidth, height, labelOffset)
                 end
             end
+            y = y + height
         end
-        return rowOffset + bottomPadding
+        if self:GetHeight() ~= y then self:SetHeight(y) end
+        return y + bottomPadding
     end
 
     return footer
@@ -391,7 +367,11 @@ function addon.EnableJournalBack(frame)
     end)
 end
 
-function addon.CreateJournalFooter(parent, inset, divider)
+function addon.CreateJournalFooter(parent, divider)
     addon.EnableJournalBack(parent)
-    return addon.CreatePromptFooter(parent, inset, divider, ActivateJournalPrompt)
+    return CreatePromptFooter(parent, journalGrid, 17, divider, ActivateJournalPrompt)
+end
+
+function addon.CreateMapFooter(parent)
+    return CreatePromptFooter(parent, mapGrid, 14)
 end
