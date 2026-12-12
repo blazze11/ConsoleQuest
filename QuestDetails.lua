@@ -2224,7 +2224,8 @@ function card:ClearFocusOutsideView(top)
     local bottom = top + scroll:GetHeight()
     if self.boss then return end
     if row and row.y < bottom and row.y + row:GetHeight() > top then return end
-    if self.dungeons or self.lootDungeon or self.trackShelf or self.questList or self.dungeonFilterMenu then
+    if self.dungeons or self.lootDungeon or self.trackShelf or self.questList or self.dungeonFilterMenu
+        or (self.chain and self.chain.accessIndex) then
         local step = row and row.y >= bottom and -1 or 1
         local first, last = 1, #focusRows
         if step < 0 then first, last = last, first end
@@ -2454,7 +2455,7 @@ end
 function card:FitToContent()
     local dungeon = self:GetSummaryDungeon()
     local dungeonRoute = self.chain and self.chain.area ~= "quest"
-    local cap = self.dungeons and dungeonListHeight
+    local cap = (self.dungeons or (self.chain and self.chain.accessIndex)) and dungeonListHeight
         or self.dungeon and dungeonOverviewHeight
         or (dungeon or self.boss or self.trackShelf or self.questList or dungeonRoute) and dungeonQuestHeight
     local summaryTop = dungeonSummaryTop
