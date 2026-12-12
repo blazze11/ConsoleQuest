@@ -1819,6 +1819,7 @@ end
 
 local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     local quest = trackerData.GetQuest and trackerData.GetQuest(id)
+    local dungeonRoute, chainRoot = self:GetQuestChain()
     local minimumLevel = addon.GetQuestMinimumLevel(id, dungeonRoute)
     local levelRequirement = minimumLevel and minimumLevel > 0 and ("Requires level " .. minimumLevel)
     local zoneName = ZoneName(id, quest)
@@ -1864,7 +1865,6 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
         return
     end
 
-    local dungeonRoute, chainRoot = self:GetQuestChain()
     local preview = dungeonRoute and addon.GetDungeonQuestPreview(dungeonRoute, id, chainRoot)
     local override = addon.foreverDungeonQuestOverrides[id]
     local objectiveNote = preview and preview.objectiveNote or override and override.objectiveNote
