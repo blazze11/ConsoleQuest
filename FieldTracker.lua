@@ -468,7 +468,7 @@ local function RefreshPartyTooltip()
         local profile = Questie.db.profile
         partyTooltip:SetText(trackerData.GetColoredQuestName(quest, profile.enableTooltipsQuestLevel, true,
             type(profile.showQuestIDs) == "table" and profile.showQuestIDs.tooltip))
-        for _, line in ipairs(lines) do partyTooltip:AddLine("   " .. line, 0.93, 0.93, 0.93, true) end
+        for _, line in ipairs(lines) do partyTooltip:AddLine("   " .. line, 0.93, 0.93, 0.93, false) end
     elseif not partyTooltip.SetQuestPartyProgress or not partyTooltip:SetQuestPartyProgress(id, false, false) then
         partyTooltip:Hide()
         return
