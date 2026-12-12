@@ -3027,7 +3027,6 @@ ApplyTrackerSetting = function(command, report)
 end
 
 SLASH_QUESTIECONTROLLERTRACKER1 = "/cq"
-SLASH_QUESTIECONTROLLERTRACKER2 = "/qct"
 SlashCmdList.QUESTIECONTROLLERTRACKER = function(message)
     local command = message:match("^%s*(%S+)%s*$")
     if command == "rundemo" then

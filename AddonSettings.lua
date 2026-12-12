@@ -96,7 +96,7 @@ local function RegisterSettings()
     end
 
     layout:AddInitializer(CreateSettingsListSectionHeaderInitializer("Slash commands"))
-    AddText(layout, "/cq or /qct — Open the Field Journal")
+    AddText(layout, "/cq — Open the Field Journal")
     AddText(layout, "/cq dungeon — Open Dungeon Overview")
     AddText(layout, "/cq position — Move the tracker controls beside or below the tracker")
     AddText(layout, "/cq reset — Reset window positions")
