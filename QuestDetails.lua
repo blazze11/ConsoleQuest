@@ -1295,8 +1295,12 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         addon.EnableJournalBack(row)
         row:SetScript("OnClick", function(self)
             if not InCombatLockdown() and (self.reward or self.quest) then
-                card:SelectRow(self, self.reward ~= nil and not card.boss)
-                card:Activate()
+                card:SelectRow(self)
+                if self.canCompare and IsShiftKeyDown() then
+                    card:ToggleRewardComparison()
+                else
+                    card:Activate()
+                end
             end
         end)
         addon.HookJournalRowHover(row, function(self)
@@ -1573,7 +1577,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.description:SetTextColor(unpack(colors.secondary))
         row.description:SetText(description or "")
         if description then height = height + 3 + math.ceil(row.description:GetStringHeight()) end
-        if (card.boss and key == card.expandedLootKey) or (not card.boss and key == card.focusKey) then
+        if key == card.expandedLootKey then
             if not row.stats then
                 row.stats = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
                 row.stats:SetJustifyH("LEFT")
@@ -1771,13 +1775,14 @@ end
 
 local function AddQuestRewardRows(addRow, totals, fixed, choices, pending, loaded)
     addRow("Rewards", totals and "rewardHeading" or "heading", nil, nil, nil, nil, totals)
-    for rewardIndex, item in ipairs(fixed) do
-        addRow(item.name, "item", item.icon, "reward:" .. rewardIndex, item.slot and item or nil)
+    for _, item in ipairs(fixed) do
+        local key = item.slot and "reward:" .. item.slot
+        addRow(item.name, "item", item.icon, key, item.slot and item or nil)
     end
     if #choices > 0 then
         addRow(colorCodes.secondary .. "Choose one reward" .. "|r")
-        for rewardIndex, item in ipairs(choices) do
-            addRow(item.name, "item", item.icon, "choice:" .. rewardIndex, item)
+        for _, item in ipairs(choices) do
+            addRow(item.name, "item", item.icon, "choice:" .. item.slot, item)
         end
     end
     if pending then
@@ -2008,7 +2013,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
     if followUpList then followUpList:Hide() end
     local position = resetScroll and 0 or restoredPosition or scroll:GetVerticalScroll()
     local focused = self.focused
-    local oldRewardHeight = self.boss and focused and focused.key == self.expandedLootKey and focused:GetHeight()
+    local oldRewardHeight = focused and focused.reward and focused.key == self.expandedLootKey and focused:GetHeight()
     local keepVisible = not resetScroll and focused and (focused.reward or focused.quest)
         and (restoredPosition ~= nil
             or (focused.y >= position and focused.y + focused:GetHeight() <= position + scroll:GetHeight()))
@@ -2265,10 +2270,6 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             selected = focusRows[1]
         end
     end
-    if selected and selected.reward and not self.boss and selected.key ~= self.focusKey then
-        self.focusKey = selected.key
-        return self:Refresh(resetScroll, restoredPosition, true)
-    end
     self:SelectRow(selected)
     local rewardGrew = oldRewardHeight and selected == focused and selected:GetHeight() > oldRewardHeight
     if selected and (keepVisible or revealSelection or rewardGrew or resetScroll and (self.boss or selected.followUpY)) then
@@ -2311,8 +2312,7 @@ function card:UpdateKeyHint()
     local destination = reading and self.hasQuestText and (self.showQuestText and "Objectives" or "Quest text")
     if self.hint then
         local row = self.focused
-        local action = row and (self.boss and row.reward and (self.expandedLootKey == row.key and "Collapse item" or "Expand item")
-            or row.canCompare and (self.compareKey == row.key and "Hide comparison" or "Compare stats")
+        local action = row and (row.reward and (self.expandedLootKey == row.key and "Collapse item" or "Expand item")
             or row.quest and (row.quest.boss and "Loot" or "Details"))
         local prompts = self.hint(action, destination, scroll:GetVerticalScrollRange() > 0, #focusRows > 0)
         local emptyShelf = self.trackShelf and #focusRows == 0
@@ -2338,18 +2338,9 @@ function card:ToggleQuestText()
     self:Refresh(true)
 end
 
-function card:SelectRow(row, revealSelection, restoredPosition)
-    local changed = self.focusKey ~= (row and row.key)
-    if changed then
-        self.compareKey = nil
-        HideReward()
-    end
-    local reflow = not self.boss and ((row and row.reward) or (self.focused and self.focused.reward))
+function card:SelectRow(row, revealSelection)
+    if self.focusKey ~= (row and row.key) then HideReward() end
     self.focused, self.focusKey = row, row and row.key
-    if reflow and changed and not self.refreshing then
-        self:Refresh(false, restoredPosition, revealSelection)
-        return
-    end
     for _, tile in ipairs(rows) do
         addon.SetJournalSelected(tile, tile == row)
     end
@@ -2415,14 +2406,7 @@ function card:ClearFocusOutsideView(top)
             end
         end
     end
-    if row then
-        local position
-        if row.expandedHeight and row.y + row:GetHeight() <= top then
-            -- Keep the content below a collapsed reward in the same place.
-            position = top - row.expandedHeight
-        end
-        self:SelectRow(nil, nil, position)
-    end
+    if row then self:SelectRow(nil) end
 end
 
 scroll:HookScript("OnVerticalScroll", function(_, offset)
@@ -2571,7 +2555,8 @@ end
 
 function card:LoadQuest(id, name, previous)
     FinishWindowDrag(self)
-    self.request, self.compareKey = nil, nil
+    self.request = nil
+    self.compareKey = previous and previous.compareKey
     self.questId = id
     self.questName = name
     self.chain = previous and previous.chain
@@ -2741,7 +2726,8 @@ local function CaptureNavigation(self)
         focus = self.focusKey, scroll = scroll:GetVerticalScroll(), followUpOffset = self.followUpOffset,
         showQuestText = self.showQuestText, chain = self.chain,
         expandedQuest = self.expandedQuest, dungeon = self.dungeon, chainRoot = chainRoot,
-        lootDungeon = self.lootDungeon, boss = self.boss, bossIndex = self.bossIndex, expandedLootKey = self.expandedLootKey,
+        lootDungeon = self.lootDungeon, boss = self.boss, bossIndex = self.bossIndex,
+        expandedLootKey = self.expandedLootKey, compareKey = self.compareKey,
         trackShelf = self.trackShelf, questRoute = self.questRoute, questChainRoot = self.questChainRoot,
         currentChainExpanded = self.currentChainExpanded, questList = self.questList,
         pinQuest = self.pinQuest, pinQuestActions = self.pinQuestActions,
@@ -2992,6 +2978,13 @@ function card:BrowseDungeons(direction)
     end
 end
 
+function card:ToggleRewardComparison()
+    local row = self.focused
+    if not (row and row.canCompare) then return end
+    self.compareKey = self.compareKey ~= row.key and row.key or nil
+    self:Refresh(false, nil, true)
+end
+
 function card:Activate(openDetails)
     local row = self.focused
     if not row then return end
@@ -3016,24 +3009,19 @@ function card:Activate(openDetails)
         return
     end
     if row.reward then
-        if self.boss then
-            local position = scroll:GetVerticalScroll()
-            if self.expandedLootKey then
-                for _, expanded in ipairs(focusRows) do
-                    if expanded.key == self.expandedLootKey and expanded.expandedHeight then
-                        -- Keep the viewport anchored as the old stats fold away.
-                        position = position - math.min(expanded.expandedHeight, math.max(0, position - expanded.y))
-                        break
-                    end
+        local position = scroll:GetVerticalScroll()
+        if self.expandedLootKey then
+            for _, expanded in ipairs(focusRows) do
+                if expanded.key == self.expandedLootKey and expanded.expandedHeight then
+                    -- Keep the viewport anchored as the old stats fold away.
+                    position = position - math.min(expanded.expandedHeight, math.max(0, position - expanded.y))
+                    break
                 end
             end
-            self.expandedLootKey = self.expandedLootKey ~= row.key and row.key or nil
-            self:Refresh(false, position, true)
-            return
         end
-        if not row.canCompare then return end
-        self.compareKey = self.compareKey ~= row.key and row.key or nil
-        self:Refresh(false, nil, true)
+        self.expandedLootKey = self.expandedLootKey ~= row.key and row.key or nil
+        self.compareKey = nil
+        self:Refresh(false, position, true)
     elseif row.quest then
         if row.quest.accessItem then
             local view = GetAccessItemView(row.quest.accessItem, self.dungeon and self.dungeon.id)
@@ -3146,12 +3134,20 @@ card:SetScript("OnEvent", function(self, event, id, success)
             self:Refresh()
         end
     elseif event == "PLAYER_EQUIPMENT_CHANGED" then
-        if not self.boss and self:IsShown() and self.focused and self.focused.reward then
+        if not self.boss and self:IsShown() and self.expandedLootKey then
             self:Refresh()
         end
     elseif event == "GET_ITEM_INFO_RECEIVED" and success and self:IsShown() and not self.itemRefreshPending then
-        local item = self.focused and self.focused.reward
-        if not (self.boss and requestedItems[id] or item and item.itemId == id) then return end
+        local relevant = self.boss and requestedItems[id]
+        if not relevant then
+            for _, row in ipairs(focusRows) do
+                if row.reward and row.reward.itemId == id then
+                    relevant = true
+                    break
+                end
+            end
+        end
+        if not relevant then return end
         local questId, boss = self.questId, self.boss
         self.itemRefreshPending = true
         C_Timer.After(0, function()

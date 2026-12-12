@@ -1219,10 +1219,15 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
         elseif hasChoices then
             Add("DIRPADVERTICAL", "↑↓", "Select")
         end
+        local row = details.focused
+        if row and row.canCompare then
+            Add("PADLSHOULDER", "LB", details.compareKey == row.key and "Hide comparison" or "Compare stats",
+                nil, {"Compare stats", "Hide comparison"})
+        end
         if details.pinQuest or CanOpenDetailsActions(details.questId) then Add("PADRSHOULDER", "RB", "Actions") end
         local route, _, existingChain = details:GetQuestChain()
         if route then Add("PADLTRIGGER", "LT", existingChain and "Back to chain" or "Show chain") end
-        if action then Add("PAD1", "A", action) end
+        if action then Add("PAD1", "A", action, nil, row and row.reward and {"Expand item", "Collapse item"} or nil) end
         local mapLabel = QuestMapLabel(details.questId)
         if mapLabel then Add("PAD3", "X", mapLabel) end
         if destination then Add("PAD4", "Y", destination) end
@@ -2401,6 +2406,8 @@ local function HandleDetailsButton(button)
         details:ChangeTrackedChain("expansion")
     elseif button == "PADLSHOULDER" and details.chain then
         if details:CanExpandQuest(details.focused) then details:Activate() end
+    elseif button == "PADLSHOULDER" then
+        details:ToggleRewardComparison()
     elseif button == "PADRSHOULDER" then
         OpenDetailsActions()
     elseif button == "PAD3" and (details.trackShelf or details.questList == true) then
