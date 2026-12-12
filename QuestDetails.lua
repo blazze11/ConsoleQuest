@@ -933,20 +933,29 @@ local function SetRewardTooltipItem(tip, item, questId)
     return link
 end
 
-local function AddComparisonLines(lines, reward, comparison)
+local function ItemComparison(item, link)
+    if not (C_TooltipComparison and C_TooltipComparison.GetItemComparisonDelta) then return end
+    if not link and item.itemId then
+        local _, cachedLink = ReadAPIResult(itemInfo, item.itemId)
+        if not (issecretvalue and issecretvalue(cachedLink)) then link = cachedLink end
+    end
+    if not link then return end
+    local reward = {hyperlink = link}
+    local comparison = ReadAPIResult(C_TooltipComparison.GetItemComparisonInfo, reward)
+    if type(comparison) ~= "table" or not comparison.item then return end
+    local lines = {}
     local function EquippedName(equipped)
         return ReadAPIResult(C_Item and C_Item.GetItemNameByID, equipped.guid or equipped.hyperlink) or "equipped item"
     end
 
     local function AddEquipped(equipped, secondHand)
+        local differences = ReadAPIResult(C_TooltipComparison.GetItemComparisonDelta, reward, equipped, secondHand, false)
+        if type(differences) ~= "table" then return end
         local name = EquippedName(equipped)
         if secondHand then name = name .. " + " .. EquippedName(secondHand) end
         if #lines > 0 then lines[#lines + 1] = "" end
         lines[#lines + 1] = colorCodes.heading .. "Compared with " .. name .. "|r"
-        local differences = ReadAPIResult(C_TooltipComparison.GetItemComparisonDelta, reward, equipped, secondHand, false)
-        if type(differences) ~= "table" then
-            lines[#lines + 1] = "Stat differences unavailable"
-        elseif #differences == 0 then
+        if #differences == 0 then
             lines[#lines + 1] = "No stat changes"
         else
             for _, line in ipairs(differences) do
@@ -962,11 +971,12 @@ local function AddComparisonLines(lines, reward, comparison)
     local withBothHands = methods and comparison.method == methods.WithBothHands
     AddEquipped(comparison.item, withBothHands and additional[1] or nil)
     if methods and comparison.method == methods.Single then
-        for _, item in ipairs(additional) do AddEquipped(item) end
+        for _, other in ipairs(additional) do AddEquipped(other) end
     end
+    if #lines > 0 then return table.concat(lines, "\n") end
 end
 
-local function ItemStats(item, questId, compare)
+local function ItemStats(item, questId, compare, probeOnly)
     if item.cached == false then return "Loading item stats…" end
     local tip = RewardTextSource()
     tip:SetOwner(UIParent, "ANCHOR_NONE")
@@ -974,6 +984,12 @@ local function ItemStats(item, questId, compare)
     item.itemId = item.itemId or link and tonumber(link:match("item:(%d+)"))
     local loading = item.slot and item.itemId and not ReadAPIResult(itemInfo, item.itemId)
     if loading then RequestItem(item.itemId) end
+    local comparison = ItemComparison(item, link)
+    if probeOnly or (compare and comparison) then
+        tip:ClearLines()
+        tip:Hide()
+        return comparison, comparison ~= nil
+    end
     local lines, count, gap = {}, 0, false
     local rewardTextSourceName = tip:GetName()
     for i = 2, tip:NumLines() do
@@ -994,20 +1010,7 @@ local function ItemStats(item, questId, compare)
     tip:ClearLines()
     tip:Hide()
     if #lines == 0 then lines[1] = loading and "Loading item stats…" or "Item stats unavailable" end
-    if not link and item.itemId then
-        local _, cachedLink = ReadAPIResult(itemInfo, item.itemId)
-        link = cachedLink
-        if issecretvalue and issecretvalue(link) then link = nil end
-    end
-    local reward = link and {hyperlink = link}
-    local comparison = reward and C_TooltipComparison and C_TooltipComparison.GetItemComparisonDelta
-        and ReadAPIResult(C_TooltipComparison.GetItemComparisonInfo, reward)
-    local canCompare = type(comparison) == "table" and comparison.item ~= nil
-    if canCompare and compare then
-        lines = {}
-        AddComparisonLines(lines, reward, comparison)
-    end
-    return table.concat(lines, "\n"), canCompare
+    return table.concat(lines, "\n"), comparison ~= nil
 end
 
 -- Make the tooltip available to skins that discover named frames at login.
@@ -2286,7 +2289,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             selected = row
             if row.reward and row.key == self.expandedLootKey then
                 local text, canCompare = ItemStats(row.reward, self.questId, self.compareKey == row.key)
-                row.canCompare = canCompare
+                row.canCompare = not not canCompare
                 if not canCompare then self.compareKey = nil end
                 -- Measure the collapsed list with its actual header and footer first.
                 self:SelectRow(row)
@@ -2424,6 +2427,10 @@ end
 function card:SelectRow(row, revealSelection)
     if self.focusKey ~= (row and row.key) then HideReward() end
     self.focused, self.focusKey = row, row and row.key
+    if row and row.reward and row.canCompare == nil then
+        local _, canCompare = ItemStats(row.reward, self.questId, false, true)
+        row.canCompare = not not canCompare
+    end
     for _, tile in ipairs(rows) do
         addon.SetJournalSelected(tile, tile == row)
     end
@@ -3065,7 +3072,9 @@ end
 
 function card:ToggleRewardComparison()
     local row = self.focused
-    if not (row and row.canCompare) then return end
+    if not (row and row.reward and row.canCompare) then return end
+    HideReward()
+    self.expandedLootKey = row.key
     self.compareKey = self.compareKey ~= row.key and row.key or nil
     self:Refresh(false, nil, true)
 end
@@ -3217,7 +3226,7 @@ card:SetScript("OnEvent", function(self, event, id, success)
             self:Refresh()
         end
     elseif event == "PLAYER_EQUIPMENT_CHANGED" then
-        if self:IsShown() and self.expandedLootKey then
+        if self:IsShown() and self.focused and self.focused.reward then
             self:Refresh()
         end
     elseif event == "GET_ITEM_INFO_RECEIVED" and success and self:IsShown() and not self.itemRefreshPending then

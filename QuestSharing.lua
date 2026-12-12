@@ -5,6 +5,11 @@ local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
 local activeBatch
 local events = addon.CreateFrame("Frame", "QuestSharingEvents")
 
+local function RefreshSharePrompt()
+    local details = addon.QuestDetails
+    if details:IsShown() and details:IsQuestPage() then details:UpdateKeyHint() end
+end
+
 local function InQuestLog(id)
     return trackerData.ContainsQuest(id) or (C_QuestLog and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id))
 end
@@ -28,6 +33,7 @@ end
 function addon.CancelQuestSharing(reason)
     if not activeBatch then return end
     activeBatch = nil
+    RefreshSharePrompt()
     print("Console Quest: Sharing stopped. " .. reason)
 end
 
@@ -45,6 +51,10 @@ local function GetShareRecipients()
     return members
 end
 
+function addon.CanStartQuestShare(id)
+    return not activeBatch and addon.CanShareQuest(id) and next(GetShareRecipients()) ~= nil
+end
+
 local function ShareNextQuest(batch)
     if activeBatch ~= batch then return end
     if InCombatLockdown() or not IsInGroup() then
@@ -58,6 +68,7 @@ local function ShareNextQuest(batch)
     until not id or addon.CanShareQuest(id)
     if not id then
         activeBatch = nil
+        RefreshSharePrompt()
         print(("Console Quest: Sharing finished. %d quests offered."):format(batch.sent))
         return
     end
@@ -95,6 +106,7 @@ function addon.ShareQuests(ids)
         return
     end
     activeBatch = {ids = eligible, index = 0, sent = 0}
+    RefreshSharePrompt()
     ShareNextQuest(activeBatch)
 end
 
@@ -128,7 +140,10 @@ events:RegisterEvent("PLAYER_REGEN_DISABLED")
 events:RegisterEvent("GROUP_ROSTER_UPDATE")
 events:SetScript("OnEvent", function(_, event, message)
     local batch = activeBatch
-    if not batch then return end
+    if not batch then
+        if event == "GROUP_ROSTER_UPDATE" then RefreshSharePrompt() end
+        return
+    end
     if event == "PLAYER_REGEN_DISABLED" then
         addon.CancelQuestSharing("Combat started.")
     elseif event == "GROUP_ROSTER_UPDATE" then

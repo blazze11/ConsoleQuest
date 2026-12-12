@@ -1115,6 +1115,15 @@ local function CanSetQuestWaypoint(point)
     return point and addon.CanSetQuestWaypoint and addon.CanSetQuestWaypoint(point)
 end
 
+local function DetailsLeftShoulder()
+    local row = details.focused
+    if row and row.reward and row.canCompare then
+        return "compare"
+    elseif details:IsQuestPage() and not details.followUpList and addon.CanStartQuestShare(details.questId) then
+        return "share"
+    end
+end
+
 local function DetailsHint(action, destination, canScroll, hasChoices)
     local prompts, back = {}, "Back"
     local backReserve
@@ -1127,11 +1136,9 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
         Add("PADRTRIGGER", "RT", trackingAction or "Track quests", not trackingAction, {"Track quests", "Restore tracker"})
     end
     local function AddItemControls()
-        local row = details.focused
-        local compare = row and row.canCompare
-        local comparing = compare and details.compareKey == row.key
-        Add("PADLSHOULDER", "LB", comparing and "Hide comparison" or "Compare stats", not compare,
-            {"Compare stats", "Hide comparison"})
+        local binding = DetailsLeftShoulder()
+        local label = binding == "share" and "Share quest" or details.compareKey and "Hide comparison" or "Compare stats"
+        Add("PADLSHOULDER", "LB", label, nil, {"Compare stats", "Hide comparison", "Share quest"}, not binding)
         if not details.boss then
             local actions = details.pinQuest or details:GetQuestChain() or CanOpenDetailsActions(details.questId)
             Add("PADRSHOULDER", "RB", "Actions", not actions)
@@ -2476,7 +2483,12 @@ local function HandleDetailsButton(button)
     elseif button == "PADLSHOULDER" and details.chain then
         if details:CanExpandQuest(details.focused) then details:Activate() end
     elseif button == "PADLSHOULDER" then
-        details:ToggleRewardComparison()
+        local binding = DetailsLeftShoulder()
+        if binding == "compare" then
+            details:ToggleRewardComparison()
+        elseif binding == "share" then
+            addon.ShareQuests({details.questId})
+        end
     elseif button == "PADRSHOULDER" then
         OpenDetailsActions()
     elseif button == "PAD3" and (details.trackShelf or details.questList == true) then
