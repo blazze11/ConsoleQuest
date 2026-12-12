@@ -1219,6 +1219,57 @@ local function LayoutChainRow(row, width, prefixWidth, description, badges, prer
     return height
 end
 
+local function CreateReputationLine(row)
+    local function Column(align)
+        local text = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        text:SetJustifyH(align)
+        text:SetJustifyV("TOP")
+        text:SetTextColor(unpack(colors.questTitle))
+        return text
+    end
+    local line = {
+        name = Column("RIGHT"), sign = Column("CENTER"), whole = Column("RIGHT"),
+        fraction = Column("LEFT"), unit = Column("RIGHT"),
+    }
+    line.name:SetSpacing(3)
+    line.unit:SetText("rep")
+    return line
+end
+
+local function LayoutReputationRewards(row, rewards, width, inset, top)
+    local lines = row.reputationLines or {}
+    row.reputationLines = lines
+    local signWidth, wholeWidth, fractionWidth = 0, 0, 0
+    for i, reward in ipairs(rewards) do
+        local line = lines[i] or CreateReputationLine(row)
+        lines[i] = line
+        line.name:SetText(reward.name)
+        line.sign:SetText(reward.sign)
+        line.whole:SetText(reward.whole)
+        line.fraction:SetText(reward.fraction)
+        signWidth = math.max(signWidth, math.ceil(line.sign:GetUnboundedStringWidth()))
+        wholeWidth = math.max(wholeWidth, math.ceil(line.whole:GetUnboundedStringWidth()))
+        fractionWidth = math.max(fractionWidth, math.ceil(line.fraction:GetUnboundedStringWidth()))
+    end
+
+    -- Anchor both halves of every amount to the same decimal point, even in proportional fonts.
+    local decimalInset = inset + math.ceil(lines[1].unit:GetUnboundedStringWidth()) + 5 + fractionWidth
+    local signInset = decimalInset + wholeWidth + 2
+    local nameInset = signInset + signWidth + 7
+    for i = 1, #rewards do
+        local line = lines[i]
+        for _, text in pairs(line) do text:Show() end
+        line.name:SetWidth(width - (nameInset - inset))
+        line.name:SetPoint("TOPRIGHT", row, "TOPRIGHT", -nameInset, -top)
+        line.sign:SetPoint("TOP", row, "TOPRIGHT", -signInset - signWidth / 2, -top)
+        line.whole:SetPoint("TOPRIGHT", row, "TOPRIGHT", -decimalInset, -top)
+        line.fraction:SetPoint("TOPLEFT", row, "TOPRIGHT", -decimalInset, -top)
+        line.unit:SetPoint("TOPRIGHT", row, "TOPRIGHT", -inset, -top)
+        top = top + math.ceil(line.name:GetStringHeight()) + 3
+    end
+    return top - 3
+end
+
 local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, description, badges, stepColumns)
     local trackedChain = rows == trackedChainRows
     local row = rows[index]
@@ -1379,6 +1430,13 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.text:SetText(text:sub(#prefix + 1))
     end
     local height = math.ceil(row.text:GetStringHeight()) + headingInset
+    local reputation = rewardHeading and description.reputation
+    if row.reputationLines then
+        local used = reputation and #reputation or 0
+        for i = used + 1, #row.reputationLines do
+            for _, text in pairs(row.reputationLines[i]) do text:Hide() end
+        end
+    end
     if paired then
         if not row.rightText then
             row.rightText = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
@@ -1398,9 +1456,16 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.rightText:SetFontObject(rightHeading and GameFontNormalLarge or GameFontHighlight)
         row.rightText:SetSpacing(3)
         row.rightText:SetTextColor(unpack(rightHeading and colors.heading or colors.questTitle))
-        row.rightText:SetText(description)
-        row.rightText:Show()
-        height = math.max(height, rightInset + math.ceil(row.rightText:GetStringHeight()))
+        local summary = rewardHeading and description.summary or description
+        row.rightText:SetText(summary)
+        row.rightText:SetShown(summary ~= "")
+        local bottom = rightInset
+        if summary ~= "" then bottom = bottom + math.ceil(row.rightText:GetStringHeight()) end
+        if reputation and #reputation > 0 then
+            if summary ~= "" then bottom = bottom + 3 end
+            bottom = LayoutReputationRewards(row, reputation, rightWidth, edgeInset, bottom)
+        end
+        height = math.max(height, bottom)
     elseif row.rightText then
         row.rightText:Hide()
     end
@@ -1670,8 +1735,7 @@ local function UpdateQuestLogSummary(rowCount, readyCount)
 end
 
 local function QuestRewardTotals(id, summary)
-    local lines = {}
-    if #summary > 0 then lines[1] = table.concat(summary, "  ·  ") end
+    local reputation, precision = {}, 0
     -- Questie applies the character's reputation bonuses when they are available.
     local rewards = ReadAPIResult(questReputation.GetReputationReward, id)
         or ReadAPIResult(questDB.QueryQuestSingle, id, "reputationReward")
@@ -1682,12 +1746,20 @@ local function QuestRewardTotals(id, summary)
                 or ReadAPIResult(compat.GetFactionInfoByID, factionId) or ("Faction #" .. factionId)
             local sign = amount > 0 and "+" or "-"
             -- Keep fractional rewards while removing floating-point noise from bonuses.
-            local points = math.floor(math.abs(amount) * 1000 + 0.5) / 1000
-            if BreakUpLargeNumbers and points % 1 == 0 then points = BreakUpLargeNumbers(points) end
-            lines[#lines + 1] = name .. "  " .. sign .. points .. " rep"
+            local thousandths = math.floor(math.abs(amount) * 1000 + 0.5)
+            local whole = (BreakUpLargeNumbers or tostring)(math.floor(thousandths / 1000))
+            local fraction = ("%03d"):format(thousandths % 1000):gsub("0+$", "")
+            precision = math.max(precision, #fraction)
+            reputation[#reputation + 1] = {name = name, sign = sign, whole = whole, fraction = fraction}
         end
     end
-    if #lines > 0 then return table.concat(lines, "\n") end
+    if #summary == 0 and #reputation == 0 then return end
+    if precision > 0 then
+        for _, reward in ipairs(reputation) do
+            reward.fraction = "." .. reward.fraction .. string.rep("0", precision - #reward.fraction)
+        end
+    end
+    return {summary = table.concat(summary, "  ·  "), reputation = reputation}
 end
 
 local function AddQuestRewardRows(addRow, totals, fixed, choices, pending, loaded)
