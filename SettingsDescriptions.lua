@@ -20,6 +20,7 @@ local descriptions = {
     },
     ["Auto-focus on quest progress"] = "Focus a tracked quest when you make progress on it.",
     ["Auto-collapse completed quests"] = "Fold a quest’s objectives when it’s ready to turn in. Timed quests stay open.",
+    ["Show party progress tooltips"] = "Show Questie party progress on mouse hover. Tracker Controls and Details are unaffected.",
     ["In combat"] = {
         ["Keep visible"] = "Keep the tracker open with its current sections.",
         Minimize = "Collapse the selected section during combat.",

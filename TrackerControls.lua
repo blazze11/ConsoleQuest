@@ -296,6 +296,7 @@ local categories = {
             adjust = function(direction) TrackerSort(direction) end},
         {"Auto-focus on quest progress", "autofocus", "autoFocusOnProgress", icon = "focus"},
         {"Auto-collapse completed quests", "autocollapse", "autoCollapseCompletedQuests", icon = "journal"},
+        {"Show party progress tooltips", "partytooltips", "showTrackerPartyTooltips", icon = "note"},
         FieldSettingChoice("In combat", "combatMode", "Combat"),
         minimizeChoice,
     }},
@@ -1540,7 +1541,7 @@ GetSettingValue = function(key)
     if key == "showQuestObjectNameplates" and not addon.RefreshQuestObjectNameplate then return end
     if xpDefaultsOn[key] or key == "trackCurrentDungeonQuests" or key == "showDungeonRun"
         or key == "showQuestObjectNameplates" or key == "autoFocusOnProgress" or key == "autoCollapseCompletedQuests"
-        or key == "autoSelectDungeon" or key == "skipObjectives" then
+        or key == "showTrackerPartyTooltips" or key == "autoSelectDungeon" or key == "skipObjectives" then
         return GetJournalSettings()[key] ~= false
     end
     return GetJournalSettings()[key] == true
@@ -3074,6 +3075,7 @@ local categoryResets = {
     resettrackerposition = function() field:ResetAppearance("position") end,
     resettracker = function(settings)
         settings.autoFocusOnProgress, settings.autoCollapseCompletedQuests = nil, nil
+        settings.showTrackerPartyTooltips = nil
         pendingAutoFocus, progressSnapshots = nil, {}
         field:ResetTrackerSettings()
     end,
@@ -3109,7 +3111,7 @@ ApplyTrackerSetting = function(command, report)
     local xpOption = xpCommands[command]
     local resetCategory = categoryResets[command]
     if not xpOption and not resetCategory and command ~= "autofocus" and command ~= "autocollapse"
-        and command ~= "autodungeon" and command ~= "hidecompleted"
+        and command ~= "partytooltips" and command ~= "autodungeon" and command ~= "hidecompleted"
         and command ~= "trackdungeon" and command ~= "runtracker" and command ~= "skipobjectives" and command ~= "objectplates"
         and command ~= "resume" and command ~= "reset"
         and command ~= "trackerbackground" and command ~= "trackerborder" and command ~= "trackerlock" then return end
@@ -3149,6 +3151,10 @@ ApplyTrackerSetting = function(command, report)
         settings.autoCollapseCompletedQuests = not GetSettingValue("autoCollapseCompletedQuests")
         field:QueueRefresh()
         message = "Auto-collapse completed quests " .. (settings.autoCollapseCompletedQuests and "enabled." or "disabled.")
+    elseif command == "partytooltips" then
+        settings.showTrackerPartyTooltips = not GetSettingValue("showTrackerPartyTooltips")
+        if not settings.showTrackerPartyTooltips then field:HidePartyTooltip() end
+        message = "Party progress tooltips " .. (settings.showTrackerPartyTooltips and "enabled." or "disabled.")
     elseif command == "autodungeon" then
         settings.autoSelectDungeon = not GetSettingValue("autoSelectDungeon")
         if details:IsShown() and details.dungeons then

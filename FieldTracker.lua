@@ -487,7 +487,7 @@ end
 
 local partyTooltip, hoveredRow, hoverTicker
 
-local function HidePartyTooltip()
+function field:HidePartyTooltip()
     hoveredRow = nil
     if hoverTicker then
         hoverTicker:Cancel()
@@ -498,10 +498,10 @@ end
 
 local function RefreshPartyTooltip()
     local row = hoveredRow
-    if not row or not row:IsVisible() or not row:IsMouseOver() then return HidePartyTooltip() end
+    if not row or not row:IsVisible() or not row:IsMouseOver() then return field:HidePartyTooltip() end
     local id = row.entry and row.entry.id
     local progress, quest = field:GetPartyProgress(id)
-    if not quest then return HidePartyTooltip() end
+    if not quest then return field:HidePartyTooltip() end
     if not partyTooltip then
         partyTooltip = addon.CreateFrame("GameTooltip", "FieldQuestTooltip", UIParent, "GameTooltipTemplate")
         partyTooltip:SetClampedToScreen(true)
@@ -563,7 +563,7 @@ local function SetHoverLabel(button, text, color)
 end
 
 local function ClearTextHover(button)
-    if button == hoveredRow then HidePartyTooltip() end
+    if button == hoveredRow then field:HidePartyTooltip() end
     if button.textHovered then
         button.textHovered = nil
         UpdateHoverLabel(button)
@@ -575,8 +575,9 @@ local function HookTextHover(button, label)
     button:HookScript("OnEnter", function(self)
         self.textHovered = true
         UpdateHoverLabel(self)
+        if QuestieControllerDetailsSettings and QuestieControllerDetailsSettings.showTrackerPartyTooltips == false then return end
         if self.entry and self.entry.id and (not selectedRowKey or self.entry.step) then
-            HidePartyTooltip()
+            field:HidePartyTooltip()
             hoveredRow = self
             RefreshPartyTooltip()
             if hoveredRow then hoverTicker = C_Timer.NewTicker(0.5, RefreshPartyTooltip) end
@@ -666,7 +667,7 @@ header:SetScript("OnMouseWheel", OnMouseWheel)
 
 function field:Select(key, reveal)
     -- Tracker Controls shows progress inline. Chain steps have no separate selection.
-    if key and hoveredRow and not hoveredRow.entry.step then HidePartyTooltip() end
+    if key and hoveredRow and not hoveredRow.entry.step then self:HidePartyTooltip() end
     if key ~= selectedRowKey and selectedRowKey and rowsByKey[selectedRowKey] then
         addon.SetJournalSelected(rowsByKey[selectedRowKey], false)
     end
