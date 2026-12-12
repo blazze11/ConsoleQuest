@@ -55,6 +55,28 @@ local function OpenAddonSettings()
     if not SettingsPanel:IsShown() then addon.OpenAddonSettings() end
 end
 
+local function HideCategoryDefaults(category)
+    local button = SettingsPanel:GetSettingsList().Header.DefaultsButton
+    local restore
+    local function HideIfSelected()
+        if SettingsPanel:GetCurrentCategory() == category and button:IsShown() then
+            restore = true
+            button:Hide()
+        end
+    end
+    -- Clearing the settings search can show the shared button again.
+    button:HookScript("OnShow", HideIfSelected)
+    EventRegistry:RegisterCallback("Settings.CategoryChanged", function(_, selected)
+        if selected == category then
+            HideIfSelected()
+        elseif restore then
+            restore = nil
+            button:Show()
+        end
+    end, category)
+    HideIfSelected()
+end
+
 local function RegisterSettings()
     local category, layout = Settings.RegisterVerticalLayoutCategory(BINDING_HEADER_QUESTIE_CONTROLLER_DETAILS)
 
@@ -86,6 +108,7 @@ local function RegisterSettings()
     AddDependencies(layout, {C_AddOns.GetAddOnOptionalDependencies(addonName)}, "optional")
 
     Settings.RegisterAddOnCategory(category)
+    HideCategoryDefaults(category)
 end
 
 EventUtil.ContinueOnPlayerLogin(RegisterSettings)
