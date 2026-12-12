@@ -183,6 +183,7 @@ local journalGrid = {
     {"PADLTRIGGER", "PADRTRIGGER"},
     {"PAD1", "PAD3"},
     {"PAD4", "PAD2"},
+    contentInset = 23, -- Balance the visible icons and labels without moving the click targets.
 }
 local menuGrid = {journalGrid[1], journalGrid[2], journalGrid[3], {"PAD1", "PAD2"}}
 local mapGrid = {
@@ -271,7 +272,7 @@ local function PreparePrompt(slots, key, prompt, footer, activate)
     return slot
 end
 
-local function ShowPrompt(slot, prompt, footer, x, y, width, height, labelOffset)
+local function ShowPrompt(slot, prompt, footer, x, y, width, height, labelOffset, contentInset)
     if slot.button then
         slot.key = not prompt.disabled and prompt[1] or nil
         slot.button:EnableMouseWheel(directionPairs[slot.key] ~= nil)
@@ -285,6 +286,7 @@ local function ShowPrompt(slot, prompt, footer, x, y, width, height, labelOffset
             slot.label:SetTextColor(1, 1, 1)
         end
     end
+    x = x + (contentInset or 0)
     local alpha = prompt.disabled and 0.4 or 1
     local center = -y - height / 2
     slot.glyph:ClearAllPoints()
@@ -381,7 +383,7 @@ local function CreatePromptFooter(parent, grid, inset, divider, activate)
         local left = (width - columns * columnWidth - (columns - 1) * gap) / 2
         local iconWidth = math.min(glyphWidth, math.max(1, columnWidth - glyphGap - 1))
         local labelOffset = iconWidth + glyphGap
-        local labelWidth = math.max(1, columnWidth - labelOffset)
+        local labelWidth = math.max(1, columnWidth - labelOffset - (grid.contentInset or 0))
         measure:SetWidth(labelWidth)
 
         local y = 0
@@ -404,7 +406,7 @@ local function CreatePromptFooter(parent, grid, inset, divider, activate)
                 local prompt = cells[key]
                 if prompt and not prompt.hidden then
                     local x = left + (column - 1) * (columnWidth + gap)
-                    ShowPrompt(slots[key], prompt, self, x, y, columnWidth, height, labelOffset)
+                    ShowPrompt(slots[key], prompt, self, x, y, columnWidth, height, labelOffset, grid.contentInset)
                 end
             end
             if occupied then y = y + height end
