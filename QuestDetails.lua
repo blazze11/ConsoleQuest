@@ -1891,11 +1891,17 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     end
 end
 
--- A single, non-scrolling item replaces the list. Keep the hit area, tabs and
--- controller hints at their normal scale even when a large set needs smaller text.
+-- Keep the selector and controller hints at normal scale even for a large set.
 local function CreateItemView()
     local view = addon.CreateFrame("Button", "QuestItemView", card)
     view:SetAllPoints(scroll)
+    local padding = 9
+    local bounds = view:CreateTexture(nil, "BACKGROUND")
+    bounds:SetPoint("TOPLEFT")
+    bounds:SetWidth(detailContentWidth)
+    addon.CreateJournalSelection(view, bounds)
+    if not view.usesJournalCard then bounds:SetColorTexture(0.23, 0.16, 0.08, 0.55) end
+    addon.SetJournalSelected(view, true)
     view:EnableMouseWheel(true)
     addon.EnableJournalBack(view)
     view:SetScript("OnClick", function()
@@ -1907,7 +1913,7 @@ local function CreateItemView()
     end)
 
     local body = addon.CreateFrame("Frame", "QuestItemBody", view)
-    body:SetPoint("TOP")
+    body:SetPoint("CENTER", bounds, "CENTER")
     local icon = body:CreateTexture(nil, "ARTWORK")
     addon.SnapJournalTexture(icon)
     icon:SetSize(32, 32)
@@ -1953,13 +1959,14 @@ local function CreateItemView()
     end
 
     function view:Display(row, number, text, room)
+        room = math.max(1, room - 2 * padding)
         addon.SetJournalIconTexture(icon, row.reward.icon)
         name:SetText(row.text:GetText())
         kind:SetText(row.reward.typeText or "")
         index:SetText(("%d / %d"):format(number, #focusRows))
         local function Layout(scale, compact)
             body:SetScale(scale)
-            local width = math.floor(detailContentWidth / scale)
+            local width = math.floor((detailContentWidth - 2 * padding) / scale)
             body:SetWidth(width)
             name:SetWidth(width - 102)
             kind:SetWidth(width - 40)
@@ -1985,6 +1992,7 @@ local function CreateItemView()
             height = Layout(scale, true)
             if height * scale > room then body:SetScale(room / height) end
         end
+        bounds:SetHeight(math.ceil(height * body:GetScale()) + 2 * padding)
         self:Show()
     end
     return view
