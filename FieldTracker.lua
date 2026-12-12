@@ -409,6 +409,77 @@ local questLib = QuestieLoader:ImportModule("QuestieLib")
 local questieTooltips = QuestieLoader:ImportModule("QuestieTooltips")
 local l10n = QuestieLoader:ImportModule("l10n")
 
+-- A quick layer invite shouldn't change the objective layout. Track each join
+-- independently of the open quest and keep the order of continuing members.
+local partyJoinDelay = 10
+local partyRoster, firstReady, rosterIncomplete
+local joinOrder = 0
+local function UpdatePartyRoster()
+    local roster, earliest = {}, nil
+    rosterIncomplete = false
+    if IsInGroup() then
+        local raid = IsInRaid()
+        local count = raid and GetNumGroupMembers() or GetNumSubgroupMembers()
+        local now = GetTime()
+        for i = 1, count do
+            local unit = (raid and "raid" or "party") .. i
+            local guid = UnitGUID(unit)
+            if (issecretvalue and issecretvalue(guid)) or type(guid) ~= "string" then
+                -- A roster event can precede unit data. Retry on the next visible
+                -- progress check without restarting the other members' timers.
+                rosterIncomplete = true
+                return
+            elseif not (raid and UnitIsUnit(unit, "player")) then
+                local entry = partyRoster and partyRoster[guid]
+                if not entry then
+                    joinOrder = joinOrder + 1
+                    -- Members already present at login or reload are ready immediately.
+                    entry = {order = joinOrder, ready = partyRoster and now + partyJoinDelay or now}
+                end
+                roster[guid] = entry
+                earliest = math.min(earliest or entry.ready, entry.ready)
+            end
+        end
+    end
+    partyRoster, firstReady = roster, earliest
+end
+
+local function VisiblePartyMembers(id)
+    if not partyRoster or rosterIncomplete then UpdatePartyRoster() end
+    local now = GetTime()
+    if not firstReady or firstReady > now then return end
+    local data = C_TooltipInfo.GetQuestPartyProgress(id, true, false)
+    local members = forever.GetQuestPartyMembers and forever.GetQuestPartyMembers(data)
+    if not members then return nil, true end -- Restricted data needs the native tooltip.
+
+    -- Questie returns one member per QuestPlayer line, without the GUID. Use
+    -- the original line to reject stale entries even when party slots change.
+    local visible, index, hasCompanion, restricted = {}, 0, false, false
+    for _, line in ipairs(data.lines) do
+        if line.type == Enum.TooltipDataLineType.QuestPlayer then
+            index = index + 1
+            local member, guid = members[index], line.guid
+            if not member then return nil, true end
+            if member.isPlayer then
+                member.order = 0
+                visible[#visible + 1] = member
+            elseif (issecretvalue and issecretvalue(guid)) or type(guid) ~= "string" then
+                restricted = true
+            else
+                local entry = partyRoster[guid]
+                if entry and entry.ready <= now and (member.complete or #member.objectives > 0) then
+                    member.order = entry.order
+                    visible[#visible + 1] = member
+                    hasCompanion = true
+                end
+            end
+        end
+    end
+    if not hasCompanion then return nil, restricted end
+    table.sort(visible, function(a, b) return a.order < b.order end)
+    return visible
+end
+
 -- Leave unfamiliar formats and instructions containing multiple fractions intact.
 local function SplitPartyObjective(text)
     if not questLib.GetFullObjectiveText then return end
@@ -423,9 +494,8 @@ function field:GetPartyProgress(id)
         or not Questie.db.profile.enableTooltips or not (C_TooltipInfo and C_TooltipInfo.GetQuestPartyProgress) then return end
     local quest = trackerData.GetQuest(id)
     if not quest then return end
-    local members = forever.GetQuestPartyMembers
-        and forever.GetQuestPartyMembers(C_TooltipInfo.GetQuestPartyProgress(id, true, false))
-    if not members then return nil, quest end -- Only the native tooltip can render restricted data.
+    local members, native = VisiblePartyMembers(id)
+    if not members then return nil, quest, native end
 
     local groups, byIndex, statuses = {}, {}, {}
     local progress = {}
@@ -500,8 +570,13 @@ local function RefreshPartyTooltip()
     local row = hoveredRow
     if not row or not row:IsVisible() or not row:IsMouseOver() then return field:HidePartyTooltip() end
     local id = row.entry and row.entry.id
-    local progress, quest = field:GetPartyProgress(id)
+    local progress, quest, native = field:GetPartyProgress(id)
     if not quest then return field:HidePartyTooltip() end
+    if not progress and not native then
+        -- Keep checking while the pointer is still over a newly formed party's quest.
+        if partyTooltip then partyTooltip:Hide() end
+        return
+    end
     if not partyTooltip then
         partyTooltip = addon.CreateFrame("GameTooltip", "FieldQuestTooltip", UIParent, "GameTooltipTemplate")
         partyTooltip:SetClampedToScreen(true)
@@ -1631,13 +1706,18 @@ local questDataEvents = {
     QUEST_TURNED_IN = true,
     PLAYER_LEVEL_UP = true,
 }
-for _, event in ipairs({"ADDON_LOADED", "PLAYER_ENTERING_WORLD", "QUEST_ACCEPTED", "QUEST_LOG_UPDATE",
+for _, event in ipairs({"ADDON_LOADED", "PLAYER_ENTERING_WORLD", "GROUP_ROSTER_UPDATE", "GROUP_LEFT", "QUEST_ACCEPTED", "QUEST_LOG_UPDATE",
     "QUEST_WATCH_UPDATE", "QUEST_WATCH_LIST_CHANGED", "QUEST_REMOVED", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP", "UPDATE_FACTION",
     "BAG_UPDATE_DELAYED", "ZONE_CHANGED_NEW_AREA", "SUPER_TRACKING_CHANGED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "PLAYER_REGEN_DISABLED",
     "PLAYER_REGEN_ENABLED", "EDIT_MODE_LAYOUTS_UPDATED"}) do
     pcall(events.RegisterEvent, events, event)
 end
 events:SetScript("OnEvent", function(_, event, name)
+    if event == "GROUP_ROSTER_UPDATE" or event == "GROUP_LEFT" then
+        UpdatePartyRoster()
+        return
+    end
+    if event == "PLAYER_ENTERING_WORLD" then UpdatePartyRoster() end
     if event == "ADDON_LOADED" then
         if name == addonName or name == "Blizzard_ObjectiveTracker" then SuppressOtherTrackers() end
         return
