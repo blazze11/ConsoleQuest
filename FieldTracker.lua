@@ -418,18 +418,6 @@ local function SplitPartyObjective(text)
     if title and title:find("%S") then return title, count end
 end
 
-local function AddPartyGroup(lines, group)
-    if #group == 1 then
-        lines[#lines + 1] = group.single
-        return
-    end
-    lines[#lines + 1] = addon.JournalColorCodes.questTitle .. group.title .. "|r"
-    local separator = "   " .. addon.JournalColorCodes.secondary .. "·|r   "
-    for i = 1, #group, 2 do
-        lines[#lines + 1] = "   " .. table.concat(group, separator, i, math.min(i + 1, #group))
-    end
-end
-
 function field:GetPartyProgress(id)
     if not id or InCombatLockdown() or not IsInGroup() or not addon.IsQuestieReady()
         or not Questie.db.profile.enableTooltips or not (C_TooltipInfo and C_TooltipInfo.GetQuestPartyProgress) then return end
@@ -439,13 +427,14 @@ function field:GetPartyProgress(id)
         and forever.GetQuestPartyMembers(C_TooltipInfo.GetQuestPartyProgress(id, true, false))
     if not members then return nil, quest end -- Only the native tooltip can render restricted data.
 
-    local groups, byIndex, statuses, hasPlayerObjectives = {}, {}, {}, false
+    local groups, byIndex, statuses = {}, {}, {}
+    local progress = {}
     for _, member in ipairs(members) do
         local name = member.classColor .. member.name .. "|r"
         if member.complete or (member.isPlayer and (quest:IsComplete() == 1 or quest.isComplete)) then
-            statuses[#statuses + 1] = Questie:Colorize(l10n("Quest Complete!"), "28FF28") .. " (" .. name .. ")"
+            statuses[#statuses + 1] = {name = name, value = Questie:Colorize(l10n("Quest Complete!"), "28FF28")}
         else
-            if member.isPlayer and #member.objectives > 0 then hasPlayerObjectives = true end
+            if member.isPlayer and #member.objectives > 0 then progress.hasPlayerObjectives = true end
             for index, objective in ipairs(member.objectives) do
                 -- A status such as "Not on quest" can occupy the first objective slot.
                 -- Match both position and wording before sharing a heading.
@@ -455,33 +444,45 @@ function field:GetPartyProgress(id)
                 byIndex[index] = byIndex[index] or {}
                 local group = byIndex[index][title]
                 if not group then
-                    group = {title = title, single = color .. objective.text .. "|r (" .. name .. ")"}
+                    group = {title = title}
                     byIndex[index][title] = group
                     groups[#groups + 1] = group
                 end
                 if member.isPlayer or count then group.objective = true end
-                group[#group + 1] = count and (name .. "  " .. color .. count .. "|r") or name
+                group[#group + 1] = {name = name, value = count and color .. count .. "|r"}
             end
         end
     end
-    local lines, previousShared = {}
     for _, group in ipairs(groups) do
         if group.objective then
-            if #lines > 0 and (#group > 1 or previousShared) then lines[#lines + 1] = "" end
-            AddPartyGroup(lines, group)
-            previousShared = #group > 1
+            group.title = addon.JournalColorCodes.questTitle .. group.title .. "|r"
+            progress[#progress + 1] = group
         else
-            AddPartyGroup(statuses, group)
+            for _, row in ipairs(group) do
+                row.value = addon.JournalColorCodes.muted .. group.title .. "|r"
+                statuses[#statuses + 1] = row
+            end
         end
     end
-    if #lines > 0 and #statuses > 0 then lines[#lines + 1] = "" end
-    for _, status in ipairs(statuses) do lines[#lines + 1] = status end
-    return lines, quest, hasPlayerObjectives
+    progress.objectiveCount = #progress
+    if #statuses > 0 then progress[#progress + 1] = statuses end
+    if #progress == 0 then return nil, quest end
+
+    -- The polling views only reflow when a visible cell or the local fallback changes.
+    local key = {progress.hasPlayerObjectives and "1" or "0"}
+    for _, group in ipairs(progress) do
+        key[#key + 1] = group.title or ""
+        for _, row in ipairs(group) do key[#key + 1] = row.name .. "\t" .. (row.value or "") end
+    end
+    progress.key = table.concat(key, "\n")
+    return progress, quest
 end
 
-function field:GetPartyProgressText(id)
-    local lines, _, hasPlayerObjectives = self:GetPartyProgress(id)
-    if lines and #lines > 0 then return table.concat(lines, "\n"), hasPlayerObjectives end
+function field:PartyOverflowText(progress, firstHidden)
+    local count = progress.objectiveCount - firstHidden + 1
+    if count <= 0 then return "Party status in Details" end
+    local suffix = count == 1 and " objective" or " objectives"
+    return count .. (firstHidden > 1 and " more" or "") .. suffix .. " in Details"
 end
 
 local partyTooltip, hoveredRow, hoverTicker
@@ -499,7 +500,7 @@ local function RefreshPartyTooltip()
     local row = hoveredRow
     if not row or not row:IsVisible() or not row:IsMouseOver() then return HidePartyTooltip() end
     local id = row.entry and row.entry.id
-    local lines, quest = field:GetPartyProgress(id)
+    local progress, quest = field:GetPartyProgress(id)
     if not quest then return HidePartyTooltip() end
     if not partyTooltip then
         partyTooltip = addon.CreateFrame("GameTooltip", "FieldQuestTooltip", UIParent, "GameTooltipTemplate")
@@ -509,11 +510,25 @@ local function RefreshPartyTooltip()
     local x = row:GetCenter()
     local onLeft = x and x * row:GetEffectiveScale() < UIParent:GetWidth() * UIParent:GetEffectiveScale() / 2
     partyTooltip:SetOwner(row, onLeft and "ANCHOR_RIGHT" or "ANCHOR_LEFT")
-    if lines then
+    if progress then
         local profile = Questie.db.profile
         partyTooltip:SetText(trackerData.GetColoredQuestName(quest, profile.enableTooltipsQuestLevel, true,
             type(profile.showQuestIDs) == "table" and profile.showQuestIDs.tooltip))
-        for _, line in ipairs(lines) do partyTooltip:AddLine("   " .. line, 0.93, 0.93, 0.93, false) end
+        local screenHeight = UIParent:GetHeight() * UIParent:GetEffectiveScale() / partyTooltip:GetEffectiveScale()
+        local remaining = math.floor((screenHeight - 60) / 18)
+        for i, group in ipairs(progress) do
+            local needed = #group + (group.title and 1 or 0) + (i > 1 and 1 or 0)
+            if needed + (i < #progress and 1 or 0) > remaining then
+                partyTooltip:AddLine(field:PartyOverflowText(progress, i), 0.85, 0.73, 0.52, false)
+                break
+            end
+            remaining = remaining - needed
+            if i > 1 then partyTooltip:AddLine(" ") end
+            if group.title then partyTooltip:AddLine(group.title, 1, 1, 1, false) end
+            for _, row in ipairs(group) do
+                partyTooltip:AddDoubleLine("   " .. row.name, row.value or "", 1, 1, 1, 1, 1, 1)
+            end
+        end
     elseif not partyTooltip.SetQuestPartyProgress or not partyTooltip:SetQuestPartyProgress(id, false, false) then
         partyTooltip:Hide()
         return

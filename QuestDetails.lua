@@ -1349,7 +1349,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     local section = style == "heading" or rewardHeading
     local subheading = style == "subheading"
     local fact = style == "fact"
-    local detailValue = style == "detailValue"
+    local detailValue = style == "detailValue" or style == "partyStatus"
     local paired = (section or detailValue) and description ~= nil
     local divider = reading and section
     local headingInset = divider and 9 or 0
@@ -1820,14 +1820,14 @@ end
 local function WatchQuestParty(self, id)
     if not id then
         if self.partyTicker then self.partyTicker:Cancel() end
-        self.partyTicker, self.partyText, self.partyHasObjectives = nil, nil, nil
+        self.partyTicker, self.partyProgress = nil, nil
         return
     end
-    self.partyText, self.partyHasObjectives = addon.FieldTracker:GetPartyProgressText(id)
+    self.partyProgress = addon.FieldTracker:GetPartyProgress(id)
     if not self.partyTicker then
         self.partyTicker = C_Timer.NewTicker(0.5, function()
-            local text, hasObjectives = addon.FieldTracker:GetPartyProgressText(self.questId)
-            if text ~= self.partyText or hasObjectives ~= self.partyHasObjectives then self:Refresh() end
+            local progress = addon.FieldTracker:GetPartyProgress(self.questId)
+            if (progress and progress.key) ~= (self.partyProgress and self.partyProgress.key) then self:Refresh() end
         end)
     end
 end
@@ -1874,11 +1874,18 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     local objectiveNote = preview and preview.objectiveNote or override and override.objectiveNote
     addRow("Objectives", "heading")
     -- Completion and party-only rows can omit the player's actual quest instructions.
-    if not self.partyHasObjectives then
+    local progress = self.partyProgress
+    if not (progress and progress.hasPlayerObjectives) then
         local text = Objectives(id, quest, preview and preview.objective or objectives)
-        if not self.partyText or text ~= missingObjectives then addRow(text) end
+        if not progress or text ~= missingObjectives then addRow(text) end
     end
-    if self.partyText then addRow(self.partyText) end
+    for i, group in ipairs(progress or {}) do
+        if group.title then addRow(group.title, i > 1 and "partyObjective" or nil) end
+        for j, row in ipairs(group) do
+            local style = not group.title and j == 1 and "partyStatus" or "detailValue"
+            addRow("   " .. row.name, style, nil, nil, nil, nil, row.value)
+        end
+    end
     if objectiveNote then addRow(objectiveNote) end
     if weekly then
         addRow("Pickup & turn-in", "heading")
@@ -2073,7 +2080,8 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
     wipe(focusRows)
     self.itemCount = 0
     local function Add(text, style, icon, key, reward, nextQuest, description, badges, stepColumns)
-        if (style == "heading" or style == "rewardHeading") and index > 0 then
+        if index > 0 and (style == "heading" or style == "rewardHeading"
+            or style == "partyObjective" or style == "partyStatus") then
             rowOffset = rowOffset + (reading and 8 or sectionGap)
         end
         if reward then self.itemCount = self.itemCount + 1 end

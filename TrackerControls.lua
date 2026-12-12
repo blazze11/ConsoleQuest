@@ -1276,17 +1276,84 @@ local function UpdateTrackerHighlight(reveal)
     field:Select(panel.fieldTracking and chrome:IsVisible() and entry and entry.key or nil, reveal)
 end
 
-local partyProgress = chrome:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+local partyRows = {}
 local partyTopGap, partyBottomGap = 10, 4
-partyProgress:SetPoint("TOPLEFT", selection, "BOTTOMLEFT", 0, -partyTopGap)
-partyProgress:SetWidth(panelWidth - 2 * headerInset)
-partyProgress:SetJustifyH("LEFT")
-partyProgress:SetJustifyV("TOP")
-partyProgress:SetWordWrap(true)
-partyProgress:SetSpacing(3)
-partyProgress:Hide()
+local function LayoutPartyRows(progress, available)
+    local width = panelWidth - 2 * headerInset
+    local used, height = 0, 0
+    local function Add(left, right)
+        used = used + 1
+        local row = partyRows[used]
+        if not row then
+            row = {}
+            for _, align in ipairs({"LEFT", "RIGHT"}) do
+                local label = chrome:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+                label:SetJustifyH(align)
+                label:SetJustifyV("TOP")
+                label:SetWordWrap(true)
+                label:SetSpacing(3)
+                row[align] = label
+            end
+            partyRows[used] = row
+        end
+        local y = -partyTopGap - height
+        row.LEFT:SetPoint("TOPLEFT", selection, "BOTTOMLEFT", 0, y)
+        row.LEFT:SetWidth(right and (width - 16) / 2 or width)
+        row.LEFT:SetText(left)
+        row.LEFT:Show()
+        local h = row.LEFT:GetStringHeight()
+        if right then
+            row.RIGHT:SetPoint("TOPRIGHT", selection, "BOTTOMRIGHT", 0, y)
+            row.RIGHT:SetWidth((width - 16) / 2)
+            row.RIGHT:SetText(right)
+            row.RIGHT:Show()
+            h = math.max(h, row.RIGHT:GetStringHeight())
+        else
+            row.RIGHT:Hide()
+        end
+        height = height + math.max(selectionLineHeight, math.ceil(h) + 3)
+    end
 
-local controlsHeight, partyText, partyTicker
+    -- Bound the preview to about two five-player objectives and a hint.
+    local limit = math.min(available, 13 * selectionLineHeight + 16)
+    local function TryGroup(group, reserve)
+        local before, start = used, height
+        if used > 0 then height = height + 8 end
+        if group.title then Add(group.title) end
+        for _, row in ipairs(group) do
+            Add("   " .. row.name, row.value)
+            if height > limit then break end
+        end
+        if height + reserve <= limit then return true end
+        used, height = before, start
+        return false
+    end
+
+    -- Keep absent and completed players visible below a shortened list.
+    local statuses = progress and progress[progress.objectiveCount + 1]
+    for i, group in ipairs(progress or {}) do
+        local reserve = i < #progress and selectionLineHeight + 8 or 0
+        if statuses and i < progress.objectiveCount then
+            reserve = reserve + #statuses * selectionLineHeight + 8
+        end
+        if not TryGroup(group, reserve) then
+            local gap = used > 0 and 8 or 0
+            if height + gap + selectionLineHeight <= limit then
+                height = height + gap
+                Add(colorCodes.secondary .. field:PartyOverflowText(progress, i) .. "|r")
+            end
+            if statuses and group ~= statuses then TryGroup(statuses, 0) end
+            break
+        end
+    end
+    for i = used + 1, #partyRows do
+        partyRows[i].LEFT:Hide()
+        partyRows[i].RIGHT:Hide()
+    end
+    return height
+end
+
+local controlsHeight, partyKey, partyTicker
 local function StopPartyRefresh()
     if partyTicker then
         partyTicker:Cancel()
@@ -1303,29 +1370,14 @@ local function RefreshPartyProgress(resize)
         partyTicker = C_Timer.NewTicker(0.5, function() RefreshPartyProgress() end)
     end
 
-    local text = field:GetPartyProgressText(id)
-    if not resize and text == partyText then return end
-    partyText = text
-    local height = controlsHeight
-    if text then
-        -- Leave the button hints on screen even for long objectives and large groups.
-        local screenHeight = UIParent:GetHeight() * UIParent:GetEffectiveScale() / panel:GetEffectiveScale()
-        local available = screenHeight - 24 - height - partyTopGap - partyBottomGap
-        local maxLines = math.max(1, math.floor(available / selectionLineHeight))
-        partyProgress:SetMaxLines(maxLines)
-        partyProgress:SetHeight(0)
-        partyProgress:SetText(text)
-        partyProgress:Show()
-        if partyProgress:IsTruncated() and text:find("\n\n", 1, true) then
-            partyProgress:SetText((text:gsub("\n\n", "\n")))
-        end
-        local textHeight = math.min(maxLines * selectionLineHeight, math.ceil(partyProgress:GetStringHeight()))
-        partyProgress:SetHeight(textHeight)
-        height = height + partyTopGap + textHeight + partyBottomGap
-    else
-        partyProgress:Hide()
-    end
-    panel:SetHeight(height)
+    local progress = field:GetPartyProgress(id)
+    local key = progress and progress.key
+    if not resize and key == partyKey then return end
+    partyKey = key
+    local screenHeight = UIParent:GetHeight() * UIParent:GetEffectiveScale() / panel:GetEffectiveScale()
+    local available = screenHeight - 24 - controlsHeight - partyTopGap - partyBottomGap
+    local height = LayoutPartyRows(progress, available)
+    panel:SetHeight(controlsHeight + (height > 0 and partyTopGap + height + partyBottomGap or 0))
 end
 
 chrome:HookScript("OnHide", function()
