@@ -1,6 +1,6 @@
 # Console Quest changelog
 
-## 1.1.0 — Unreleased
+## [1.1.0](https://github.com/blazze11/ConsoleQuest/releases/tag/v1.1.0) — December 12, 2026
 
 - **Quest Details** shows objectives, rewards, and reputation together. Use D-pad left or right to switch quests and **Y** to read the quest text.
 - See your party’s progress in the tracker and Quest Details. Press **LB** in the Quest Log or Details to share an eligible quest.
