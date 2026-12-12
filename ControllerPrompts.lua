@@ -307,6 +307,8 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
                     end)
                 end
             end
+            -- Reserve a contextual control's slot without showing a dead button.
+            slot.hidden = prompt.hidden
             local alpha = prompt.disabled and 0.4 or 1
             slot.glyph:SetWidth(glyphWidth)
             slot.glyph:SetText(glyphs[i])
@@ -316,7 +318,7 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
             slot.label:SetAlpha(alpha)
             local labelHeight = slot.label:GetStringHeight()
             if slot.button then
-                slot.key = not prompt.disabled and prompt[1] or nil
+                slot.key = not slot.hidden and not prompt.disabled and prompt[1] or nil
                 slot.button:EnableMouseWheel(directionPairs[slot.key] ~= nil)
             end
             local group = math.floor(prompt.position / 10)
@@ -350,14 +352,14 @@ function addon.CreatePromptFooter(parent, inset, divider, activate)
                     slot.button:ClearAllPoints()
                     slot.button:SetPoint("TOPLEFT", footer, "TOPLEFT", columnLeft, -rowOffset)
                     slot.button:SetSize(columnWidth, line.height)
-                    slot.button:Show()
+                    slot.button:SetShown(not slot.hidden)
                 end
                 slot.glyph:ClearAllPoints()
                 slot.glyph:SetPoint("LEFT", footer, "TOPLEFT", columnLeft, rowCenterY)
-                slot.glyph:Show()
+                slot.glyph:SetShown(not slot.hidden)
                 slot.label:ClearAllPoints()
                 slot.label:SetPoint("LEFT", footer, "TOPLEFT", columnLeft + labelOffset, rowCenterY)
-                slot.label:Show()
+                slot.label:SetShown(not slot.hidden)
             end
             rowOffset = rowOffset + line.height
         end

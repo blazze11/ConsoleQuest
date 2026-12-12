@@ -1118,8 +1118,8 @@ end
 local function DetailsHint(action, destination, canScroll, hasChoices)
     local prompts, back = {}, "Back"
     local backReserve
-    local function Add(key, fallback, label, disabled, reserve)
-        prompts[#prompts + 1] = {key, fallback, label, disabled = disabled, reserve = reserve}
+    local function Add(key, fallback, label, disabled, reserve, hidden)
+        prompts[#prompts + 1] = {key, fallback, label, disabled = disabled, reserve = reserve, hidden = hidden}
     end
     local function AddDungeonTracking()
         local tracking = details.dungeonTracking
@@ -1231,7 +1231,7 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
         local mapLabel = QuestMapLabel(details.questId)
         Add("DIRPADVERTICAL", "↑↓", details.expandedLootKey and "Change item" or "Scroll / select",
             not (hasChoices or canScroll and not details.expandedLootKey), {"Scroll / select", "Change item"})
-        Add("DIRPADHORIZONTAL", "←→", "Jump", details.expandedLootKey ~= nil or not hasChoices)
+        Add("DIRPADHORIZONTAL", "←→", "Change quest", nil, nil, not details:CanBrowseQuests())
         AddItemControls()
         Add("PAD3", "X", mapLabel or "Show on map", not mapLabel, {"Show on map", "Show turn-in"})
         Add("PAD4", "Y", destination or "Quest text", not destination, "Hide quest text")
@@ -1616,23 +1616,32 @@ local function OpenDungeonRunDetails(entry)
     if view then OpenDetails({id = view.id, text = view.name}, view) end
 end
 
+local function OpenTrackerQuest(entry)
+    local chain = entry.chain
+    local selected = entry.id and entry or chain and chain.current
+    if not selected then return end
+    local order, seen = {}, {}
+    for _, row in ipairs(entries) do
+        local track = row.chain
+        local quest = row.key == entry.key and selected or row.id and row or track and track.current
+        if quest and quest.id and not seen[quest.id] and (quest.id ~= selected.id or row.key == entry.key) then
+            seen[quest.id] = true
+            order[#order + 1] = {
+                id = quest.id, text = quest.text or quest.name, key = row.key,
+                route = track and track.route, root = track and (track.root or track.group and track.group.id),
+            }
+        end
+    end
+    OpenDetails({id = selected.id, text = selected.text or selected.name}, {
+        questOrder = seen[selected.id] and order or nil, scroll = 0,
+        questRoute = chain and chain.route, questChainRoot = chain and (chain.root or chain.group and chain.group.id),
+    })
+end
+
 local function ActivateTrackerEntry(entry)
     if not entry then return end
-    if entry.id then
-        local chain = entry.step and entry.chain
-        local state
-        if chain then
-            state = {questRoute = chain.route, questChainRoot = chain.root, scroll = 0}
-        end
-        OpenDetails(entry, state)
-    elseif entry.chain then
-        local chain = entry.chain
-        if chain.current then
-            local step = chain.current
-            OpenDetails({id = step.id, text = step.text or step.name}, {
-                questRoute = chain.route, questChainRoot = chain.root or chain.group.id, scroll = 0,
-            })
-        end
+    if entry.id or entry.chain then
+        OpenTrackerQuest(entry)
     elseif entry.bossDungeon or entry.runAreas then
         OpenDungeonRunDetails(entry)
     else
@@ -2231,9 +2240,7 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
                     details:Activate(true)
                     return
                 end
-                local chain = entry.step and entry.chain
-                local state = chain and {questRoute = chain.route, questChainRoot = chain.root, scroll = 0} or nil
-                OpenDetails(entry, state)
+                if fromMap then OpenDetails(entry) else OpenTrackerQuest(entry) end
                 if closePanel then panel.closeWithDetails = true end
             end,
         }
@@ -2497,8 +2504,13 @@ local function HandleDetailsButton(button)
             details:BrowseDungeons(direction)
         elseif details.lootDungeon then
             details:BrowseBossPages(direction)
-        elseif details.expandedLootKey then
-            return
+        elseif details:IsQuestPage() then
+            local key = details:BrowseQuests(direction)
+            if key then
+                for i, entry in ipairs(entries) do
+                    if entry.key == key then index = i break end
+                end
+            end
         else
             details:MoveSelection(direction)
         end

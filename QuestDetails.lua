@@ -2538,9 +2538,6 @@ function card:MoveSelection(step)
     local target = SelectionTarget(self.focused, step)
     if target then
         self:SelectRow(target, true)
-    elseif step < 0 and self:IsQuestPage() then
-        -- Jump back to the objectives above the first selectable row.
-        self:SetScroll(0)
     end
 end
 
@@ -2615,6 +2612,7 @@ function card:LoadQuest(id, name, previous)
     self.expandedLootKey = previous and previous.expandedLootKey
     self.trackShelf = previous and previous.trackShelf
     self.questList = previous and previous.questList
+    self.questOrder = previous and previous.questOrder
     self.pinQuest, self.pinQuestActions = previous and previous.pinQuest, previous and previous.pinQuestActions
     self.currentChainExpanded = previous and previous.currentChainExpanded
     self.questRoute = previous and previous.questRoute
@@ -2756,23 +2754,69 @@ function card:Open(id, name, preview, alignLeft, hint, state, movePreview, ancho
     self:LoadQuest(id, name, state)
 end
 
-local function CaptureNavigation(self)
-    local row = self.focused
-    local chainRoot = self.chain and row and row.quest
+local function RowChainRoot(self, row)
+    return self.chain and row and row.quest
         and (row.quest.breadcrumbFor or (row.style == "prerequisite" and self.expandedQuest) or row.quest.id)
+end
+
+local function CaptureNavigation(self)
     return {
         id = self.questId, name = self.questName, dungeons = self.dungeons,
         filterDungeonList = self.filterDungeonList, dungeonFilterMenu = self.dungeonFilterMenu,
         focus = self.focusKey, scroll = scroll:GetVerticalScroll(),
         followUpList = self.followUpList, textReturn = self.textReturn,
         showQuestText = self.showQuestText, chain = self.chain,
-        expandedQuest = self.expandedQuest, dungeon = self.dungeon, chainRoot = chainRoot,
+        expandedQuest = self.expandedQuest, dungeon = self.dungeon, chainRoot = RowChainRoot(self, self.focused),
+        questOrder = self.questOrder,
         lootDungeon = self.lootDungeon, boss = self.boss, bossIndex = self.bossIndex,
         expandedLootKey = self.expandedLootKey, compareKey = self.compareKey,
         trackShelf = self.trackShelf, questRoute = self.questRoute, questChainRoot = self.questChainRoot,
         currentChainExpanded = self.currentChainExpanded, questList = self.questList,
         pinQuest = self.pinQuest, pinQuestActions = self.pinQuestActions,
     }
+end
+
+-- Rows are reused when Details opens. Keep just the visible quests and their return keys.
+local function QuestOrder(self)
+    local order, seen = {}, {}
+    for _, row in ipairs(focusRows) do
+        local quest = row.quest
+        local tracked = quest and quest.track
+        if quest and quest.id and quest.text and not seen[quest.id]
+            and (not self.trackShelf or tracked and tracked.group)
+            and (quest.id ~= self.focused.quest.id or row == self.focused) then
+            seen[quest.id] = true
+            order[#order + 1] = {
+                id = quest.id, text = quest.text, key = row.key, chainRoot = RowChainRoot(self, row),
+                route = tracked and tracked.route, root = tracked and tracked.root,
+                pinQuest = quest.fromPin and quest or nil,
+            }
+        end
+    end
+    return order
+end
+
+function card:CanBrowseQuests()
+    return self:IsQuestPage() and not self.followUpList and self.questOrder and #self.questOrder > 1
+end
+
+function card:BrowseQuests(direction)
+    if not self:CanBrowseQuests() then return end
+    local order = self.questOrder
+    for i, quest in ipairs(order) do
+        if quest.id == self.questId then
+            local target = order[(i - 1 + direction) % #order + 1]
+            local parent = self.history[#self.history]
+            if parent then parent.focus, parent.chainRoot = target.key, target.chainRoot end
+            HideReward()
+            self:LoadQuest(target.id, target.text, {
+                questOrder = order, questRoute = target.route, questChainRoot = target.root,
+                pinQuest = target.pinQuest, scroll = 0,
+            })
+            if not parent then return target.key end
+            return
+        end
+    end
 end
 
 function card:GetNavigationState()
@@ -3077,17 +3121,15 @@ function card:Activate(openDetails)
         if row.quest.followUps then
             self:LoadQuest(self.questId, self.questName, {followUpList = true, scroll = 0,
                 questRoute = self.questRoute, questChainRoot = self.questChainRoot, pinQuest = self.pinQuest})
-        elseif self.trackShelf then
-            self:LoadQuest(row.quest.id, row.quest.text, {questRoute = tracked.route,
-                questChainRoot = tracked.root, scroll = 0})
         elseif row.quest.boss then
             LoadBossLoot(self, row.quest.bossIndex)
         elseif row.quest.dungeon then
             LoadDungeon(self, row.quest.dungeon)
-        elseif row.quest.fromPin then
-            self:LoadQuest(row.quest.id, row.quest.text, {pinQuest = row.quest, scroll = 0})
         else
-            self:LoadQuest(row.quest.id, row.quest.text)
+            self:LoadQuest(row.quest.id, row.quest.text, {
+                questOrder = QuestOrder(self), questRoute = tracked and tracked.route,
+                questChainRoot = tracked and tracked.root, pinQuest = row.quest.fromPin and row.quest or nil, scroll = 0,
+            })
         end
     end
 end
@@ -3111,6 +3153,7 @@ local function ResetQuestDetails(self)
     self.lootDungeon, self.boss, self.bossIndex, self.expandedLootKey = nil, nil, nil, nil
     self.trackShelf, self.questRoute, self.questChainRoot = nil, nil, nil
     self.questList, self.pinQuest, self.pinQuestActions = nil, nil, nil
+    self.questOrder = nil
     self.currentChainExpanded = nil
     HideReward()
 end
