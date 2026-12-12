@@ -976,7 +976,7 @@ local function ItemComparison(item, link)
     if #lines > 0 then return table.concat(lines, "\n") end
 end
 
-local function ItemStats(item, questId, compare, probeOnly)
+local function ItemStats(item, questId, compare)
     if item.cached == false then return "Loading item stats…" end
     local tip = RewardTextSource()
     tip:SetOwner(UIParent, "ANCHOR_NONE")
@@ -985,10 +985,10 @@ local function ItemStats(item, questId, compare, probeOnly)
     local loading = item.slot and item.itemId and not ReadAPIResult(itemInfo, item.itemId)
     if loading then RequestItem(item.itemId) end
     local comparison = ItemComparison(item, link)
-    if probeOnly or (compare and comparison) then
+    if compare and comparison then
         tip:ClearLines()
         tip:Hide()
-        return comparison, comparison ~= nil
+        return comparison, true
     end
     local lines, count, gap = {}, 0, false
     local rewardTextSourceName = tip:GetName()
@@ -2427,10 +2427,6 @@ end
 function card:SelectRow(row, revealSelection)
     if self.focusKey ~= (row and row.key) then HideReward() end
     self.focused, self.focusKey = row, row and row.key
-    if row and row.reward and row.canCompare == nil then
-        local _, canCompare = ItemStats(row.reward, self.questId, false, true)
-        row.canCompare = not not canCompare
-    end
     for _, tile in ipairs(rows) do
         addon.SetJournalSelected(tile, tile == row)
     end
@@ -3070,12 +3066,15 @@ function card:BrowseDungeons(direction)
     end
 end
 
-function card:ToggleRewardComparison()
+function card:CanCompareReward()
     local row = self.focused
-    if not (row and row.reward and row.canCompare) then return end
+    return row and row.reward and row.key == self.expandedLootKey and row.canCompare
+end
+
+function card:ToggleRewardComparison()
+    if not self:CanCompareReward() then return end
     HideReward()
-    self.expandedLootKey = row.key
-    self.compareKey = self.compareKey ~= row.key and row.key or nil
+    self.compareKey = self.compareKey ~= self.expandedLootKey and self.expandedLootKey or nil
     self:Refresh(false, nil, true)
 end
 
@@ -3226,7 +3225,7 @@ card:SetScript("OnEvent", function(self, event, id, success)
             self:Refresh()
         end
     elseif event == "PLAYER_EQUIPMENT_CHANGED" then
-        if self:IsShown() and self.focused and self.focused.reward then
+        if self:IsShown() and self.expandedLootKey then
             self:Refresh()
         end
     elseif event == "GET_ITEM_INFO_RECEIVED" and success and self:IsShown() and not self.itemRefreshPending then

@@ -1116,8 +1116,7 @@ local function CanSetQuestWaypoint(point)
 end
 
 local function DetailsLeftShoulder()
-    local row = details.focused
-    if row and row.reward and row.canCompare then
+    if details:CanCompareReward() then
         return "compare"
     elseif details:IsQuestPage() and not details.followUpList and addon.CanStartQuestShare(details.questId) then
         return "share"
