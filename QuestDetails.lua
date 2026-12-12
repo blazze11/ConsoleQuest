@@ -1294,6 +1294,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     row.bg:SetShown(tile)
     local filterRow = quest and quest.dungeonFilter
     local dungeon = quest and quest.dungeon
+    local levelRange = dungeon or (quest and quest.accessLevelRange)
     local boss = quest and quest.boss
     local bossDescription = boss and description and description ~= ""
     if boss and not row.showBossBorder then row.showBossBorder = CreateBossPortraitBorder(row.icon) end
@@ -1321,7 +1322,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     local grouped = quest and quest.grouped
     local questRow = grouped or (style == "quest" and quest and quest.status)
     local width = detailContentWidth - inset - edgeInset
-    local reserve = dungeon and (hasArtwork and 62 or 90) or boss and 68 or filterRow and 45 or 0
+    local reserve = dungeon and (hasArtwork and 62 or 90) or levelRange and 62 or boss and 68 or filterRow and 45 or 0
     if row.badges then row.badges:Hide() end
     local chainLayout = grouped or prerequisite or (badges and card.chain)
     if chainLayout then
@@ -1402,7 +1403,11 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     elseif row.rightText then
         row.rightText:Hide()
     end
-    row.levels:SetShown(not not (dungeon or quest and quest.filterState))
+    row.levels:SetShown(not not (levelRange or quest and quest.filterState))
+    if levelRange then
+        row.levels:SetTextColor(DungeonLevelColor(levelRange))
+        row.levels:SetText(levelRange.levels)
+    end
     row.progress:SetShown(not not (dungeon or boss and not boss.lootUnavailable))
     if boss then
         row.progress:ClearAllPoints()
@@ -1437,8 +1442,6 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.description:SetJustifyH("LEFT")
         row.description:SetTextColor(unpack(colors.secondary))
         row.description:SetText(dungeon.zone)
-        row.levels:SetTextColor(DungeonLevelColor(dungeon))
-        row.levels:SetText(dungeon.levels)
         row.progress:SetText(DungeonProgressText(quest))
         if dungeonComplete then
             row.progress:SetTextColor(unpack(colors.completed))
@@ -1859,11 +1862,11 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         rowOffset = AddRow(index, rowOffset, text, style, icon, key, reward, nextQuest, description, badges, stepColumns)
         return rows[index]
     end
-    local function AddAccessItem(item, area)
+    local function AddAccessItem(item, area, levelRange)
         local usage = item.wingUse and item.wingUse[area] or item.use
         local subtitle = area and usage or item.place
         Add(item.name, "quest", ReadAPIResult(itemIcon, item.item), "access:" .. item.item,
-            nil, {accessItem = item, status = subtitle}, subtitle)
+            nil, {accessItem = item, accessLevelRange = levelRange, status = subtitle}, subtitle)
     end
     local measuredEntry, stepColumns
     local function AddChainStep(step, style, entry, tracked)
@@ -1989,7 +1992,10 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             Add("No dungeons match your filters.")
         end
     elseif self.chain and self.chain.accessIndex then
-        for _, item in ipairs(addon.dungeonAccessItems) do AddAccessItem(item) end
+        local _, areas = addon.GetDungeonCatalogue()
+        for _, item in ipairs(addon.dungeonAccessItems) do
+            AddAccessItem(item, nil, item.areas and areas[item.areas[1]] or item.raid)
+        end
     elseif self.chain and self.chain.sourceGuide then
         local item = self.chain.sourceGuide
         Add(self.chain.usage)

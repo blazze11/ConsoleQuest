@@ -544,6 +544,7 @@ addon.foreverDungeonQuestOverrides = {
 
 -- Access items are listed separately from dungeon objectives. Areas include the
 -- wing that supplies a key as well as the wings where it can be used.
+-- The first area supplies the level range for the destination shown in the index.
 addon.dungeonAccessItems = {
     {item = 277507, name = "Dalaran Sewer Key", place = "City of Dalaran", areas = {16544},
         use = "Opens the sewer gate by Lordamere Lake.",
@@ -552,7 +553,7 @@ addon.dungeonAccessItems = {
     {item = 6893, name = "Workshop Key", place = "Gnomeregan", areas = {721},
         use = "Opens the back entrance to the Engineering Labs.",
         source = "Defeat Electrocutioner 6000 on the raised platform in the Launch Bay and loot the key."},
-    {item = 7146, name = "The Scarlet Key", place = "Scarlet Monastery", areas = {"scarletLibrary", "scarletArmory", "scarletCathedral", "stratholmeLiving"},
+    {item = 7146, name = "The Scarlet Key", place = "Scarlet Monastery: Library", areas = {"scarletLibrary", "scarletArmory", "scarletCathedral", "stratholmeLiving"},
         use = "Opens the Armory and Cathedral doors. Lockpicking 175 also works.",
         wingUse = {stratholmeLiving = "Opens the Scarlet Hold. Lockpicking 275 also works."},
         source = "In the Scarlet Monastery Library, defeat Arcanist Doan and open Doan's Strongbox at the back of his room."},
@@ -581,7 +582,7 @@ addon.dungeonAccessItems = {
     {item = 11140, name = "Prison Cell Key", place = "Blackrock Depths", areas = {1584},
         use = "Opens the Detention Block cells.",
         source = "Loot the key from High Interrogator Gerstahn in the Detention Block."},
-    {item = 18249, name = "Crescent Key", place = "Dire Maul", areas = {"direMaulEast", "direMaulWest", "direMaulNorth"},
+    {item = 18249, name = "Crescent Key", place = "Dire Maul: West & North", areas = {"direMaulWest", "direMaulNorth", "direMaulEast"},
         use = "Opens Dire Maul West and North. Lockpicking 300 also works.",
         source = "Speak to Pusillin in Dire Maul East. Follow him through the wing, then defeat him at the end of the chase and loot the key."},
     {item = 18266, name = "Gordok Courtyard Key", place = "Dire Maul North", areas = {"direMaulNorth"},
@@ -590,7 +591,7 @@ addon.dungeonAccessItems = {
     {item = 18268, name = "Gordok Inner Door Key", place = "Dire Maul North", areas = {"direMaulNorth"},
         use = "Opens the inner door on the way to King Gordok.",
         source = "Loot the key from Guard Mol'dar in the Gordok Commons."},
-    {item = 12344, name = "Seal of Ascension", place = "Upper Blackrock Spire", areas = {"lbrs", "ubrs"},
+    {item = 12344, name = "Seal of Ascension", place = "Upper Blackrock Spire", areas = {"ubrs", "lbrs"},
         use = "Opens the door to Upper Blackrock Spire.", action = "How to get the seal",
         source = "Take an Unadorned Seal of Ascension to Vaelan in Lower Blackrock Spire. Collect the three boss gems, forge the seal with Emberstrife in Dustwallow Marsh, and return to Vaelan.",
         quest = 4743},
@@ -604,7 +605,7 @@ addon.dungeonAccessItems = {
     {item = 12382, name = "Key to the City", place = "Stratholme", areas = {"stratholmeUndead"},
         use = "Opens the service entrance. Lockpicking 275 also works.",
         source = "Enter through the main gate and defeat Magistrate Barthilas in Stratholme to loot the key."},
-    {item = 16309, name = "Drakefire Amulet", place = "Onyxia's Lair", raid = true,
+    {item = 16309, name = "Drakefire Amulet", place = "Onyxia's Lair", raid = {low = 60, high = 60, levels = "60"},
         use = "Each raider carries the amulet to enter Onyxia's Lair.", action = "Show attunement",
         source = "Complete your faction's Onyxia attunement chain to receive the amulet."},
 }
