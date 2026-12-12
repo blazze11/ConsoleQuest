@@ -1211,26 +1211,19 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
         Add("PAD4", "Y", "Jump to step", not details:CanJumpToChainStep())
         if dungeon and details.expandedQuest then back = "Collapse" end
     else
-        if canScroll and hasChoices then
-            Add("DIRPADVERTICAL", "↑↓", "Scroll / select")
-            Add("DIRPADHORIZONTAL", "←→", "Jump")
-        elseif canScroll then
-            Add("DIRPADVERTICAL", "↑↓", "Scroll")
-        elseif hasChoices then
-            Add("DIRPADVERTICAL", "↑↓", "Select")
-        end
         local row = details.focused
-        if row and row.canCompare then
-            Add("PADLSHOULDER", "LB", details.compareKey == row.key and "Hide comparison" or "Compare stats",
-                nil, {"Compare stats", "Hide comparison"})
-        end
-        if details.pinQuest or CanOpenDetailsActions(details.questId) then Add("PADRSHOULDER", "RB", "Actions") end
-        local route, _, existingChain = details:GetQuestChain()
-        if route then Add("PADLTRIGGER", "LT", existingChain and "Back to chain" or "Show chain") end
-        if action then Add("PAD1", "A", action, nil, row and row.reward and {"Expand item", "Collapse item"} or nil) end
         local mapLabel = QuestMapLabel(details.questId)
-        if mapLabel then Add("PAD3", "X", mapLabel) end
-        if destination then Add("PAD4", "Y", destination) end
+        local compare = row and row.canCompare
+        local comparing = compare and details.compareKey == row.key
+        local actions = details.pinQuest or details:GetQuestChain() or CanOpenDetailsActions(details.questId)
+        Add("DIRPADVERTICAL", "↑↓", "Scroll / select", not (canScroll or hasChoices))
+        Add("DIRPADHORIZONTAL", "←→", "Change page", #details.questPages < 2)
+        Add("PADLSHOULDER", "LB", comparing and "Hide comparison" or "Compare stats", not compare,
+            {"Compare stats", "Hide comparison"})
+        Add("PADRSHOULDER", "RB", "Actions", not actions)
+        Add("PAD1", "A", action or "Details", not action, {"Expand item", "Collapse item", "Details"})
+        Add("PAD3", "X", mapLabel or "Show on map", not mapLabel, {"Show on map", "Show turn-in"})
+        Add("PAD4", "Y", destination or "Quest text", not destination, "Hide quest text")
     end
     Add("PAD2", "B", back, nil, backReserve)
     return prompts
@@ -2181,6 +2174,17 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
             end,
         }
     end
+    if fromDetails and details:IsQuestPage() then
+        local route, _, existing = details:GetQuestChain()
+        if route then
+            options[#options + 1] = {
+                text = existing and "Back to chain" or "Show chain",
+                icon = "chain",
+                allowOutsideLog = true,
+                func = function() details:OpenQuestChain() end,
+            }
+        end
+    end
     local waypoint = entry.waypoint or addon.GetWorldMapQuestPoint(id)
     if CanSetQuestWaypoint(waypoint) then
         options[#options + 1] = {
@@ -2396,12 +2400,8 @@ local function HandleDetailsButton(button)
     StopDetailScroll()
     if button == "PAD1" then
         details:Activate(details.chain ~= nil)
-    elseif button == "PADLTRIGGER" then
-        if details:GetBossDungeon() then
-            details:OpenDungeonBosses()
-        else
-            details:OpenQuestChain()
-        end
+    elseif button == "PADLTRIGGER" and details:GetBossDungeon() then
+        details:OpenDungeonBosses()
     elseif button == "PADLSHOULDER" and details.trackShelf then
         details:ChangeTrackedChain("expansion")
     elseif button == "PADLSHOULDER" and details.chain then
@@ -2435,6 +2435,8 @@ local function HandleDetailsButton(button)
             details:BrowseDungeons(direction)
         elseif details.lootDungeon then
             details:BrowseBossPages(direction)
+        elseif details:IsQuestPage() then
+            details:ChangeQuestPage(direction)
         else
             details:MoveSelection(direction)
         end
