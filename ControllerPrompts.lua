@@ -175,15 +175,16 @@ function addon.ControlPrompt(key, fallback, label)
     return PromptGlyph(key, fallback) .. " " .. label
 end
 
--- Each key owns a cell. In particular RB, X and B stay on the right even
--- when the corresponding left-hand action is missing. Only triggers add a row.
+-- Keep the two columns aligned across journal panels. Skip unused rows,
+-- and pair A with B when there are no other face buttons.
 local journalGrid = {
     {"DIRPADVERTICAL", "DIRPADHORIZONTAL", minHeight = combinedDpadSize + 6},
     {"PADLSHOULDER", "PADRSHOULDER"},
-    {"PADLTRIGGER", "PADRTRIGGER", optional = true},
+    {"PADLTRIGGER", "PADRTRIGGER"},
     {"PAD1", "PAD3"},
     {"PAD4", "PAD2"},
 }
+local menuGrid = {journalGrid[1], journalGrid[2], journalGrid[3], {"PAD1", "PAD2"}}
 local mapGrid = {
     {"PADLSTICKAXIS", "PADRSTICKAXIS", "PADLSTICK", "PADRSTICK"},
     {"PADLSHOULDER", "PADRSHOULDER", "PADLTRIGGER", "PADRTRIGGER"},
@@ -320,9 +321,19 @@ local function CreatePromptFooter(parent, grid, inset, divider, activate)
             cells[key] = prompt
         end
 
+        local rows = grid
+        if grid == journalGrid and (not cells.PAD3 or cells.PAD3.hidden) and (not cells.PAD4 or cells.PAD4.hidden) then
+            rows = menuGrid
+            cells.PAD3, cells.PAD4 = nil, nil
+        end
+        for key, slot in pairs(slots) do
+            if not cells[key] then HidePrompt(slot) end
+        end
+
         local y = 0
-        for _, row in ipairs(grid) do
-            local height = row.optional and 0 or row.minHeight or minRowHeight
+        for _, row in ipairs(rows) do
+            local height = row.minHeight or minRowHeight
+            local occupied = grid == mapGrid
             for _, key in ipairs(row) do
                 local prompt, slot = cells[key], slots[key]
                 if prompt then
@@ -336,9 +347,9 @@ local function CreatePromptFooter(parent, grid, inset, divider, activate)
                     slot.label:SetText(prompt[3])
                     local textHeight = math.max(slot.label:GetStringHeight(), slot.glyph:GetStringHeight(),
                         ReservedHeight(measure, prompt.reserve))
-                    height = math.max(height, minRowHeight, math.ceil(textHeight) + 6)
+                    height = math.max(height, math.ceil(textHeight) + 6)
+                    if prompt.hidden then HidePrompt(slot) else occupied = true end
                 end
-                if slot and (not prompt or prompt.hidden) then HidePrompt(slot) end
             end
             for column, key in ipairs(row) do
                 local prompt = cells[key]
@@ -347,9 +358,9 @@ local function CreatePromptFooter(parent, grid, inset, divider, activate)
                     ShowPrompt(slots[key], prompt, self, x, y, columnWidth, height, labelOffset)
                 end
             end
-            y = y + height
+            if occupied then y = y + height end
         end
-        if self:GetHeight() ~= y then self:SetHeight(y) end
+        if self:GetHeight() ~= math.max(1, y) then self:SetHeight(math.max(1, y)) end
         return y + bottomPadding
     end
 
