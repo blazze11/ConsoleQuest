@@ -1230,7 +1230,7 @@ local function OpenQuestLog(id)
     OpenDetails({text = journalTitles.questLog}, {questList = true, focus = id, scroll = 0})
 end
 
-local function OpenDungeonCatalogue(skipAuto)
+local function OpenDungeonCatalogue()
     if not addon.GetDungeonCatalogue then return end
     local dungeons = addon.GetDungeonCatalogue()
     local first = dungeons[1]
@@ -1238,7 +1238,7 @@ local function OpenDungeonCatalogue(skipAuto)
     OpenDetails({text = journalTitles.dungeons}, {
         dungeons = dungeons, filterDungeonList = true, focus = "dungeon:" .. first.id, scroll = 0,
     })
-    if not skipAuto and GetSettingValue("autoSelectDungeon") then details:OpenCurrentDungeon() end
+    if GetSettingValue("autoSelectDungeon") then details:OpenCurrentDungeon() end
 end
 
 local function UpdateTrackerHighlight(reveal)
@@ -2806,7 +2806,7 @@ OpenTracker = function(state, journal, returnToMenu)
             local saved = state.details
             OpenDetails({id = saved.id, text = saved.name}, saved)
         elseif journal == "dungeon" then
-            OpenDungeonCatalogue(true)
+            OpenDungeonCatalogue()
         elseif journal == "quests" then
             OpenQuestLog()
         elseif journal == "chains" then

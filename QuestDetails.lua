@@ -2762,16 +2762,20 @@ function card:OpenCurrentDungeon()
     if not (self.dungeons and addon.GetCurrentDungeon) then return end
     local dungeon, exact = addon.GetCurrentDungeon()
     if not dungeon then return end
+    local matched
     for _, row in ipairs(focusRows) do
-        if row.quest and row.quest.dungeon == dungeon then
+        local listed = row.quest and row.quest.dungeon
+        if listed and listed.id == dungeon.id then
             self:SelectRow(row)
             self:ScrollToRow(row)
-            if exact then
-                self.history[#self.history + 1] = CaptureNavigation(self)
-                LoadDungeon(self, dungeon)
-            end
-            return
+            matched = true
+            break
         end
+    end
+    -- Catalogue filters apply when browsing back, even if they hide the current dungeon.
+    if exact and (matched or self.filterDungeonList) then
+        self.history[#self.history + 1] = CaptureNavigation(self)
+        LoadDungeon(self, dungeon)
     end
 end
 
