@@ -1741,8 +1741,8 @@ hint:SetFrameLevel(map:GetFrameLevel() + 5)
 hooksecurefunc(map, "StartMoving", function() mapDragging = true end)
 hooksecurefunc(map, "StopMovingOrSizing", function() mapDragging = false end)
 
-local function SetMapPrompts(prompts)
-    hint.prompts = prompts
+local function SetMapPrompts(prompts, layout)
+    hint.prompts, hint.promptLayout = prompts, layout
     local scale = hint:GetEffectiveScale()
     local width = map:GetWidth() * map:GetEffectiveScale() / scale
     local bottom, screenBottom = map:GetBottom(), UIParent:GetBottom()
@@ -1751,7 +1751,7 @@ local function SetMapPrompts(prompts)
     local edge = VisibleCanvasWidth()
     local canvasHeight = coordinateCanvas:GetHeight() * coordinateCanvas:GetEffectiveScale() / scale
     local availableHeight = math.max(1, canvasHeight - (panZoneLabel.headerDepth or 0) - 6)
-    local fields = {width, edge, availableHeight, room or "unknown"}
+    local fields = {width, edge, availableHeight, room or "unknown", layout}
     for _, prompt in ipairs(prompts) do
         fields[#fields + 1] = table.concat({prompt[1], prompt[2], prompt[3], prompt.slot or "",
             prompt.disabled and "1" or "0", prompt.reserve or ""}, "\031")
@@ -1759,7 +1759,7 @@ local function SetMapPrompts(prompts)
     local signature = table.concat(fields, "\030")
     if signature == mapPromptSignature then return end
     mapPromptSignature = signature
-    local height = mapFooter:SetPrompts(prompts, width) + 7
+    local height = mapFooter:SetPrompts(prompts, width, layout) + 7
     if not room or room >= height + 6 then
         mapFooter:SetScale(1)
         hint:SetHeight(height)
@@ -1770,10 +1770,10 @@ local function SetMapPrompts(prompts)
             hint:SetPoint("TOPRIGHT", map, "BOTTOMRIGHT", 0, -6)
         end
     else
-        -- Keep the same grid at the canvas edge, clear of the quest list and corner buttons.
+        -- Keep the same layout at the canvas edge, clear of the quest list and corner buttons.
         local innerWidth = math.max(1, edge - 2 * coordinateInset)
         local layoutWidth = math.max(innerWidth, math.min(540, width))
-        if layoutWidth ~= width then height = mapFooter:SetPrompts(prompts, layoutWidth) + 7 end
+        if layoutWidth ~= width then height = mapFooter:SetPrompts(prompts, layoutWidth, layout) + 7 end
         local fit = math.min(1, innerWidth / layoutWidth, availableHeight / height)
         mapFooter:SetScale(fit)
         hint:SetSize(layoutWidth * fit, height * fit)
@@ -1806,7 +1806,7 @@ local function UpdatePanHints(view)
         {questFocusKey, "X", QuestFocusLabel(focused), reserve = "Unfocus", disabled = focused == nil},
         {panCenterKey, "Y", "Center pin", disabled = not hasTarget},
         {mapBackKey, "B", "Back"},
-    })
+    }, "pan")
 end
 
 local function AddCursorPrompt(prompts, setting, defaultKey, fallback, label)
@@ -2006,7 +2006,7 @@ local function UpdateHint()
     end
     local show = #prompts > 0
     mapFooter:SetShown(show)
-    if show then SetMapPrompts(prompts) end
+    if show then SetMapPrompts(prompts, "compact") end
     hint:SetShown(not not show)
 end
 
@@ -2037,7 +2037,7 @@ map:HookScript("OnUpdate", function(_, elapsed)
             if islandNotice:IsShown() then
                 LayoutIslandNotice()
             elseif hint.prompts then
-                SetMapPrompts(hint.prompts)
+                SetMapPrompts(hint.prompts, hint.promptLayout)
             end
         end
     end

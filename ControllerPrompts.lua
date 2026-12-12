@@ -260,6 +260,17 @@ local function HidePrompt(slot)
     slot.label:Hide()
 end
 
+local function PreparePrompt(slots, key, prompt, footer, activate)
+    local slot = slots[key]
+    if not slot then
+        slot = CreatePromptSlot(footer, activate)
+        slots[key] = slot
+    end
+    slot.glyph:SetText(PromptGlyph(prompt[1], prompt[2]))
+    slot.label:SetText(prompt[3])
+    return slot
+end
+
 local function ShowPrompt(slot, prompt, footer, x, y, width, height, labelOffset)
     if slot.button then
         slot.key = not prompt.disabled and prompt[1] or nil
@@ -286,6 +297,44 @@ local function ShowPrompt(slot, prompt, footer, x, y, width, height, labelOffset
     slot.label:Show()
 end
 
+-- While browsing the map, center just the available shortcuts in the same
+-- order as the pan grid. Wrap between complete shortcuts on narrow maps.
+local function LayoutMapShortcuts(footer, slots, cells, width)
+    local lines, line = {}
+    for _, row in ipairs(mapGrid) do
+        for _, key in ipairs(row) do
+            local prompt = cells[key]
+            if prompt and not prompt.hidden then
+                local slot = PreparePrompt(slots, key, prompt, footer)
+                local icon = math.min(math.max(glyphSize, math.ceil(slot.glyph:GetUnboundedStringWidth())), width / 2)
+                local offset = icon + glyphGap
+                local label = math.min(math.ceil(slot.label:GetUnboundedStringWidth()) + 1, math.max(1, width - offset))
+                slot.glyph:SetWidth(icon)
+                slot.label:SetWidth(label)
+                local size = offset + label
+                if not line or line.width + gap + size > width then
+                    line = {width = 0, height = minRowHeight}
+                    lines[#lines + 1] = line
+                end
+                line[#line + 1] = {slot = slot, prompt = prompt, width = size, offset = offset}
+                line.width = line.width + size + (#line > 1 and gap or 0)
+                local height = math.max(slot.glyph:GetStringHeight(), slot.label:GetStringHeight())
+                line.height = math.max(line.height, math.ceil(height) + 6)
+            end
+        end
+    end
+    local y = 0
+    for _, row in ipairs(lines) do
+        local x = (width - row.width) / 2
+        for _, item in ipairs(row) do
+            ShowPrompt(item.slot, item.prompt, footer, x, y, item.width, row.height, item.offset)
+            x = x + item.width + gap
+        end
+        y = y + row.height
+    end
+    return y
+end
+
 -- Prompts are {button, fallback, label}. Disabled controls stay dimmed, hidden
 -- controls reserve their label height, and reserve can list alternate labels.
 local function CreatePromptFooter(parent, grid, inset, divider, activate)
@@ -303,9 +352,29 @@ local function CreatePromptFooter(parent, grid, inset, divider, activate)
     measure:SetWordWrap(true)
     measure:Hide()
 
-    function footer:SetPrompts(prompts, mapWidth)
+    function footer:SetPrompts(prompts, mapWidth, layout)
         local parentWidth = grid == mapGrid and mapWidth or addon.QuestPanelWidth
         local width = math.max(1, parentWidth - 2 * inset)
+        local cells = {}
+        for _, prompt in ipairs(prompts) do
+            local key = prompt.slot or directionSlots[prompt[1]] or prompt[1]
+            cells[key] = prompt
+        end
+        local rows = grid
+        if grid == journalGrid and (not cells.PAD3 or cells.PAD3.hidden) and (not cells.PAD4 or cells.PAD4.hidden) then
+            rows = menuGrid
+            cells.PAD3, cells.PAD4 = nil, nil
+        end
+        local compact = grid == mapGrid and layout == "compact"
+        for key, slot in pairs(slots) do
+            if not cells[key] or (compact and cells[key].hidden) then HidePrompt(slot) end
+        end
+        if compact then
+            local height = LayoutMapShortcuts(self, slots, cells, width)
+            self:SetHeight(math.max(1, height))
+            return height + bottomPadding
+        end
+
         local columns = #grid[1]
         local columnWidth = math.max(1, math.floor((width - (columns - 1) * gap) / columns))
         if grid.maxColumnWidth then columnWidth = math.min(columnWidth, grid.maxColumnWidth) end
@@ -315,36 +384,16 @@ local function CreatePromptFooter(parent, grid, inset, divider, activate)
         local labelWidth = math.max(1, columnWidth - labelOffset)
         measure:SetWidth(labelWidth)
 
-        local cells = {}
-        for _, prompt in ipairs(prompts) do
-            local key = prompt.slot or directionSlots[prompt[1]] or prompt[1]
-            cells[key] = prompt
-        end
-
-        local rows = grid
-        if grid == journalGrid and (not cells.PAD3 or cells.PAD3.hidden) and (not cells.PAD4 or cells.PAD4.hidden) then
-            rows = menuGrid
-            cells.PAD3, cells.PAD4 = nil, nil
-        end
-        for key, slot in pairs(slots) do
-            if not cells[key] then HidePrompt(slot) end
-        end
-
         local y = 0
         for _, row in ipairs(rows) do
             local height = row.minHeight or minRowHeight
             local occupied = grid == mapGrid
             for _, key in ipairs(row) do
-                local prompt, slot = cells[key], slots[key]
+                local prompt = cells[key]
                 if prompt then
-                    if not slot then
-                        slot = CreatePromptSlot(footer, activate)
-                        slots[key] = slot
-                    end
+                    local slot = PreparePrompt(slots, key, prompt, footer, activate)
                     slot.glyph:SetWidth(iconWidth)
-                    slot.glyph:SetText(PromptGlyph(prompt[1], prompt[2]))
                     slot.label:SetWidth(labelWidth)
-                    slot.label:SetText(prompt[3])
                     local textHeight = math.max(slot.label:GetStringHeight(), slot.glyph:GetStringHeight(),
                         ReservedHeight(measure, prompt.reserve))
                     height = math.max(height, math.ceil(textHeight) + 6)
