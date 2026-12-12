@@ -1993,7 +1993,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         end
     elseif self.chain and self.chain.accessIndex then
         local _, areas = addon.GetDungeonCatalogue()
-        for _, item in ipairs(addon.dungeonAccessItems) do
+        for _, item in ipairs(self.chain.accessIndex) do
             AddAccessItem(item, nil, item.areas and areas[item.areas[1]] or item.raid)
         end
     elseif self.chain and self.chain.sourceGuide then
@@ -2616,14 +2616,22 @@ function card:OpenDungeonBosses()
     self:LoadQuest(nil, dungeon.name .. " · Bosses", {lootDungeon = dungeon, focus = "boss:1", scroll = 0})
 end
 
+local function AccessQuestID(item)
+    return item.quest or item[UnitFactionGroup("player")]
+end
+
 function addon.GetAccessIndexView()
+    local items = {}
+    for _, item in ipairs(addon.dungeonAccessItems) do
+        if item.raid or AccessQuestID(item) then items[#items + 1] = item end
+    end
     local name = "Keys & Attunements"
-    return {name = name, chain = {name = name, area = "quest", accessIndex = true},
-        focus = "access:" .. addon.dungeonAccessItems[1].item, scroll = 0}
+    return {name = name, chain = {name = name, area = "quest", accessIndex = items},
+        focus = items[1] and "access:" .. items[1].item, scroll = 0}
 end
 
 local function GetAccessItemView(item, area)
-    local quest = item.quest or item[UnitFactionGroup("player")]
+    local quest = AccessQuestID(item)
     local route = item.raid and addon.GetRaidAttunement() or quest and addon.GetAccessQuestRoute(quest)
     if route then
         local _, _, groups = addon.GetDungeonChainSteps(route)
