@@ -801,7 +801,8 @@ local function AddReputationProgress(rowOffset, progress)
     block:Show()
     local height = math.max(29, 7 + block.faction:GetStringHeight() + block.standing:GetStringHeight())
     block:SetHeight(height)
-    return rowOffset + height + 5
+    local bottom = rowOffset + height
+    return bottom + 5, bottom
 end
 
 local defaultRows, trackedChainRows = {}, {}
@@ -1627,7 +1628,8 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     if reward or quest then focusRows[#focusRows + 1] = row end
     -- Round height and spacing separately so consecutive cards have the same edges at fractional UI scales.
     local gap = section and (reading and 5 or 7) or prerequisite and 1 or reading and 4 or 5
-    return rowOffset + rowHeight + SnapRowSize(gap, scale, 1)
+    local bottom = rowOffset + rowHeight
+    return bottom + SnapRowSize(gap, scale, 1), bottom
 end
 
 local function BossSummary(boss)
@@ -2113,7 +2115,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
     local keepVisible = not resetScroll and focused and (focused.reward or focused.quest)
         and (restoredPosition ~= nil
             or (focused.y >= position and focused.y + focused:GetHeight() <= position + scroll:GetHeight()))
-    local rowOffset, index = 0, 0
+    local rowOffset, index, lastBottom = 0, 0
     local expandedHeader, lastExpandedStep
     local settings = QuestieControllerDetailsSettings
     local hideCompleted = self.dungeon and type(settings) == "table" and settings.hideCompletedDungeonQuests == true
@@ -2130,7 +2132,8 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         end
         if reward then self.itemCount = self.itemCount + 1 end
         index = index + 1
-        rowOffset = AddRow(index, rowOffset, text, style, icon, key, reward, nextQuest, description, badges, stepColumns)
+        rowOffset, lastBottom = AddRow(index, rowOffset, text, style, icon, key, reward, nextQuest,
+            description, badges, stepColumns)
         return rows[index]
     end
     local function AddAccessItem(item, area, levelRange)
@@ -2330,11 +2333,14 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         end
     else
         AddQuestDetailRows(self, id, Add, function(reputation)
-            rowOffset = AddReputationProgress(rowOffset, reputation)
+            rowOffset, lastBottom = AddReputationProgress(rowOffset, reputation)
         end)
     end
     for i = index + 1, #rows do rows[i]:Hide() end
-    content:SetHeight(math.max(1, rowOffset))
+    -- Keep the final gap when sizing the panel, but stop scrolling at the last quest row.
+    local contentHeight = reading and lastBottom or rowOffset
+    self.bottomPadding = rowOffset - contentHeight
+    content:SetHeight(math.max(1, contentHeight))
     local selected
     for i, row in ipairs(focusRows) do
         if row.key == self.focusKey then
@@ -2358,7 +2364,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
                         following:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -following.y)
                     end
                 end
-                content:SetHeight(rowOffset + self.itemExtra)
+                content:SetHeight(contentHeight + self.itemExtra)
                 revealSelection = true
             end
             break
@@ -2444,7 +2450,6 @@ function card:UpdateKeyHint()
             detailBottom = bottom
             local refreshing = self.refreshing
             self.refreshing = true
-            scroll:SetPoint("BOTTOMRIGHT", -33, detailBottom)
             self:FitToContent()
             scroll:UpdateScrollChildRect()
             local nowScrollable = scroll:GetVerticalScrollRange() > 0
@@ -2775,7 +2780,8 @@ function card:FitToContent()
     end
     self.contentTop = top
     scroll:SetPoint("TOPLEFT", 20, -top)
-    local desired = content:GetHeight() + top + detailBottom + 4
+    local required = content:GetHeight() + top + detailBottom
+    local desired = required + (self.bottomPadding or 0) + 4
     if self.itemExtra then
         -- A long list can still scroll, but the selected item always fits as a unit.
         cap = math.max(dungeonOverviewHeight, self.focused:GetHeight() + top + detailBottom + 6)
@@ -2784,6 +2790,14 @@ function card:FitToContent()
         desired = math.max(journalMinHeight, desired)
     end
     self:FitToHeight(math.min(cap, desired), top)
+    -- The footer divider sits six units below the viewport. For a near fit,
+    -- use four of those units so the last row stays fully visible without scrolling.
+    local bottom = detailBottom
+    if self:IsQuestPage() then
+        local overflow = required - self:GetHeight()
+        if overflow >= 0 and overflow <= 4 then bottom = bottom - 4 end
+    end
+    scroll:SetPoint("BOTTOMRIGHT", -33, bottom)
 end
 
 function card:Open(id, name, preview, alignLeft, hint, state, movePreview, anchorToPreview)
