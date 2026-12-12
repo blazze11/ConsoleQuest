@@ -896,11 +896,6 @@ function addon.GetQuestieFocusState(id)
     return focused
 end
 
-local function GetTrackedFocusId()
-    local id = GetDisplayedFocusId()
-    if type(id) == "number" and addon.IsControllerQuestTracked(id) and trackerData.ContainsQuest(id) then return id end
-end
-
 function addon.IsControllerQuestTracked(id)
     return field:IsWatched(id)
 end
@@ -922,7 +917,6 @@ local function RefreshLegend(entry)
     else
         Add("PADDLEFT", "←", journalTitles.questLog)
     end
-    if GetTrackedFocusId() then Add("PADRTRIGGER", "RT", "Jump to focus") end
 
     if entry and entry.expandable then
         Add("PADLSHOULDER", "LB", entry.isCollapsed and "Expand" or "Collapse")
@@ -956,7 +950,7 @@ local function RefreshLegend(entry)
         Add("PAD4", "Y", "Hide")
     end
     Add("PAD2", "B", panel.returnToMenu and "Back" or "Close")
-    controlsFooter:SetPrompts(prompts, panelWidth)
+    controlsFooter:SetPrompts(prompts, panelWidth, 2)
 end
 
 local function IsOnLeft(frame)
@@ -1493,13 +1487,6 @@ local function RefreshAfterLayout()
     addon.QueueChainTrackerRefresh()
     field:QueueRefresh()
     QueueControlsRefresh()
-end
-
-local function JumpToFocusedQuest()
-    local id = GetTrackedFocusId()
-    if not id then return end
-    field:RevealQuest(id)
-    Refresh(id)
 end
 
 local function OnQuestFocusChanged()
@@ -2628,8 +2615,6 @@ local function HandleTrackerButton(button)
         OpenQuestLog(entry and entry.id)
     elseif button == "PADRSHOULDER" then
         if HasDungeonRunActions(entry) then OpenDungeonRunMenu(entry) else OpenQuestActions(entry) end
-    elseif button == "PADRTRIGGER" then
-        JumpToFocusedQuest()
     elseif button == "PADLSHOULDER" then
         ChangeExpansion(entries[index])
     elseif button == "PAD1" then

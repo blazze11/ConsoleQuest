@@ -1016,13 +1016,6 @@ function field:ToggleCompleted(entry)
     if self.OnExpansionChanged then self.OnExpansionChanged(entry.key) end
 end
 
-function field:RevealQuest(id)
-    collapsed["field:all"], collapsed["field:quests"] = nil, nil
-    local quest = trackerData.GetQuest(id)
-    if quest then collapsed["field:zone:" .. QuestZone(quest)] = nil end
-    self:Refresh()
-end
-
 function field:RevealChain(chain)
     local section = addon.IsAttunementChain(chain) and "field:attunements" or "field:chains"
     collapsed["field:all"] = false
