@@ -1270,12 +1270,14 @@ local function LayoutReputationRewards(row, rewards, width, inset, top)
     return top - 3
 end
 
-local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, description, badges, stepColumns)
+local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, description, badges, stepColumns, listContent)
     local trackedChain = rows == trackedChainRows
+    local parent = listContent or content
+    local rowWidth = listContent and listContent:GetWidth() or detailContentWidth
     local row = rows[index]
     if not row then
-        row = addon.CreateFrame("Button", "QuestDetailsRow", content)
-        row:SetWidth(detailContentWidth)
+        row = addon.CreateFrame("Button", "QuestDetailsRow", parent)
+        row:SetWidth(rowWidth)
         row.text = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
         row.text:SetJustifyH("LEFT")
         row.text:SetJustifyV("TOP")
@@ -1312,9 +1314,14 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
             HideReward()
         end)
         rows[index] = row
+    elseif row:GetParent() ~= parent then
+        row:ClearAllPoints()
+        row:SetParent(parent)
+        row:SetWidth(rowWidth)
     end
     local scale = row:GetEffectiveScale()
     rowOffset = SnapRowSize(rowOffset, scale)
+    row.followUpY = listContent and rowOffset
     row.key, row.y, row.style, row.reward, row.quest = key, rowOffset, style, reward, quest
     row:EnableMouse(reward ~= nil or quest ~= nil)
     local prerequisite = style == "prerequisite"
@@ -1334,7 +1341,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     end
     if row.sectionRule then row.sectionRule:SetShown(not not divider) end
     row:ClearAllPoints()
-    row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -rowOffset)
+    row:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -rowOffset)
     row.bg:ClearAllPoints()
     row.bg:SetPoint("TOPLEFT", row, "TOPLEFT", prerequisite and not trackedChain and 18 or 0, 0)
     row.bg:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0)
@@ -1373,7 +1380,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     inset = inset + LayoutStepColumns(row, stepColumns, quest)
     local grouped = quest and quest.grouped
     local questRow = grouped or (style == "quest" and quest and quest.status)
-    local width = detailContentWidth - inset - edgeInset
+    local width = rowWidth - inset - edgeInset
     local reserve = dungeon and (hasArtwork and 62 or 90) or levelRange and 62 or boss and 68 or filterRow and 45 or 0
     if row.badges then row.badges:Hide() end
     local chainLayout = grouped or prerequisite or (badges and card.chain)
@@ -1901,12 +1908,77 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
 
     AddQuestRewardRows(addRow, QuestRewardTotals(id, summary), fixed, choices, self.pending, self.loaded)
 
-    if not preview and #self.followUps > 0 then
-        addRow("Follow-up quests", "heading")
-        for _, nextQuest in ipairs(self.followUps) do
-            addRow(nextQuest.text, "quest", QuestStatusIcon(addon.GetQuestListState(nextQuest.id)),
-                "quest:" .. nextQuest.id, nil, nextQuest)
+    if not preview then return self.followUps end
+end
+
+local followUpList
+local visibleFollowUps = 3
+
+-- Navigation uses page coordinates, while the list scrolls within the page.
+local function PositionFollowUps(offset)
+    local list = followUpList
+    card.followUpOffset = offset
+    for _, row in ipairs(list.rows) do
+        row.y = list.y + row.followUpY - offset
+    end
+end
+
+local function CreateFollowUpList()
+    local list = addon.CreateFrame("Frame", "QuestFollowUps", content)
+    list:SetWidth(detailContentWidth)
+    list.rows = {}
+    list.scroll, list.bar = CreateDetailScroll(list)
+    list.scroll:SetPoint("TOPLEFT")
+    list.scroll:SetPoint("BOTTOMRIGHT", -24, 0)
+    list.content = addon.CreateFrame("Frame", "QuestFollowUpContent", list.scroll)
+    list.content:SetSize(detailContentWidth - 24, 1)
+    list.scroll:SetScrollChild(list.content)
+    list.scroll:HookScript("OnVerticalScroll", function(_, offset)
+        if card.refreshing or not list:IsShown() then return end
+        PositionFollowUps(offset)
+        local focused = card.focused
+        if not (focused and focused.followUpY) then return end
+        -- Wheel and scrollbar movement can scroll the selected quest out of sight.
+        local bottom = offset + list:GetHeight()
+        if focused.followUpY < bottom and focused.followUpY + focused:GetHeight() > offset then return end
+        local target
+        for _, row in ipairs(list.rows) do
+            if row.followUpY >= offset and row.followUpY + row:GetHeight() <= bottom then
+                target = row
+                if focused.followUpY < offset then break end
+            end
         end
+        card:SelectRow(target)
+    end)
+    return list
+end
+
+local function LayoutFollowUps(quests, addRow, start)
+    local list
+    if #quests > visibleFollowUps then
+        followUpList = followUpList or CreateFollowUpList()
+        list = followUpList
+        list.y = start
+        list:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -start)
+        wipe(list.rows)
+    end
+    for i, quest in ipairs(quests) do
+        local row = addRow(quest.text, "quest", QuestStatusIcon(addon.GetQuestListState(quest.id)),
+            "quest:" .. quest.id, nil, quest, nil, nil, nil, list and list.content)
+        if list then
+            list.rows[i] = row
+            if i == visibleFollowUps then list:SetHeight(row.followUpY + row:GetHeight()) end
+        end
+    end
+    if list then
+        local last = list.rows[#quests]
+        list.content:SetHeight(last.followUpY + last:GetHeight())
+        list:Show()
+        list.scroll:UpdateScrollChildRect()
+        if list.bar then list.bar:Show() end
+        list.scroll:SetVerticalScroll(math.min(card.followUpOffset or 0, list.scroll:GetVerticalScrollRange()))
+        PositionFollowUps(list.scroll:GetVerticalScroll())
+        return start + list:GetHeight() + 4
     end
 end
 
@@ -1933,13 +2005,14 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
     scroll:Show()
     zone:SetMaxLines(1)
     if reputationBlock then reputationBlock:Hide() end
+    if followUpList then followUpList:Hide() end
     local position = resetScroll and 0 or restoredPosition or scroll:GetVerticalScroll()
     local focused = self.focused
     local oldRewardHeight = self.boss and focused and focused.key == self.expandedLootKey and focused:GetHeight()
     local keepVisible = not resetScroll and focused and (focused.reward or focused.quest)
         and (restoredPosition ~= nil
             or (focused.y >= position and focused.y + focused:GetHeight() <= position + scroll:GetHeight()))
-    local rowOffset, index = 0, 0
+    local rowOffset, index, listOffset = 0, 0, 0
     local expandedHeader, lastExpandedStep
     local settings = QuestieControllerDetailsSettings
     local hideCompleted = self.dungeon and type(settings) == "table" and settings.hideCompletedDungeonQuests == true
@@ -1947,12 +2020,14 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
     self.dungeonTracking = summaryDungeon and addon.GetDungeonTrackingInfo and addon.GetDungeonTrackingInfo(summaryDungeon)
     local reading = self:IsQuestPage()
     wipe(focusRows)
-    local function Add(text, style, icon, key, reward, nextQuest, description, badges, stepColumns)
+    local function Add(text, style, icon, key, reward, nextQuest, description, badges, stepColumns, listContent)
         if (style == "heading" or style == "rewardHeading") and index > 0 then
             rowOffset = rowOffset + (reading and 8 or sectionGap)
         end
         index = index + 1
-        rowOffset = AddRow(index, rowOffset, text, style, icon, key, reward, nextQuest, description, badges, stepColumns)
+        local bottom = AddRow(index, listContent and listOffset or rowOffset, text, style, icon, key, reward,
+            nextQuest, description, badges, stepColumns, listContent)
+        if listContent then listOffset = bottom else rowOffset = bottom end
         return rows[index]
     end
     local function AddAccessItem(item, area, levelRange)
@@ -2151,9 +2226,13 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             Add(hasQuests and "All dungeon quests turned in." or "No quests listed for your character")
         end
     else
-        AddQuestDetailRows(self, id, Add, function(reputation)
+        local followUps = AddQuestDetailRows(self, id, Add, function(reputation)
             rowOffset = AddReputationProgress(rowOffset, reputation)
         end)
+        if followUps and #followUps > 0 then
+            Add("Follow-up quests", "heading")
+            rowOffset = LayoutFollowUps(followUps, Add, rowOffset) or rowOffset
+        end
     end
     for i = index + 1, #rows do rows[i]:Hide() end
     content:SetHeight(math.max(1, rowOffset))
@@ -2192,7 +2271,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
     end
     self:SelectRow(selected)
     local rewardGrew = oldRewardHeight and selected == focused and selected:GetHeight() > oldRewardHeight
-    if selected and (keepVisible or revealSelection or rewardGrew or resetScroll and self.boss) then
+    if selected and (keepVisible or revealSelection or rewardGrew or resetScroll and (self.boss or selected.followUpY)) then
         local lastStep = revealSelection and selected == expandedHeader and lastExpandedStep
         self:ScrollToRow(selected, lastStep, self.boss and revealSelection and not resetScroll)
     end
@@ -2361,6 +2440,16 @@ function card:ScrollBy(step)
 end
 
 function card:ScrollToRow(row, lastRow, smooth)
+    if row.followUpY then
+        local frame = followUpList.scroll
+        local offset = frame:GetVerticalScroll()
+        local bottom = row.followUpY + row:GetHeight()
+        local target = math.min(row.followUpY, math.max(offset, bottom - frame:GetHeight()))
+        if target ~= offset then
+            frame:SetVerticalScroll(target)
+            PositionFollowUps(frame:GetVerticalScroll())
+        end
+    end
     local top, height = scroll:GetVerticalScroll(), scroll:GetHeight()
     if row.quest and row.quest.zoneHeading then
         lastRow, row = row, row.quest.zoneHeading
@@ -2393,7 +2482,9 @@ local function SelectionTarget(current, step)
     if step < 0 then first, last = last, first end
     for i = first, last, step do
         local row = focusRows[i]
-        if (step > 0 and row.y + row:GetHeight() > top) or (step < 0 and row.y < bottom) then
+        local inList = not row.followUpY or (row.y + row:GetHeight() > followUpList.y
+            and row.y < followUpList.y + followUpList:GetHeight())
+        if inList and ((step > 0 and row.y + row:GetHeight() > top) or (step < 0 and row.y < bottom)) then
             return row
         end
     end
@@ -2441,7 +2532,8 @@ function card:BrowseVertically(step)
     local target = SelectionTarget(self.focused, step)
     local top = scroll:GetVerticalScroll()
     -- Focus a visible action. Otherwise, keep reading toward the next action.
-    if target and target.y < top + scroll:GetHeight() and target.y + target:GetHeight() > top then
+    local withinList = target and target.followUpY and self.focused and self.focused.followUpY
+    if target and (withinList or (target.y < top + scroll:GetHeight() and target.y + target:GetHeight() > top)) then
         self:SelectRow(target, true)
         return false
     end
@@ -2504,6 +2596,7 @@ function card:LoadQuest(id, name, previous)
     self.showQuestText = previous and previous.showQuestText
     if not previous then self.showQuestText = not self:GetQuestChain() end
     self.focusKey = previous and previous.focus
+    self.followUpOffset = previous and previous.followUpOffset
     self.pending = false
     if not (self.chain or self.dungeons or self.lootDungeon or self.trackShelf or self.questList or self.dungeonFilterMenu) then
         self.followUps = addon.GetFollowUps(id)
@@ -2645,7 +2738,8 @@ local function CaptureNavigation(self)
     return {
         id = self.questId, name = self.questName, dungeons = self.dungeons,
         filterDungeonList = self.filterDungeonList, dungeonFilterMenu = self.dungeonFilterMenu,
-        focus = self.focusKey, scroll = scroll:GetVerticalScroll(), showQuestText = self.showQuestText, chain = self.chain,
+        focus = self.focusKey, scroll = scroll:GetVerticalScroll(), followUpOffset = self.followUpOffset,
+        showQuestText = self.showQuestText, chain = self.chain,
         expandedQuest = self.expandedQuest, dungeon = self.dungeon, chainRoot = chainRoot,
         lootDungeon = self.lootDungeon, boss = self.boss, bossIndex = self.bossIndex, expandedLootKey = self.expandedLootKey,
         trackShelf = self.trackShelf, questRoute = self.questRoute, questChainRoot = self.questChainRoot,
