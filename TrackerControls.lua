@@ -290,13 +290,18 @@ if nameplateText then
     AddTextChoice("Countdown text size", "timerSize", "Adjust")
 end
 
+local function ToggleTrackerPartyTooltips(settings)
+    settings.showTrackerPartyTooltips = not GetSettingValue("showTrackerPartyTooltips")
+    if not settings.showTrackerPartyTooltips then field:HidePartyTooltip() end
+end
+
 local categories = {
     {title = "Tracker", reset = "resettracker", icon = "journal", choices = {
         {"Sort quests by", icon = "tools", action = "Next sort", value = function() return TrackerSort() end,
             adjust = function(direction) TrackerSort(direction) end},
         {"Auto-focus on quest progress", "autofocus", "autoFocusOnProgress", icon = "focus"},
         {"Auto-collapse completed quests", "autocollapse", "autoCollapseCompletedQuests", icon = "journal"},
-        {"Show party progress tooltips", "partytooltips", "showTrackerPartyTooltips", icon = "note"},
+        {"Show party progress tooltips", ToggleTrackerPartyTooltips, "showTrackerPartyTooltips", icon = "note"},
         FieldSettingChoice("In combat", "combatMode", "Combat"),
         minimizeChoice,
     }},
@@ -3108,17 +3113,21 @@ local categoryResets = {
 }
 
 ApplyTrackerSetting = function(command, report)
+    -- Menu-only actions use callbacks so they cannot be invoked through /cq.
+    local menuAction = type(command) == "function" and command
     local xpOption = xpCommands[command]
     local resetCategory = categoryResets[command]
-    if not xpOption and not resetCategory and command ~= "autofocus" and command ~= "autocollapse"
-        and command ~= "partytooltips" and command ~= "autodungeon" and command ~= "hidecompleted"
+    if not menuAction and not xpOption and not resetCategory and command ~= "autofocus" and command ~= "autocollapse"
+        and command ~= "autodungeon" and command ~= "hidecompleted"
         and command ~= "trackdungeon" and command ~= "runtracker" and command ~= "skipobjectives" and command ~= "objectplates"
         and command ~= "resume" and command ~= "reset"
         and command ~= "trackerbackground" and command ~= "trackerborder" and command ~= "trackerlock" then return end
     if InCombatLockdown() then return true end
     local settings = GetJournalSettings()
     local message
-    if resetCategory then
+    if menuAction then
+        menuAction(settings)
+    elseif resetCategory then
         resetCategory(settings)
         message = "Category settings reset."
     elseif xpOption then
@@ -3151,10 +3160,6 @@ ApplyTrackerSetting = function(command, report)
         settings.autoCollapseCompletedQuests = not GetSettingValue("autoCollapseCompletedQuests")
         field:QueueRefresh()
         message = "Auto-collapse completed quests " .. (settings.autoCollapseCompletedQuests and "enabled." or "disabled.")
-    elseif command == "partytooltips" then
-        settings.showTrackerPartyTooltips = not GetSettingValue("showTrackerPartyTooltips")
-        if not settings.showTrackerPartyTooltips then field:HidePartyTooltip() end
-        message = "Party progress tooltips " .. (settings.showTrackerPartyTooltips and "enabled." or "disabled.")
     elseif command == "autodungeon" then
         settings.autoSelectDungeon = not GetSettingValue("autoSelectDungeon")
         if details:IsShown() and details.dungeons then
@@ -3203,7 +3208,7 @@ ApplyTrackerSetting = function(command, report)
     end
     local menu = GetActiveMenu()
     if menu and not (xpOption and menu == mainMenu) then menu:UpdateValues() end
-    if report or command == "reset" then print("Console Quest: " .. message) end
+    if message and (report or command == "reset") then print("Console Quest: " .. message) end
     return true
 end
 
