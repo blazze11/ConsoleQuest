@@ -27,6 +27,7 @@ Under **Key Bindings → Console Quest**, bind **Open Field Journal** to open th
 | A | Open the selected quest’s details. |
 | X | Focus or unfocus an eligible quest. Focusing a hidden quest also shows it in the tracker. |
 | Y | Show or hide the quest in the tracker. |
+| LB | Share the selected quest with your group when eligible. |
 | RB | Open actions for the selected quest. |
 | B | Go back. |
 
