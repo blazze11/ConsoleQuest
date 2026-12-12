@@ -8,6 +8,7 @@ local trackerData = QuestieLoader:ImportModule("TrackerData")
 local weeklyQuests = addon.foreverDungeonWeeklies or {}
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
 local xpData = QuestieLoader:ImportModule("QuestXP")
+local questReputation = QuestieLoader:ImportModule("QuestieReputation")
 local compat = QuestieLoader:ImportModule("QuestieCompat")
 local questLog = C_QuestLog or {}
 local rewardDataAvailable = HaveQuestRewardData or HaveQuestData or questLog.HaveQuestData
@@ -1668,8 +1669,28 @@ local function UpdateQuestLogSummary(rowCount, readyCount)
     questLogSummary:SetText(total .. (count == 1 and " quest" or " quests") .. "  ·  " .. ready)
 end
 
-local function AddQuestRewardRows(addRow, summary, fixed, choices, pending, loaded)
-    local totals = #summary > 0 and table.concat(summary, "  ·  ") or nil
+local function QuestRewardTotals(id, summary)
+    local lines = {}
+    if #summary > 0 then lines[1] = table.concat(summary, "  ·  ") end
+    -- Questie applies the character's reputation bonuses when they are available.
+    local rewards = ReadAPIResult(questReputation.GetReputationReward, id)
+        or ReadAPIResult(questDB.QueryQuestSingle, id, "reputationReward")
+    for _, pair in ipairs(rewards or {}) do
+        local factionId, amount = pair[1], pair[2]
+        if type(factionId) == "number" and type(amount) == "number" and amount ~= 0 then
+            local name = ReadAPIResult(questReputation.GetFactionName, factionId)
+                or ReadAPIResult(compat.GetFactionInfoByID, factionId) or ("Faction #" .. factionId)
+            local sign = amount > 0 and "+" or "-"
+            -- Keep fractional rewards while removing floating-point noise from bonuses.
+            local points = math.floor(math.abs(amount) * 1000 + 0.5) / 1000
+            if BreakUpLargeNumbers and points % 1 == 0 then points = BreakUpLargeNumbers(points) end
+            lines[#lines + 1] = name .. "  " .. sign .. points .. " rep"
+        end
+    end
+    if #lines > 0 then return table.concat(lines, "\n") end
+end
+
+local function AddQuestRewardRows(addRow, totals, fixed, choices, pending, loaded)
     addRow("Rewards", totals and "rewardHeading" or "heading", nil, nil, nil, nil, totals)
     for rewardIndex, item in ipairs(fixed) do
         addRow(item.name, "item", item.icon, "reward:" .. rewardIndex, item.slot and item or nil)
@@ -1682,8 +1703,8 @@ local function AddQuestRewardRows(addRow, summary, fixed, choices, pending, load
     end
     if pending then
         addRow("Loading rewards…")
-    elseif #fixed == 0 and #choices == 0 and #summary == 0 then
-        addRow(loaded and "No XP, coin, or item rewards reported" or "Reward data unavailable")
+    elseif #fixed == 0 and #choices == 0 and not totals then
+        addRow(loaded and "No rewards reported" or "Reward data unavailable")
     elseif not loaded and #fixed == 0 and #choices == 0 then
         addRow("Item reward data unavailable")
     end
@@ -1806,7 +1827,7 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
         end
     end
 
-    AddQuestRewardRows(addRow, summary, fixed, choices, self.pending, self.loaded)
+    AddQuestRewardRows(addRow, QuestRewardTotals(id, summary), fixed, choices, self.pending, self.loaded)
 
     if not preview and #self.followUps > 0 then
         addRow("Follow-up quests", "heading")
