@@ -626,18 +626,20 @@ function card:UpdatePosition()
     local settings = QuestieControllerDetailsSettings
     local position = not self.anchorToPreview and not self.movePreview
         and type(settings) == "table" and settings[WindowPositionKey(self)]
+    -- Grow upward from the collapsed window until the top reaches the screen edge.
+    local growth = self.itemGrowth or 0
     self:ClearAllPoints()
     if type(position) == "table" and type(position.x) == "number" and type(position.y) == "number"
         and position.x >= 0 and position.x <= 1 and position.y >= 0 and position.y <= 1 then
         self:SetPoint("TOPLEFT", UIParent, "TOPLEFT",
-            position.x * UIParent:GetWidth(), -position.y * UIParent:GetHeight())
+            position.x * UIParent:GetWidth(), math.min(0, growth - position.y * UIParent:GetHeight()))
     else
         local top, screenTop = self.preview:GetTop(), UIParent:GetTop()
         local offset = 0
         if top and screenTop then
             local inset = (screenTop * UIParent:GetEffectiveScale() - top * self.preview:GetEffectiveScale())
                 / self:GetEffectiveScale()
-            offset = inset - addon.GetJournalTopInset(self, inset)
+            offset = inset - addon.GetJournalTopInset(self, inset - growth)
         end
         self:SetPoint("TOPLEFT", self.preview, "TOPLEFT", 0, offset)
     end
@@ -655,7 +657,7 @@ local function FinishWindowDrag(self)
     local scale = self:GetEffectiveScale() / UIParent:GetEffectiveScale()
     local position = {
         x = math.max(0, math.min(1, (left * scale - rootLeft) / width)),
-        y = math.max(0, math.min(1, (rootTop - top * scale) / height)),
+        y = math.max(0, math.min(1, (rootTop - (top - (self.itemGrowth or 0)) * scale) / height)),
     }
     if self.movePreview then
         self.movePreview(position)
@@ -1295,12 +1297,22 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         addon.EnableJournalBack(row)
         row:SetScript("OnClick", function(self)
             if not InCombatLockdown() and (self.reward or self.quest) then
-                card:SelectRow(self)
-                card:Activate()
+                if self.key == card.expandedLootKey and self.canCompare and IsShiftKeyDown() then
+                    card:ToggleRewardComparison()
+                else
+                    card:SelectRow(self)
+                    card:Activate()
+                end
             end
         end)
+        row:SetScript("OnMouseWheel", function(self, delta)
+            if not InCombatLockdown() and self.key == card.expandedLootKey then
+                card:BrowseItem(delta > 0 and -1 or 1)
+            end
+        end)
+        row:EnableMouseWheel(false)
         addon.HookJournalRowHover(row, function(self)
-            if card.refreshing or not (self.reward or self.quest) then return end
+            if card.refreshing or card.expandedLootKey or not (self.reward or self.quest) then return end
             local key = self.key
             if self ~= card.focused then card:SelectRow(self) end
             if card.boss then return end
@@ -1319,6 +1331,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     rowOffset = SnapRowSize(rowOffset, scale)
     row.key, row.y, row.style, row.reward, row.quest = key, rowOffset, style, reward, quest
     row:EnableMouse(reward ~= nil or quest ~= nil)
+    row.text:Show()
     local prerequisite = style == "prerequisite"
     local tile = style == "item" or style == "quest" or prerequisite
     local reading = card:IsQuestPage()
@@ -1889,29 +1902,11 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     end
 end
 
--- Keep the selector and controller hints at normal scale even for a large set.
-local function CreateItemView()
-    local view = addon.CreateFrame("Button", "QuestItemView", card)
-    view:SetAllPoints(scroll)
+-- The expanded content lives in the selected row, inside its normal gold selector.
+-- Reuse one body so two items can never be expanded together.
+local function CreateItemBody()
     local padding = 9
-    local bounds = view:CreateTexture(nil, "BACKGROUND")
-    bounds:SetPoint("TOPLEFT")
-    bounds:SetWidth(detailContentWidth)
-    addon.CreateJournalSelection(view, bounds)
-    if not view.usesJournalCard then bounds:SetColorTexture(0.23, 0.16, 0.08, 0.55) end
-    addon.SetJournalSelected(view, true)
-    view:EnableMouseWheel(true)
-    addon.EnableJournalBack(view)
-    view:SetScript("OnClick", function()
-        if InCombatLockdown() then return end
-        if IsShiftKeyDown() then card:ToggleRewardComparison() else card:Activate() end
-    end)
-    view:SetScript("OnMouseWheel", function(_, delta)
-        if not InCombatLockdown() then card:BrowseItem(delta > 0 and -1 or 1) end
-    end)
-
-    local body = addon.CreateFrame("Frame", "QuestItemBody", view)
-    body:SetPoint("CENTER", bounds, "CENTER")
+    local body = addon.CreateFrame("Frame", "QuestItemBody", content)
     local icon = body:CreateTexture(nil, "ARTWORK")
     addon.SnapJournalTexture(icon)
     icon:SetSize(32, 32)
@@ -1956,17 +1951,20 @@ local function CreateItemView()
         return math.ceil(label:GetStringHeight())
     end
 
-    function view:Display(row, number, text, room)
+    function body:Display(row, number, text, room)
+        self:ClearAllPoints()
+        self:SetParent(row)
+        self:SetPoint("CENTER")
         room = math.max(1, room - 2 * padding)
         addon.SetJournalIconTexture(icon, row.reward.icon)
         name:SetText(row.text:GetText())
         kind:SetText(row.reward.typeText or "")
-        index:SetText(("%d / %d"):format(number, card.itemCount))
+        index:SetText(card.itemCount > 1 and ("%d / %d"):format(number, card.itemCount) or "")
         local function Layout(scale, compact)
             body:SetScale(scale)
             local width = math.floor((detailContentWidth - 2 * padding) / scale)
             body:SetWidth(width)
-            name:SetWidth(width - 102)
+            name:SetWidth(width - (card.itemCount > 1 and 102 or 40))
             kind:SetWidth(width - 40)
             local header = math.ceil(name:GetStringHeight())
             if row.reward.typeText then header = header + 3 + math.ceil(kind:GetStringHeight()) end
@@ -1990,10 +1988,14 @@ local function CreateItemView()
             height = Layout(scale, true)
             if height * scale > room then body:SetScale(room / height) end
         end
-        bounds:SetHeight(math.ceil(height * body:GetScale()) + 2 * padding)
+        row.text:Hide()
+        row.icon:Hide()
+        row.description:Hide()
+        row:EnableMouseWheel(true)
         self:Show()
+        return math.ceil(height * body:GetScale()) + 2 * padding
     end
-    return view
+    return body
 end
 
 function card:UpdateChainViews()
@@ -2016,8 +2018,12 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         rows = rowPool
     end
     content:Show()
-    if self.itemView then self.itemView:Hide() end
-    scroll:SetShown(not self.expandedLootKey)
+    scroll:Show()
+    if self.itemBody then
+        self.itemBody:GetParent():EnableMouseWheel(false)
+        self.itemBody:Hide()
+    end
+    self.itemExtra, self.itemGrowth = nil, nil
     zone:SetMaxLines(1)
     if reputationBlock then reputationBlock:Hide() end
     local position = restoredPosition or resetScroll and 0 or scroll:GetVerticalScroll()
@@ -2253,19 +2259,28 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
                 local text, canCompare = ItemStats(row.reward, self.questId, self.compareKey == row.key)
                 row.canCompare = canCompare
                 if not canCompare then self.compareKey = nil end
+                -- Measure the collapsed list with its actual header and footer first.
                 self:SelectRow(row)
                 self:FitToContent()
-                self.itemView = self.itemView or CreateItemView()
-                self.itemView:Display(row, i, text, math.max(1, scroll:GetHeight() - 4))
-                self.refreshing = false
-                self:UpdateVisibleArtwork()
-                return
+                local room = self:GetAvailableHeight() - self.contentTop - detailBottom - 6
+                self.itemBody = self.itemBody or CreateItemBody()
+                local height = SnapRowSize(self.itemBody:Display(row, i, text, room), row:GetEffectiveScale())
+                self.itemExtra = height - row:GetHeight()
+                row:SetHeight(height)
+                for j = 1, index do
+                    local following = rows[j]
+                    if following.y > row.y then
+                        following.y = following.y + self.itemExtra
+                        following:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -following.y)
+                    end
+                end
+                content:SetHeight(rowOffset + self.itemExtra)
+                revealSelection = true
             end
             break
         end
     end
-    self.expandedLootKey, self.compareKey = nil, nil
-    scroll:Show()
+    if not self.itemExtra then self.expandedLootKey, self.compareKey = nil, nil end
     self:FitToContent()
     scroll:UpdateScrollChildRect()
     self:SetScroll(position)
@@ -2328,7 +2343,7 @@ function card:UpdateKeyHint()
     bossHeaderPortrait:SetShown(showBoss)
     showBossHeaderBorder(showBoss)
     dungeonSummary:SetShown(not not dungeon)
-    local canScroll = not self.expandedLootKey and scroll:GetVerticalScrollRange() > 0
+    local canScroll = scroll:GetVerticalScrollRange() > 0
     if scrollBar then scrollBar:SetShown(canScroll) end
     local destination = reading and self.hasQuestText and (self.showQuestText and "Hide quest text" or "Quest text")
     if self.hint then
@@ -2348,7 +2363,7 @@ function card:UpdateKeyHint()
             scroll:SetPoint("BOTTOMRIGHT", -33, detailBottom)
             self:FitToContent()
             scroll:UpdateScrollChildRect()
-            local nowScrollable = not self.expandedLootKey and scroll:GetVerticalScrollRange() > 0
+            local nowScrollable = scroll:GetVerticalScrollRange() > 0
             if scrollBar then scrollBar:SetShown(nowScrollable) end
             if reading and nowScrollable ~= canScroll then
                 -- Entering from a shorter footer can make the first page scrollable.
@@ -2596,7 +2611,7 @@ function card:LoadQuest(id, name, previous)
     if previous then
         self.refreshing = true
         self:SetScroll(previous.scroll)
-        if self.focused and not self.expandedLootKey then self:ScrollToRow(self.focused) end
+        if self.focused then self:ScrollToRow(self.focused) end
         self.refreshing = false
         self:UpdateVisibleArtwork()
     end
@@ -2626,6 +2641,9 @@ function card:FitToHeight(desired, top)
     local room = self:GetAvailableHeight()
     local minimum = top + detailBottom + 16
     self:SetHeight(math.min(desired, math.max(minimum, room)))
+    local collapsed = self.itemExtra and math.min(room, dungeonQuestHeight,
+        content:GetHeight() - self.itemExtra + top + detailBottom + 4)
+    self.itemGrowth = collapsed and math.max(0, self:GetHeight() - collapsed)
     self:UpdatePosition()
 end
 
@@ -2687,13 +2705,16 @@ function card:FitToContent()
     elseif self:IsQuestPage() then
         top = 36 + math.ceil(nameText:GetStringHeight()) + math.ceil(zone:GetStringHeight())
     end
+    self.contentTop = top
     scroll:SetPoint("TOPLEFT", 20, -top)
     local desired = content:GetHeight() + top + detailBottom + 4
-    if not self.dungeons and (not (self.dungeon or self.trackShelf) or #focusRows > 0) then
+    if self.itemExtra then
+        -- A long list can still scroll, but the selected item always fits as a unit.
+        cap = math.max(dungeonOverviewHeight, self.focused:GetHeight() + top + detailBottom + 6)
+    elseif not self.boss and not self:IsQuestPage() and not self.dungeons
+        and (not (self.dungeon or self.trackShelf) or #focusRows > 0) then
         desired = math.max(368, desired)
     end
-    -- Keep the footer stationary when a reward opens or switches to comparison.
-    if self.boss or (self:IsQuestPage() and self.itemCount > 0) then desired = cap end
     self:FitToHeight(math.min(cap, desired), top)
 end
 
@@ -3052,6 +3073,7 @@ end
 
 local function ResetQuestDetails(self)
     self.questId, self.request, self.pending = nil, nil, false
+    self.itemExtra, self.itemGrowth = nil, nil
     self.followUpList, self.textReturn = nil, nil
     self.compareKey, self.focused, self.history = nil, nil, nil
     self.chain, self.dungeons, self.expandedQuest = nil, nil, nil

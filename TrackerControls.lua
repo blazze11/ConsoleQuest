@@ -1138,8 +1138,6 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
         end
         Add("PAD1", "A", action or (details.boss and "Expand item" or "Details"), not action,
             {"Expand item", "Collapse item", "Details"})
-        backReserve = {"Back", "Collapse item"}
-        if details.expandedLootKey then back = "Collapse item" end
     end
     if details.boss then
         Add("DIRPADVERTICAL", "↑↓", details.expandedLootKey and "Change item" or "Select", not hasChoices, "Change item")
@@ -1232,7 +1230,7 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
     else
         local mapLabel = QuestMapLabel(details.questId)
         Add("DIRPADVERTICAL", "↑↓", details.expandedLootKey and "Change item" or "Scroll / select",
-            not (canScroll or hasChoices), {"Scroll / select", "Change item"})
+            not (hasChoices or canScroll and not details.expandedLootKey), {"Scroll / select", "Change item"})
         Add("DIRPADHORIZONTAL", "←→", "Jump", details.expandedLootKey ~= nil or not hasChoices)
         AddItemControls()
         Add("PAD3", "X", mapLabel or "Show on map", not mapLabel, {"Show on map", "Show turn-in"})
