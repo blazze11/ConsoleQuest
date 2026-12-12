@@ -613,8 +613,8 @@ local function GetJournalScreenHeight(frame)
     return UIParent:GetHeight() * UIParent:GetEffectiveScale() / frame:GetEffectiveScale()
 end
 
-function addon.GetJournalTopInset(frame, preferredInset, height)
-    local lastInset = GetJournalScreenHeight(frame) - (height or frame:GetHeight()) - journalMargin
+function addon.GetJournalTopInset(frame, preferredInset)
+    local lastInset = GetJournalScreenHeight(frame) - frame:GetHeight() - journalMargin
     return math.max(journalMargin, math.min(preferredInset, lastInset))
 end
 
@@ -622,7 +622,6 @@ local function WindowPositionKey(card)
     return card.dungeonBrowser and "dungeonPanelPosition" or "questPanelPosition"
 end
 
--- Use the same top edge for measuring the content and placing the window.
 local function DetailAnchor(self)
     local settings = QuestieControllerDetailsSettings
     local position = not self.anchorToPreview and not self.movePreview
@@ -642,8 +641,8 @@ end
 function card:UpdatePosition()
     if not self.preview or self.draggingWindow then return end
     local position, inset = DetailAnchor(self)
-    -- Reserve room for the controls even when the current quest is very short.
-    local top = addon.GetJournalTopInset(self, inset, math.max(journalMinHeight, self:GetHeight()))
+    -- Keep the preferred top until the bottom would leave the screen.
+    local top = addon.GetJournalTopInset(self, inset)
     self:ClearAllPoints()
     if position then
         self:SetPoint("TOPLEFT", UIParent, "TOPLEFT",
@@ -2642,9 +2641,8 @@ function card:LoadQuest(id, name, previous)
 end
 
 function card:GetAvailableHeight()
-    local _, inset = DetailAnchor(self)
-    local top = addon.GetJournalTopInset(self, inset, journalMinHeight)
-    return GetJournalScreenHeight(self) - top - journalMargin
+    -- Size against the whole screen before adjusting the window position.
+    return GetJournalScreenHeight(self) - 2 * journalMargin
 end
 
 function card:FitToHeight(desired, top)
