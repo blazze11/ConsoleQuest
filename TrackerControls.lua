@@ -1278,8 +1278,8 @@ local function UpdateTrackerHighlight(reveal)
 end
 
 local partyProgress = chrome:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-local partyGap = 6
-partyProgress:SetPoint("TOPLEFT", selection, "BOTTOMLEFT", 0, -partyGap)
+local partyTopGap, partyBottomGap = 10, 4
+partyProgress:SetPoint("TOPLEFT", selection, "BOTTOMLEFT", 0, -partyTopGap)
 partyProgress:SetWidth(panelWidth - 2 * headerInset)
 partyProgress:SetJustifyH("LEFT")
 partyProgress:SetJustifyV("TOP")
@@ -1311,14 +1311,18 @@ local function RefreshPartyProgress(resize)
     if text then
         -- Leave the button hints on screen even for long objectives and large groups.
         local screenHeight = UIParent:GetHeight() * UIParent:GetEffectiveScale() / panel:GetEffectiveScale()
-        local maxLines = math.max(1, math.floor((screenHeight - 24 - height - partyGap) / selectionLineHeight))
+        local available = screenHeight - 24 - height - partyTopGap - partyBottomGap
+        local maxLines = math.max(1, math.floor(available / selectionLineHeight))
         partyProgress:SetMaxLines(maxLines)
         partyProgress:SetHeight(0)
         partyProgress:SetText(text)
         partyProgress:Show()
+        if partyProgress:IsTruncated() and text:find("\n\n", 1, true) then
+            partyProgress:SetText((text:gsub("\n\n", "\n")))
+        end
         local textHeight = math.min(maxLines * selectionLineHeight, math.ceil(partyProgress:GetStringHeight()))
         partyProgress:SetHeight(textHeight)
-        height = height + partyGap + textHeight
+        height = height + partyTopGap + textHeight + partyBottomGap
     else
         partyProgress:Hide()
     end

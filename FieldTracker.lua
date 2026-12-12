@@ -409,8 +409,27 @@ local questLib = QuestieLoader:ImportModule("QuestieLib")
 local questieTooltips = QuestieLoader:ImportModule("QuestieTooltips")
 local l10n = QuestieLoader:ImportModule("l10n")
 
--- Use Questie's party reader and objective order. Its tracker tooltip also
--- advertises a share shortcut that has a different action on our rows.
+-- Leave unfamiliar formats and instructions containing multiple fractions intact.
+local function SplitPartyObjective(text)
+    if not questLib.GetFullObjectiveText then return end
+    local _, last, count = text:find("(%d+/%d+)")
+    if not count or text:find("%d+/%d+", last + 1) then return end
+    local title = questLib.GetFullObjectiveText(text)
+    if title and title:find("%S") then return title, count end
+end
+
+local function AddPartyGroup(lines, group)
+    if #group == 1 then
+        lines[#lines + 1] = group.single
+        return
+    end
+    lines[#lines + 1] = addon.JournalColorCodes.questTitle .. group.title .. "|r"
+    local separator = "   " .. addon.JournalColorCodes.secondary .. "·|r   "
+    for i = 1, #group, 2 do
+        lines[#lines + 1] = "   " .. table.concat(group, separator, i, math.min(i + 1, #group))
+    end
+end
+
 function field:GetPartyProgress(id)
     if not id or InCombatLockdown() or not IsInGroup() or not addon.IsQuestieReady()
         or not Questie.db.profile.enableTooltips or not (C_TooltipInfo and C_TooltipInfo.GetQuestPartyProgress) then return end
@@ -420,23 +439,43 @@ function field:GetPartyProgress(id)
         and forever.GetQuestPartyMembers(C_TooltipInfo.GetQuestPartyProgress(id, true, false))
     if not members then return nil, quest end -- Only the native tooltip can render restricted data.
 
-    local lines, objectives, hasPlayerObjectives = {}, {}, false
+    local groups, byIndex, statuses, hasPlayerObjectives = {}, {}, {}, false
     for _, member in ipairs(members) do
-        local suffix = " (" .. member.classColor .. member.name .. "|r)"
+        local name = member.classColor .. member.name .. "|r"
         if member.complete or (member.isPlayer and (quest:IsComplete() == 1 or quest.isComplete)) then
-            lines[#lines + 1] = Questie:Colorize(l10n("Quest Complete!"), "28FF28") .. suffix
+            statuses[#statuses + 1] = Questie:Colorize(l10n("Quest Complete!"), "28FF28") .. " (" .. name .. ")"
         else
             if member.isPlayer and #member.objectives > 0 then hasPlayerObjectives = true end
             for index, objective in ipairs(member.objectives) do
-                local group = objectives[index] or {}
-                objectives[index] = group
-                group[#group + 1] = questLib:GetRGBForObjective(objective) .. objective.text .. "|r" .. suffix
+                -- A status such as "Not on quest" can occupy the first objective slot.
+                -- Match both position and wording before sharing a heading.
+                local title, count = SplitPartyObjective(objective.text)
+                local color = questLib:GetRGBForObjective(objective)
+                title = title or objective.text
+                byIndex[index] = byIndex[index] or {}
+                local group = byIndex[index][title]
+                if not group then
+                    group = {title = title, single = color .. objective.text .. "|r (" .. name .. ")"}
+                    byIndex[index][title] = group
+                    groups[#groups + 1] = group
+                end
+                if member.isPlayer or count then group.objective = true end
+                group[#group + 1] = count and (name .. "  " .. color .. count .. "|r") or name
             end
         end
     end
-    for _, group in ipairs(objectives) do
-        for _, line in ipairs(group) do lines[#lines + 1] = line end
+    local lines, previousShared = {}
+    for _, group in ipairs(groups) do
+        if group.objective then
+            if #lines > 0 and (#group > 1 or previousShared) then lines[#lines + 1] = "" end
+            AddPartyGroup(lines, group)
+            previousShared = #group > 1
+        else
+            AddPartyGroup(statuses, group)
+        end
     end
+    if #lines > 0 and #statuses > 0 then lines[#lines + 1] = "" end
+    for _, status in ipairs(statuses) do lines[#lines + 1] = status end
     return lines, quest, hasPlayerObjectives
 end
 
