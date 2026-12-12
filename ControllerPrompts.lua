@@ -175,17 +175,21 @@ function addon.ControlPrompt(key, fallback, label)
     return PromptGlyph(key, fallback) .. " " .. label
 end
 
--- Keep the two columns aligned across journal panels. Skip unused rows,
--- and pair A with B when there are no other face buttons.
-local journalGrid = {
-    {"DIRPADVERTICAL", "DIRPADHORIZONTAL", minHeight = combinedDpadSize + 6},
-    {"PADLSHOULDER", "PADRSHOULDER"},
-    {"PADLTRIGGER", "PADRTRIGGER"},
-    {"PAD1", "PAD3"},
-    {"PAD4", "PAD2"},
-    contentInset = 23, -- Balance the visible icons and labels without moving the click targets.
+-- A screen chooses its rows. Availability only changes what fills each cell.
+local directions = {"DIRPADVERTICAL", "DIRPADHORIZONTAL"}
+local shoulders = {"PADLSHOULDER", "PADRSHOULDER"}
+local triggers = {"PADLTRIGGER", "PADRTRIGGER"}
+local confirmBack = {"PAD1", "PAD2"}
+local faceTop, faceBottom = {"PAD1", "PAD3"}, {"PAD4", "PAD2"}
+local journalLayouts = {
+    mainMenu = {{"DIRPADVERTICAL", "PADRTRIGGER"}, confirmBack},
+    menu = {directions, confirmBack},
+    shoulderMenu = {directions, shoulders, confirmBack},
+    triggerMenu = {directions, triggers, confirmBack},
+    actions = {directions, faceTop, faceBottom},
+    standard = {directions, shoulders, faceTop, faceBottom},
+    extended = {directions, shoulders, triggers, faceTop, faceBottom},
 }
-local menuGrid = {journalGrid[1], journalGrid[2], journalGrid[3], {"PAD1", "PAD2"}}
 local mapGrid = {
     {"PADLSTICKAXIS", "PADRSTICKAXIS", "PADLSTICK", "PADRSTICK"},
     {"PADLSHOULDER", "PADRSHOULDER", "PADLTRIGGER", "PADRTRIGGER"},
@@ -196,19 +200,19 @@ local directionSlots = {
     PADDUP = "DIRPADVERTICAL", PADDDOWN = "DIRPADVERTICAL",
     PADDLEFT = "DIRPADHORIZONTAL", PADDRIGHT = "DIRPADHORIZONTAL",
 }
-local gap, minRowHeight, bottomPadding = 15, 26, 7
-local glyphWidth, glyphGap = 2 * glyphSize, 5
+local gap, minMapRowHeight, bottomPadding = 15, 26, 7
+local glyphGap = 5
 
-local function ReservedHeight(measure, reserve)
+local function ReservedSize(measure, reserve, getSize)
     if not reserve then return 0 end
     if type(reserve) == "string" then
         measure:SetText(reserve)
-        return measure:GetStringHeight()
+        return getSize(measure)
     end
     local largest = 0
     for _, label in ipairs(reserve) do
         measure:SetText(label)
-        largest = math.max(largest, measure:GetStringHeight())
+        largest = math.max(largest, getSize(measure))
     end
     return largest
 end
@@ -221,11 +225,12 @@ local function CreatePromptSlot(footer, activate)
         glyph = owner:CreateFontString(nil, "OVERLAY", "GameFontHighlight"),
         label = owner:CreateFontString(nil, "OVERLAY", "GameFontHighlight"),
     }
-    -- Remapped map shortcuts can contain several glyphs or a long text fallback.
-    slot.glyph:SetWordWrap(not button)
-    if not button and slot.glyph.SetNonSpaceWrap then slot.glyph:SetNonSpaceWrap(true) end
+    -- Remapped shortcuts can contain several glyphs or a long text fallback.
+    slot.glyph:SetWordWrap(true)
+    if slot.glyph.SetNonSpaceWrap then slot.glyph:SetNonSpaceWrap(true) end
     slot.glyph:SetJustifyH("CENTER")
     slot.label:SetWordWrap(true)
+    if button and slot.label.SetNonSpaceWrap then slot.label:SetNonSpaceWrap(true) end
     slot.label:SetJustifyH("LEFT")
     if button then
         button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -261,18 +266,32 @@ local function HidePrompt(slot)
     slot.label:Hide()
 end
 
-local function PreparePrompt(slots, key, prompt, footer, activate)
-    local slot = slots[key]
-    if not slot then
-        slot = CreatePromptSlot(footer, activate)
-        slots[key] = slot
+local function PrepareSlots(footer, slots, rows, prompts, activate)
+    local cells = {}
+    for _, prompt in ipairs(prompts) do
+        local key = prompt.slot or directionSlots[prompt[1]] or prompt[1]
+        cells[key] = prompt
     end
-    slot.glyph:SetText(PromptGlyph(prompt[1], prompt[2]))
-    slot.label:SetText(prompt[3])
-    return slot
+    -- Pooled buttons may belong to a different layout on the previous page.
+    for _, slot in pairs(slots) do slot.prompt = nil end
+    for _, row in ipairs(rows) do
+        for _, key in ipairs(row) do
+            local prompt = cells[key]
+            if prompt then
+                local slot = slots[key] or CreatePromptSlot(footer, activate)
+                slots[key], slot.prompt = slot, prompt
+                slot.glyph:SetText(PromptGlyph(prompt[1], prompt[2]))
+                slot.label:SetText(prompt[3])
+            end
+        end
+    end
+    for _, slot in pairs(slots) do
+        if not slot.prompt or slot.prompt.hidden then HidePrompt(slot) end
+    end
 end
 
-local function ShowPrompt(slot, prompt, footer, x, y, width, height, labelOffset, contentInset)
+local function ShowPrompt(slot, footer, x, y, width, height, labelOffset, contentInset)
+    local prompt = slot.prompt
     if slot.button then
         slot.key = not prompt.disabled and prompt[1] or nil
         slot.button:EnableMouseWheel(directionPairs[slot.key] ~= nil)
@@ -301,13 +320,12 @@ end
 
 -- While browsing the map, center just the available shortcuts in the same
 -- order as the pan grid. Wrap between complete shortcuts on narrow maps.
-local function LayoutMapShortcuts(footer, slots, cells, width)
+local function LayoutMapShortcuts(footer, slots, width)
     local lines, line = {}
     for _, row in ipairs(mapGrid) do
         for _, key in ipairs(row) do
-            local prompt = cells[key]
-            if prompt and not prompt.hidden then
-                local slot = PreparePrompt(slots, key, prompt, footer)
+            local slot = slots[key]
+            if slot and slot.prompt and not slot.prompt.hidden then
                 local icon = math.min(math.max(glyphSize, math.ceil(slot.glyph:GetUnboundedStringWidth())), width / 2)
                 local offset = icon + glyphGap
                 local label = math.min(math.ceil(slot.label:GetUnboundedStringWidth()) + 1, math.max(1, width - offset))
@@ -315,10 +333,10 @@ local function LayoutMapShortcuts(footer, slots, cells, width)
                 slot.label:SetWidth(label)
                 local size = offset + label
                 if not line or line.width + gap + size > width then
-                    line = {width = 0, height = minRowHeight}
+                    line = {width = 0, height = minMapRowHeight}
                     lines[#lines + 1] = line
                 end
-                line[#line + 1] = {slot = slot, prompt = prompt, width = size, offset = offset}
+                line[#line + 1] = {slot = slot, width = size, offset = offset}
                 line.width = line.width + size + (#line > 1 and gap or 0)
                 local height = math.max(slot.glyph:GetStringHeight(), slot.label:GetStringHeight())
                 line.height = math.max(line.height, math.ceil(height) + 6)
@@ -329,7 +347,7 @@ local function LayoutMapShortcuts(footer, slots, cells, width)
     for _, row in ipairs(lines) do
         local x = (width - row.width) / 2
         for _, item in ipairs(row) do
-            ShowPrompt(item.slot, item.prompt, footer, x, y, item.width, row.height, item.offset)
+            ShowPrompt(item.slot, footer, x, y, item.width, row.height, item.offset)
             x = x + item.width + gap
         end
         y = y + row.height
@@ -337,9 +355,71 @@ local function LayoutMapShortcuts(footer, slots, cells, width)
     return y
 end
 
+-- Both columns use the same icon and caption widths so the two icon centers
+-- and the two label starts are exactly one column apart, even in sparse rows.
+local function MeasureJournalContent(slots, width, measure)
+    local icon, label = combinedDpadSize, 0
+    for _, slot in pairs(slots) do
+        if slot.prompt then
+            icon = math.max(icon, slot.glyph:GetUnboundedStringWidth())
+            label = math.max(label, slot.label:GetUnboundedStringWidth(),
+                ReservedSize(measure, slot.prompt.reserve, measure.GetUnboundedStringWidth))
+        end
+    end
+    icon = math.min(math.ceil(icon), math.max(1, math.floor(width / 2)))
+    label = math.min(math.ceil(label) + 1, math.max(1, width - icon - glyphGap))
+    return icon, label
+end
+
+local function LayoutGrid(footer, rows, slots, width, measure)
+    local count = #rows[1]
+    local columnWidth = math.max(1, math.floor((width - (count - 1) * gap) / count))
+    if rows.maxColumnWidth then columnWidth = math.min(columnWidth, rows.maxColumnWidth) end
+    local left = (width - count * columnWidth - (count - 1) * gap) / 2
+    -- The combined D-pad already has padding in the artwork. Use its height
+    -- for every journal row, including empty ones, unless content needs more.
+    local minHeight, iconPadding = combinedDpadSize, 0
+    local iconWidth, labelWidth
+    if rows == mapGrid then
+        -- Pan shortcuts keep fixed icon slots even on a sparse map.
+        iconWidth = math.min(2 * glyphSize, math.max(1, columnWidth - glyphGap - 1))
+        labelWidth = math.max(1, columnWidth - iconWidth - glyphGap)
+        minHeight, iconPadding = minMapRowHeight, 6
+    else
+        iconWidth, labelWidth = MeasureJournalContent(slots, columnWidth, measure)
+    end
+    local labelOffset = iconWidth + glyphGap
+    local contentInset = math.max(0, (columnWidth - labelOffset - labelWidth) / 2)
+    measure:SetWidth(labelWidth)
+
+    local y = 0
+    for _, row in ipairs(rows) do
+        local height = minHeight
+        for _, key in ipairs(row) do
+            local slot = slots[key]
+            if slot and slot.prompt then
+                slot.glyph:SetWidth(iconWidth)
+                slot.label:SetWidth(labelWidth)
+                local textHeight = math.max(slot.label:GetStringHeight(),
+                    ReservedSize(measure, slot.prompt.reserve, measure.GetStringHeight))
+                height = math.max(height, math.ceil(textHeight) + 6, math.ceil(slot.glyph:GetStringHeight()) + iconPadding)
+            end
+        end
+        for index, key in ipairs(row) do
+            local slot = slots[key]
+            if slot and slot.prompt and not slot.prompt.hidden then
+                local x = left + (index - 1) * (columnWidth + gap)
+                ShowPrompt(slot, footer, x, y, columnWidth, height, labelOffset, contentInset)
+            end
+        end
+        y = y + height
+    end
+    return y
+end
+
 -- Prompts are {button, fallback, label}. Disabled controls stay dimmed, hidden
--- controls reserve their label height, and reserve can list alternate labels.
-local function CreatePromptFooter(parent, grid, inset, divider, activate)
+-- controls reserve their dimensions, and reserve can list alternate captions.
+local function CreatePromptFooter(parent, inset, divider, activate)
     local footer = addon.CreateFrame("Frame", "PromptFooter", parent)
     footer:SetPoint("BOTTOMLEFT", inset, bottomPadding)
     footer:SetPoint("BOTTOMRIGHT", -inset, bottomPadding)
@@ -352,70 +432,18 @@ local function CreatePromptFooter(parent, grid, inset, divider, activate)
     local slots = {}
     local measure = footer:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     measure:SetWordWrap(true)
+    if activate and measure.SetNonSpaceWrap then measure:SetNonSpaceWrap(true) end
     measure:Hide()
 
-    function footer:SetPrompts(prompts, mapWidth, layout)
-        local parentWidth = grid == mapGrid and mapWidth or addon.QuestPanelWidth
+    local function Layout(prompts, parentWidth, rows, compact)
         local width = math.max(1, parentWidth - 2 * inset)
-        local cells = {}
-        for _, prompt in ipairs(prompts) do
-            local key = prompt.slot or directionSlots[prompt[1]] or prompt[1]
-            cells[key] = prompt
-        end
-        local rows = grid
-        if grid == journalGrid and (not cells.PAD3 or cells.PAD3.hidden) and (not cells.PAD4 or cells.PAD4.hidden) then
-            rows = menuGrid
-            cells.PAD3, cells.PAD4 = nil, nil
-        end
-        local compact = grid == mapGrid and layout == "compact"
-        for key, slot in pairs(slots) do
-            if not cells[key] or (compact and cells[key].hidden) then HidePrompt(slot) end
-        end
-        if compact then
-            local height = LayoutMapShortcuts(self, slots, cells, width)
-            self:SetHeight(math.max(1, height))
-            return height + bottomPadding
-        end
-
-        local columns = #grid[1]
-        local columnWidth = math.max(1, math.floor((width - (columns - 1) * gap) / columns))
-        if grid.maxColumnWidth then columnWidth = math.min(columnWidth, grid.maxColumnWidth) end
-        local left = (width - columns * columnWidth - (columns - 1) * gap) / 2
-        local iconWidth = math.min(glyphWidth, math.max(1, columnWidth - glyphGap - 1))
-        local labelOffset = iconWidth + glyphGap
-        local labelWidth = math.max(1, columnWidth - labelOffset - (grid.contentInset or 0))
-        measure:SetWidth(labelWidth)
-
-        local y = 0
-        for _, row in ipairs(rows) do
-            local height = row.minHeight or minRowHeight
-            local occupied = grid == mapGrid
-            for _, key in ipairs(row) do
-                local prompt = cells[key]
-                if prompt then
-                    local slot = PreparePrompt(slots, key, prompt, footer, activate)
-                    slot.glyph:SetWidth(iconWidth)
-                    slot.label:SetWidth(labelWidth)
-                    local textHeight = math.max(slot.label:GetStringHeight(), slot.glyph:GetStringHeight(),
-                        ReservedHeight(measure, prompt.reserve))
-                    height = math.max(height, math.ceil(textHeight) + 6)
-                    if prompt.hidden then HidePrompt(slot) else occupied = true end
-                end
-            end
-            for column, key in ipairs(row) do
-                local prompt = cells[key]
-                if prompt and not prompt.hidden then
-                    local x = left + (column - 1) * (columnWidth + gap)
-                    ShowPrompt(slots[key], prompt, self, x, y, columnWidth, height, labelOffset, grid.contentInset)
-                end
-            end
-            if occupied then y = y + height end
-        end
-        if self:GetHeight() ~= math.max(1, y) then self:SetHeight(math.max(1, y)) end
-        return y + bottomPadding
+        PrepareSlots(footer, slots, rows, prompts, activate)
+        local height = compact and LayoutMapShortcuts(footer, slots, width)
+            or LayoutGrid(footer, rows, slots, width, measure)
+        if footer:GetHeight() ~= math.max(1, height) then footer:SetHeight(math.max(1, height)) end
+        return height + bottomPadding
     end
-
-    return footer
+    return footer, Layout
 end
 
 local function ActivateJournalPrompt(key)
@@ -431,9 +459,17 @@ end
 
 function addon.CreateJournalFooter(parent, divider)
     addon.EnableJournalBack(parent)
-    return CreatePromptFooter(parent, journalGrid, 17, divider, ActivateJournalPrompt)
+    local footer, layout = CreatePromptFooter(parent, 17, divider, ActivateJournalPrompt)
+    function footer:SetPrompts(prompts, screen)
+        return layout(prompts, addon.QuestPanelWidth, journalLayouts[screen or "standard"])
+    end
+    return footer
 end
 
 function addon.CreateMapFooter(parent)
-    return CreatePromptFooter(parent, mapGrid, 14)
+    local footer, layout = CreatePromptFooter(parent, 14)
+    function footer:SetPrompts(prompts, mapWidth, mode)
+        return layout(prompts, mapWidth, mapGrid, mode == "compact")
+    end
+    return footer
 end

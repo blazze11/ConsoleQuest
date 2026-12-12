@@ -2442,8 +2442,7 @@ function card:UpdateKeyHint()
             or row.quest and (row.quest.boss and "Loot" or row.quest.followUps and "Open" or "Details"))
         local hasChoices = #focusRows > 0
         if self.expandedLootKey then hasChoices = self.itemCount > 1 end
-        local prompts = self.hint(action, destination, canScroll, hasChoices)
-        local bottom = detailFooter:SetPrompts(prompts) + 10
+        local bottom = detailFooter:SetPrompts(self.hint(action, destination, canScroll, hasChoices)) + 10
         if bottom ~= detailBottom then
             detailBottom = bottom
             local refreshing = self.refreshing
