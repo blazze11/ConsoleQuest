@@ -177,15 +177,6 @@ local function GetRunView()
     if areas then return view, areas, dungeon end
 end
 
-function addon.GetDungeonRunStatus()
-    if demoRun then return "Demo · " .. demoRun.dungeon.name, true, demoRun end
-    local view = GetTrackedRun()
-    if view then
-        local _, dungeon = GetRunAreas(view)
-        if dungeon then return dungeon.name, not view.closed, view end
-    end
-end
-
 function addon.GetDungeonRunReputation()
     local view = demoRun or GetTrackedRun()
     if view and not view.closed then return view.reputation end
@@ -239,9 +230,14 @@ end
 local demoBossInterval = 6
 local demoRareSightingTime, demoRareKillTime = 4, 9
 
+local function RefreshRunControls()
+    field:QueueRefresh()
+    if addon.RefreshDungeonTrackerMenu then addon.RefreshDungeonTrackerMenu() end
+end
+
 local function StopDemo()
     demoRun = nil
-    field:QueueRefresh()
+    RefreshRunControls()
 end
 
 local function StartDemo(dungeon)
@@ -256,7 +252,7 @@ local function StartDemo(dungeon)
             demoRun.bosses[#demoRun.bosses + 1] = entry
         end
     end
-    field:QueueRefresh()
+    RefreshRunControls()
 end
 
 function addon.ToggleDungeonRunDemo()
@@ -315,6 +311,20 @@ local function ResumeExpired(view, now)
     return view.leftAt and now - view.leftAt >= resumeSeconds
 end
 
+local function GetSavedRun(now)
+    local view = GetRunSettings().run
+    if view and not (view.leftAt and (view.completedAt or ResumeExpired(view, now))) then return view end
+end
+
+function addon.GetDungeonRunStatus()
+    if demoRun then return "Demo · " .. demoRun.dungeon.name, true, demoRun end
+    if not (Questie.IsForever and addon.IsQuestieReady()) then return end
+    local view = GetSavedRun(GetServerTime())
+    if not view then return end
+    local _, dungeon = GetRunAreas(view)
+    if dungeon then return dungeon.name, not view.closed, view end
+end
+
 -- Earlier saves have boss checks but no order for kills in different wings.
 local function RestoreSpireEncounterWing(view)
     local _, areas = addon.GetDungeonCatalogue()
@@ -334,12 +344,11 @@ local function RestoreSpireEncounterWing(view)
 end
 
 function addon.GetResumableDungeonRun(area, difficulty, now)
-    local view = GetRunSettings().run
+    local view = GetSavedRun(now)
     if not view or view.area ~= area then return end
     difficulty = GetPublicValue(difficulty)
     if type(difficulty) == "number" and difficulty > 0 and view.difficulty and view.difficulty > 0
         and view.difficulty ~= difficulty then return end
-    if view.leftAt and (view.completedAt or ResumeExpired(view, now)) then return end
     if area == 1583 and view.encounterWing == nil then view.encounterWing = RestoreSpireEncounterWing(view) end
     return view
 end
@@ -406,7 +415,7 @@ local function SyncDungeonRun(event)
     if not currentDungeon then
         UpdateOutsideRun(saved, event, now)
         run = nil
-        field:QueueRefresh()
+        RefreshRunControls()
         return
     end
     local area = (currentDungeon.parent or currentDungeon).id
@@ -443,7 +452,7 @@ local function SyncDungeonRun(event)
     if isExactDungeonMatch then run.wing = currentDungeon.id end
     UpdateRunCompletion(now)
     if previous ~= run and addon.QueueDungeonTracking then addon.QueueDungeonTracking() end
-    field:QueueRefresh()
+    RefreshRunControls()
 end
 addon.RefreshDungeonRunLocation = SyncDungeonRun
 
@@ -788,12 +797,14 @@ function addon.ApplyDungeonRunAction(action, target)
         else return end
         return true
     end
-    local view = GetTrackedRun()
+    local _, _, view = addon.GetDungeonRunStatus()
     local saved = GetRunSettings()
     if not view or view ~= target or view ~= saved.run then return end
     if action == "reset" then
         local fresh = NewRun(view.area)
         fresh.wing, fresh.instanceName, fresh.corpseRun = view.wing, view.instanceName, view.corpseRun
+        fresh.leftAt, fresh.awaitingReturn = view.leftAt, view.awaitingReturn
+        if pendingExit == view then pendingExit = fresh end
         fresh.difficulty = view.difficulty
         fresh.manualReset = true
         saved.run = fresh

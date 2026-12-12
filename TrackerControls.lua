@@ -416,10 +416,12 @@ local function ShowMainMenu()
     ShowPanelMenu(mainMenu)
 end
 
+local function UpdateDungeonRunTarget()
+    dungeonRunMenu.target = select(3, addon.GetDungeonRunStatus())
+end
+
 local function OpenDungeonRunMenu(entry)
-    local _, _, target = addon.GetDungeonRunStatus()
-    if not target then return end
-    dungeonRunMenu.target = target
+    UpdateDungeonRunTarget()
     dungeonRunMenu.returnState = entry and {key = entry.key, index = index, returnToMenu = panel.returnToMenu}
     ShowPanelMenu(dungeonRunMenu)
 end
@@ -637,6 +639,7 @@ do
     end
 
     local function BackFromRunReset()
+        UpdateDungeonRunTarget()
         ShowPanelMenu(dungeonRunMenu)
     end
 
@@ -653,20 +656,25 @@ do
     end, BackFromRunReset, "Back", "singleLine")
 
     dungeonRunMenu = CreatePanelMenu("Dungeon Run", {
-        {"Reset tracked run", "reset", icon = "restore"},
-        {"Stop run", "close", icon = "conceal", hideWhenEmpty = true, value = function()
-            local _, open = addon.GetDungeonRunStatus()
-            if open then return "" end
+        {"Reset tracked run", "reset", icon = "restore", hideWhenEmpty = true, value = function()
+            if dungeonRunMenu.target then return "" end
         end},
+        {"Stop run", "close", icon = "conceal", hideWhenEmpty = true, value = function()
+            if dungeonRunMenu.target and not dungeonRunMenu.target.closed then return "" end
+        end},
+        {"Show dungeon run tracker", "runtracker", "showDungeonRun", icon = "watch"},
     }, function(choice)
         if choice == "reset" then
             ShowPanelMenu(resetRunMenu)
             resetRunMenu:UpdateValues(true)
-        else
+        elseif choice == "close" then
             addon.ApplyDungeonRunAction("close", dungeonRunMenu.target)
             BackFromDungeonRun()
+        else
+            ApplyTrackerSetting(choice)
         end
     end, BackFromDungeonRun, "Back", "singleLine")
+    dungeonRunMenu.GetValue = function(_, key) return GetSettingValue(key) end
 
     mainMenu = CreatePanelMenu("Field Journal", {
         {"Restore quest tracker", "restore", icon = "restore", value = addon.GetDungeonTrackingScope,
@@ -674,7 +682,9 @@ do
         {BINDING_NAME_QUESTIE_CONTROLLER_TRACKER, icon = "journal", xpForecastAbove = true},
         {journalTitles.questLog, "quests", icon = "note"},
         {journalTitles.dungeons, "dungeon", icon = "dungeon", value = GetCurrentDungeonName},
-        {"Dungeon Run", "run", icon = "watch", value = addon.GetDungeonRunStatus, hideWhenEmpty = true},
+        {"Dungeon Run", "run", icon = "watch", value = function()
+            return addon.GetDungeonRunStatus() or "No tracked run"
+        end},
         {journalTitles.questChains, "chains", icon = "chain"},
         {"Keys & Attunements", "attunements", icon = "key"},
         {journalTitles.settings, "settings", icon = "tools"},
@@ -829,7 +839,12 @@ do
 end
 
 function addon.RefreshDungeonTrackerMenu()
-    if mainMenu:IsShown() then mainMenu:UpdateValues() end
+    if mainMenu:IsVisible() then
+        mainMenu:UpdateValues()
+    elseif dungeonRunMenu:IsVisible() then
+        UpdateDungeonRunTarget()
+        dungeonRunMenu:UpdateValues()
+    end
 end
 
 local function GetDisplayedFocusId()
