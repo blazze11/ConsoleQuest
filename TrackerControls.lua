@@ -1297,8 +1297,7 @@ local function RefreshPartyProgress(resize)
         partyTicker = C_Timer.NewTicker(0.5, function() RefreshPartyProgress() end)
     end
 
-    local lines = id and field:GetPartyProgress(id)
-    local text = lines and #lines > 0 and table.concat(lines, "\n") or nil
+    local text = field:GetPartyProgressText(id)
     if not resize and text == partyText then return end
     partyText = text
     local height = controlsHeight

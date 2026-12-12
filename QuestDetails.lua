@@ -1814,6 +1814,21 @@ local function AddQuestLocations(preview, addRow)
     end
 end
 
+local function WatchQuestParty(self, id)
+    if not id then
+        if self.partyTicker then self.partyTicker:Cancel() end
+        self.partyTicker, self.partyText, self.partyHasObjectives = nil, nil, nil
+        return
+    end
+    self.partyText, self.partyHasObjectives = addon.FieldTracker:GetPartyProgressText(id)
+    if not self.partyTicker then
+        self.partyTicker = C_Timer.NewTicker(0.5, function()
+            local text, hasObjectives = addon.FieldTracker:GetPartyProgressText(self.questId)
+            if text ~= self.partyText or hasObjectives ~= self.partyHasObjectives then self:Refresh() end
+        end)
+    end
+end
+
 local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     local quest = trackerData.GetQuest and trackerData.GetQuest(id)
     local dungeonRoute, chainRoot = self:GetQuestChain()
@@ -1837,6 +1852,7 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     local description, objectives = BlizzardQuestText(id)
     self.hasQuestText = description ~= nil
     if not self.hasQuestText then self.showQuestText = false end
+    WatchQuestParty(self, quest and not self.showQuestText and not self.followUpList and id)
     if self.showQuestText then
         addRow("Quest text", "heading")
         addRow(description)
@@ -1854,7 +1870,12 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     local override = addon.foreverDungeonQuestOverrides[id]
     local objectiveNote = preview and preview.objectiveNote or override and override.objectiveNote
     addRow("Objectives", "heading")
-    addRow(Objectives(id, quest, preview and preview.objective or objectives))
+    -- Completion and party-only rows can omit the player's actual quest instructions.
+    if not self.partyHasObjectives then
+        local text = Objectives(id, quest, preview and preview.objective or objectives)
+        if not self.partyText or text ~= missingObjectives then addRow(text) end
+    end
+    if self.partyText then addRow(self.partyText) end
     if objectiveNote then addRow(objectiveNote) end
     if weekly then
         addRow("Pickup & turn-in", "heading")
@@ -2045,6 +2066,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
     local summaryDungeon = self:GetSummaryDungeon()
     self.dungeonTracking = summaryDungeon and addon.GetDungeonTrackingInfo and addon.GetDungeonTrackingInfo(summaryDungeon)
     local reading = self:IsQuestPage()
+    if not reading or self.questList then WatchQuestParty(self, nil) end
     wipe(focusRows)
     self.itemCount = 0
     local function Add(text, style, icon, key, reward, nextQuest, description, badges, stepColumns)
@@ -3114,6 +3136,7 @@ function card:Close()
 end
 
 card:SetScript("OnHide", function(self)
+    WatchQuestParty(self, nil)
     lootScroll:Hide()
     FinishWindowDrag(self)
     self:UpdateVisibleArtwork()

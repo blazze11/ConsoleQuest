@@ -420,12 +420,13 @@ function field:GetPartyProgress(id)
         and forever.GetQuestPartyMembers(C_TooltipInfo.GetQuestPartyProgress(id, true, false))
     if not members then return nil, quest end -- Only the native tooltip can render restricted data.
 
-    local lines, objectives = {}, {}
+    local lines, objectives, hasPlayerObjectives = {}, {}, false
     for _, member in ipairs(members) do
         local suffix = " (" .. member.classColor .. member.name .. "|r)"
         if member.complete or (member.isPlayer and (quest:IsComplete() == 1 or quest.isComplete)) then
             lines[#lines + 1] = Questie:Colorize(l10n("Quest Complete!"), "28FF28") .. suffix
         else
+            if member.isPlayer and #member.objectives > 0 then hasPlayerObjectives = true end
             for index, objective in ipairs(member.objectives) do
                 local group = objectives[index] or {}
                 objectives[index] = group
@@ -436,7 +437,12 @@ function field:GetPartyProgress(id)
     for _, group in ipairs(objectives) do
         for _, line in ipairs(group) do lines[#lines + 1] = line end
     end
-    return lines, quest
+    return lines, quest, hasPlayerObjectives
+end
+
+function field:GetPartyProgressText(id)
+    local lines, _, hasPlayerObjectives = self:GetPartyProgress(id)
+    if lines and #lines > 0 then return table.concat(lines, "\n"), hasPlayerObjectives end
 end
 
 local partyTooltip, hoveredRow, hoverTicker
