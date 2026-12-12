@@ -249,14 +249,30 @@ function addon.GetFieldQuestObjectives(id)
     return ObjectiveLines(id, quest, TrackerObjective, true)
 end
 
-local function ItemRewards(kind, countAPI, infoAPI, id)
+local function RewardItemCount(api, id)
+    return tonumber((ReadAPIResult(api, id))) or 0
+end
+
+local function ItemRewards(kind, countAPI, infoAPI, id, slots)
     local items = {}
-    local count = tonumber((ReadAPIResult(countAPI, id))) or 0
+    local count = RewardItemCount(countAPI, id)
+    -- Quest data can be ready before the individual item slots. Keep readable
+    -- slots through temporary gaps while these same quest details are open.
+    if slots then
+        if count == 0 then count = slots.count or 0 end
+        slots.count = count
+    end
     for i = 1, count do
         local name, icon, amount, quality, itemId = ReadAPIResult(infoAPI, i, id)
         itemId = type(itemId) == "number" and itemId > 0 and itemId or nil
+        local item = slots and slots[i]
+        if item and itemId and itemId ~= item.itemId then item = nil end
         if (not name or name == "") and itemId then
-            name = ReadAPIResult(C_Item and C_Item.GetItemNameByID, itemId) or "Item #" .. itemId
+            name = ReadAPIResult(C_Item and C_Item.GetItemNameByID, itemId)
+            if not name or name == "" then
+                if slots then RequestItem(itemId) end
+                if not item then name = "Item #" .. itemId end
+            end
         end
         if type(name) == "string" and name ~= "" then
             local color = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
@@ -266,10 +282,12 @@ local function ItemRewards(kind, countAPI, infoAPI, id)
             if type(amount) == "number" and amount > 1 then
                 name = name .. "   ×" .. amount
             end
-            items[#items + 1] = {name = name, icon = icon, itemId = itemId, slot = i, kind = kind}
+            item = {name = name, icon = icon, itemId = itemId, slot = i, kind = kind}
+            if slots then slots[i] = item end
         end
+        if item then items[#items + 1] = item end
     end
-    return items
+    return items, #items < count
 end
 
 function addon.GetQuestRewardXP(id, loaded)
@@ -293,9 +311,10 @@ function addon.GetQuestRewardXPText(id, loaded)
     end
 end
 
-local function Rewards(id, loaded)
-    local fixed = ItemRewards("reward", GetNumQuestLogRewards, GetQuestLogRewardInfo, id)
-    local choices = ItemRewards("choice", GetNumQuestLogChoices, GetQuestLogChoiceInfo, id)
+local function Rewards(id, loaded, slots)
+    local fixed, missingFixed = ItemRewards("reward", GetNumQuestLogRewards, GetQuestLogRewardInfo, id, slots and slots.fixed)
+    local choices, missingChoices = ItemRewards("choice", GetNumQuestLogChoices, GetQuestLogChoiceInfo, id, slots and slots.choices)
+    if slots then slots.missing = missingFixed or missingChoices end
     local currencyAPI = (C_QuestInfoSystem and C_QuestInfoSystem.GetQuestRewardCurrencies) or questLog.GetQuestRewardCurrencies
     local currencies = ReadAPIResult(currencyAPI, id)
     for _, currency in ipairs(type(currencies) == "table" and currencies or {}) do
@@ -1764,10 +1783,10 @@ local function QuestRewardTotals(id, summary)
     return {summary = table.concat(summary, "  ·  "), reputation = reputation}
 end
 
-local function AddQuestRewardRows(addRow, totals, fixed, choices, pending)
+local function AddQuestRewardRows(addRow, totals, fixed, choices, status)
     if totals then
         addRow("Rewards", "rewardHeading", nil, nil, nil, nil, totals)
-    elseif #fixed > 0 or #choices > 0 or pending then
+    elseif #fixed > 0 or #choices > 0 or status then
         addRow("Rewards", "heading")
     else
         return
@@ -1782,7 +1801,30 @@ local function AddQuestRewardRows(addRow, totals, fixed, choices, pending)
             addRow(item.name, "item", item.icon, "choice:" .. item.slot, item)
         end
     end
-    if pending then addRow("Loading rewards…") end
+    if status then addRow(status) end
+end
+
+local function RewardStatus(self, id, slots)
+    -- One final read covers late items even if no item event arrives. XP-only
+    -- quests should neither show a loading message nor rebuild the page needlessly.
+    local empty = slots.fixed.count == 0 and slots.choices.count == 0
+    if slots.waiting == nil and (self.pending or slots.missing or empty) then
+        slots.waiting = true
+        C_Timer.After(3, function()
+            if self.rewardSlots ~= slots then return end
+            slots.waiting = false
+            if not self.pending and not slots.missing then
+                if self.itemCount > 0 or self.showQuestText or not self:IsShown() then return end
+                if RewardItemCount(GetNumQuestLogRewards, id) == 0
+                    and RewardItemCount(GetNumQuestLogChoices, id) == 0 then return end
+            end
+            self.pending = false
+            self:Refresh()
+        end)
+    end
+    if self.pending or slots.missing then
+        return slots.waiting and "Loading rewards…" or "Item reward data unavailable"
+    end
 end
 
 -- Questie locations usually read "contact, place". Keep free-form directions and coordinates intact.
@@ -1932,8 +1974,10 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
         end
     end
 
-    local summary, fixed, choices = Rewards(id, self.loaded)
-    AddQuestRewardRows(addRow, QuestRewardTotals(id, summary), fixed, choices, self.pending)
+    self.rewardSlots = self.rewardSlots or {fixed = {}, choices = {}}
+    local slots = self.rewardSlots
+    local summary, fixed, choices = Rewards(id, self.loaded, slots)
+    AddQuestRewardRows(addRow, QuestRewardTotals(id, summary), fixed, choices, RewardStatus(self, id, slots))
     if #self.followUps > 0 then
         addRow("Follow-up quests", "quest", symbols.chain, "followUps", nil, {followUps = true}, nil,
             colorCodes.heading .. #self.followUps .. "  ›|r")
@@ -2607,7 +2651,7 @@ end
 
 function card:LoadQuest(id, name, previous)
     FinishWindowDrag(self)
-    self.request = nil
+    self.rewardSlots, self.itemRefreshPending = nil, nil
     self.compareKey = previous and previous.compareKey
     self.questId = id
     self.questName = name
@@ -2653,21 +2697,9 @@ function card:LoadQuest(id, name, previous)
         self.refreshing = false
         self:UpdateVisibleArtwork()
     end
-    if self.pending then
-        local request = {}
-        self.request = request
-        local ok = pcall(questLog.RequestLoadQuestByID, id)
-        if ok then
-            C_Timer.After(3, function()
-                if self.request == request and self.pending then
-                    self.pending = false
-                    self:Refresh()
-                end
-            end)
-        else
-            self.pending = false
-            self:Refresh()
-        end
+    if self.pending and not pcall(questLog.RequestLoadQuestByID, id) then
+        self.pending = false
+        self:Refresh()
     end
 end
 
@@ -3157,7 +3189,8 @@ function card:Back()
 end
 
 local function ResetQuestDetails(self)
-    self.questId, self.request, self.pending = nil, nil, false
+    self.questId, self.pending = nil, false
+    self.rewardSlots, self.itemRefreshPending = nil, nil
     self.itemExtra = nil
     self.followUpList, self.textReturn = nil, nil
     self.compareKey, self.focused, self.history = nil, nil, nil
@@ -3209,6 +3242,7 @@ if questLog.RequestLoadQuestByID then
     card:RegisterEvent("QUEST_DATA_LOAD_RESULT")
 end
 card:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+card:RegisterEvent("QUEST_ITEM_UPDATE")
 card:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 card:RegisterEvent("QUEST_LOG_UPDATE")
 card:RegisterEvent("QUEST_TURNED_IN")
@@ -3236,8 +3270,13 @@ card:SetScript("OnEvent", function(self, event, id, success)
         if self:IsShown() and self.expandedLootKey then
             self:Refresh()
         end
-    elseif event == "GET_ITEM_INFO_RECEIVED" and success and self:IsShown() and not self.itemRefreshPending then
-        local relevant = self.boss and requestedItems[id]
+    elseif event == "QUEST_ITEM_UPDATE" or (event == "GET_ITEM_INFO_RECEIVED" and success) then
+        if not self:IsShown() or self.itemRefreshPending then return end
+        -- QUEST_ITEM_UPDATE has no slot ID and can be the first indication of any rewards.
+        local slots = not self.showQuestText and not self.followUpList and self.rewardSlots
+        local relevant = slots and (event == "QUEST_ITEM_UPDATE" or slots.missing and slots.waiting)
+        if event == "QUEST_ITEM_UPDATE" and not relevant then return end
+        relevant = relevant or self.boss and requestedItems[id]
         if not relevant then
             for _, row in ipairs(focusRows) do
                 if row.reward and row.reward.itemId == id then
@@ -3247,11 +3286,12 @@ card:SetScript("OnEvent", function(self, event, id, success)
             end
         end
         if not relevant then return end
-        local questId, boss = self.questId, self.boss
-        self.itemRefreshPending = true
+        local update = {}
+        self.itemRefreshPending = update
         C_Timer.After(0, function()
+            if self.itemRefreshPending ~= update then return end
             self.itemRefreshPending = nil
-            if self.questId == questId and self.boss == boss then self:Refresh() end
+            if self:IsShown() then self:Refresh() end
         end)
     end
 end)
