@@ -508,6 +508,7 @@ local function CreateBossPortraitBorder(anchor)
 end
 
 local card = addon.CreateFrame("Frame", "QuestDetails", UIParent, "BackdropTemplate")
+local journalMinHeight = 368
 local detailTop, detailBottom, detailContentWidth = 87, 65, 351
 local dungeonListTop, dungeonListHeight = 49, 500
 local dungeonSummaryTop, dungeonFactsHeight, dungeonFactsSecondRow = 52, 78, 42
@@ -517,7 +518,7 @@ local bossRowHeight = 40
 local dungeonQuestHeight, dungeonOverviewHeight = 560, 680
 local sectionGap = 13
 addon.QuestDetails = card
-card:SetSize(addon.QuestPanelWidth, 368)
+card:SetSize(addon.QuestPanelWidth, journalMinHeight)
 card:SetFrameStrata("FULLSCREEN_DIALOG")
 card:SetClampedToScreen(true)
 card:SetMovable(true)
@@ -612,8 +613,8 @@ local function GetJournalScreenHeight(frame)
     return UIParent:GetHeight() * UIParent:GetEffectiveScale() / frame:GetEffectiveScale()
 end
 
-function addon.GetJournalTopInset(frame, preferredInset)
-    local lastInset = GetJournalScreenHeight(frame) - frame:GetHeight() - journalMargin
+function addon.GetJournalTopInset(frame, preferredInset, height)
+    local lastInset = GetJournalScreenHeight(frame) - (height or frame:GetHeight()) - journalMargin
     return math.max(journalMargin, math.min(preferredInset, lastInset))
 end
 
@@ -621,27 +622,34 @@ local function WindowPositionKey(card)
     return card.dungeonBrowser and "dungeonPanelPosition" or "questPanelPosition"
 end
 
-function card:UpdatePosition()
-    if not self.preview or self.draggingWindow then return end
+-- Use the same top edge for measuring the content and placing the window.
+local function DetailAnchor(self)
     local settings = QuestieControllerDetailsSettings
     local position = not self.anchorToPreview and not self.movePreview
         and type(settings) == "table" and settings[WindowPositionKey(self)]
-    -- Grow upward from the collapsed window until the top reaches the screen edge.
-    local growth = self.itemGrowth or 0
-    self:ClearAllPoints()
     if type(position) == "table" and type(position.x) == "number" and type(position.y) == "number"
         and position.x >= 0 and position.x <= 1 and position.y >= 0 and position.y <= 1 then
+        return position, position.y * GetJournalScreenHeight(self)
+    end
+    local top, screenTop = self.preview and self.preview:GetTop(), UIParent:GetTop()
+    if top and screenTop then
+        return nil, (screenTop * UIParent:GetEffectiveScale() - top * self.preview:GetEffectiveScale())
+            / self:GetEffectiveScale()
+    end
+    return nil, journalMargin
+end
+
+function card:UpdatePosition()
+    if not self.preview or self.draggingWindow then return end
+    local position, inset = DetailAnchor(self)
+    -- Reserve room for the controls even when the current quest is very short.
+    local top = addon.GetJournalTopInset(self, inset, math.max(journalMinHeight, self:GetHeight()))
+    self:ClearAllPoints()
+    if position then
         self:SetPoint("TOPLEFT", UIParent, "TOPLEFT",
-            position.x * UIParent:GetWidth(), math.min(0, growth - position.y * UIParent:GetHeight()))
+            position.x * UIParent:GetWidth() * UIParent:GetEffectiveScale() / self:GetEffectiveScale(), -top)
     else
-        local top, screenTop = self.preview:GetTop(), UIParent:GetTop()
-        local offset = 0
-        if top and screenTop then
-            local inset = (screenTop * UIParent:GetEffectiveScale() - top * self.preview:GetEffectiveScale())
-                / self:GetEffectiveScale()
-            offset = inset - addon.GetJournalTopInset(self, inset - growth)
-        end
-        self:SetPoint("TOPLEFT", self.preview, "TOPLEFT", 0, offset)
+        self:SetPoint("TOPLEFT", self.preview, "TOPLEFT", 0, inset - top)
     end
 end
 
@@ -657,7 +665,7 @@ local function FinishWindowDrag(self)
     local scale = self:GetEffectiveScale() / UIParent:GetEffectiveScale()
     local position = {
         x = math.max(0, math.min(1, (left * scale - rootLeft) / width)),
-        y = math.max(0, math.min(1, (rootTop - (top - (self.itemGrowth or 0)) * scale) / height)),
+        y = math.max(0, math.min(1, (rootTop - top * scale) / height)),
     }
     if self.movePreview then
         self.movePreview(position)
@@ -674,7 +682,7 @@ dragHeader:SetScript("OnDragStart", function()
 end)
 dragHeader:SetScript("OnDragStop", function()
     FinishWindowDrag(card)
-    if card.movePreview then card:Refresh() end
+    card:Refresh()
 end)
 
 function card:ResetPosition()
@@ -683,7 +691,7 @@ function card:ResetPosition()
     if type(settings) == "table" then
         settings.dungeonPanelPosition, settings.questPanelPosition = nil, nil
     end
-    self:UpdatePosition()
+    self:Refresh()
 end
 
 local function CreateDetailScroll(parent)
@@ -2023,7 +2031,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         self.itemBody:GetParent():EnableMouseWheel(false)
         self.itemBody:Hide()
     end
-    self.itemExtra, self.itemGrowth = nil, nil
+    self.itemExtra = nil
     zone:SetMaxLines(1)
     if reputationBlock then reputationBlock:Hide() end
     local position = restoredPosition or resetScroll and 0 or scroll:GetVerticalScroll()
@@ -2634,16 +2642,15 @@ function card:LoadQuest(id, name, previous)
 end
 
 function card:GetAvailableHeight()
-    return GetJournalScreenHeight(self) - 2 * journalMargin
+    local _, inset = DetailAnchor(self)
+    local top = addon.GetJournalTopInset(self, inset, journalMinHeight)
+    return GetJournalScreenHeight(self) - top - journalMargin
 end
 
 function card:FitToHeight(desired, top)
     local room = self:GetAvailableHeight()
     local minimum = top + detailBottom + 16
     self:SetHeight(math.min(desired, math.max(minimum, room)))
-    local collapsed = self.itemExtra and math.min(room, dungeonQuestHeight,
-        content:GetHeight() - self.itemExtra + top + detailBottom + 4)
-    self.itemGrowth = collapsed and math.max(0, self:GetHeight() - collapsed)
     self:UpdatePosition()
 end
 
@@ -2713,7 +2720,7 @@ function card:FitToContent()
         cap = math.max(dungeonOverviewHeight, self.focused:GetHeight() + top + detailBottom + 6)
     elseif not self.boss and not self:IsQuestPage() and not self.dungeons
         and (not (self.dungeon or self.trackShelf) or #focusRows > 0) then
-        desired = math.max(368, desired)
+        desired = math.max(journalMinHeight, desired)
     end
     self:FitToHeight(math.min(cap, desired), top)
 end
@@ -3073,7 +3080,7 @@ end
 
 local function ResetQuestDetails(self)
     self.questId, self.request, self.pending = nil, nil, false
-    self.itemExtra, self.itemGrowth = nil, nil
+    self.itemExtra = nil
     self.followUpList, self.textReturn = nil, nil
     self.compareKey, self.focused, self.history = nil, nil, nil
     self.chain, self.dungeons, self.expandedQuest = nil, nil, nil
