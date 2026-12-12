@@ -515,7 +515,7 @@ local function HookTextHover(button, label)
     button:HookScript("OnEnter", function(self)
         self.textHovered = true
         UpdateHoverLabel(self)
-        if self.entry and self.entry.id then
+        if self.entry and self.entry.id and (not selectedRowKey or self.entry.step) then
             HidePartyTooltip()
             hoveredRow = self
             RefreshPartyTooltip()
@@ -605,6 +605,8 @@ header:EnableMouseWheel(true)
 header:SetScript("OnMouseWheel", OnMouseWheel)
 
 function field:Select(key, reveal)
+    -- Tracker Controls shows progress inline. Chain steps have no separate selection.
+    if key and hoveredRow and not hoveredRow.entry.step then HidePartyTooltip() end
     if key ~= selectedRowKey and selectedRowKey and rowsByKey[selectedRowKey] then
         addon.SetJournalSelected(rowsByKey[selectedRowKey], false)
     end

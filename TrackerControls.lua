@@ -1270,8 +1270,62 @@ local function UpdateTrackerHighlight(reveal)
     field:Select(panel.fieldTracking and chrome:IsVisible() and entry and entry.key or nil, reveal)
 end
 
-chrome:HookScript("OnHide", function() field:Select(nil) end)
-chrome:HookScript("OnShow", function() UpdateTrackerHighlight() end)
+local partyProgress = chrome:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+local partyGap = 6
+partyProgress:SetPoint("TOPLEFT", selection, "BOTTOMLEFT", 0, -partyGap)
+partyProgress:SetWidth(panelWidth - 2 * headerInset)
+partyProgress:SetJustifyH("LEFT")
+partyProgress:SetJustifyV("TOP")
+partyProgress:SetWordWrap(true)
+partyProgress:SetSpacing(3)
+partyProgress:Hide()
+
+local controlsHeight, partyText, partyTicker
+local function StopPartyRefresh()
+    if partyTicker then
+        partyTicker:Cancel()
+        partyTicker = nil
+    end
+end
+
+local function RefreshPartyProgress(resize)
+    local entry = panel.fieldTracking and chrome:IsVisible() and entries[index]
+    local id = entry and entry.id
+    if not id then
+        StopPartyRefresh()
+    elseif not partyTicker then
+        partyTicker = C_Timer.NewTicker(0.5, function() RefreshPartyProgress() end)
+    end
+
+    local lines = id and field:GetPartyProgress(id)
+    local text = lines and #lines > 0 and table.concat(lines, "\n") or nil
+    if not resize and text == partyText then return end
+    partyText = text
+    local height = controlsHeight
+    if text then
+        -- Leave the button hints on screen even for long objectives and large groups.
+        local screenHeight = UIParent:GetHeight() * UIParent:GetEffectiveScale() / panel:GetEffectiveScale()
+        local maxLines = math.max(1, math.floor((screenHeight - 24 - height - partyGap) / selectionLineHeight))
+        partyProgress:SetMaxLines(maxLines)
+        partyProgress:SetHeight(0)
+        partyProgress:SetText(text)
+        partyProgress:Show()
+        local textHeight = math.min(maxLines * selectionLineHeight, math.ceil(partyProgress:GetStringHeight()))
+        partyProgress:SetHeight(textHeight)
+        height = height + partyGap + textHeight
+    else
+        partyProgress:Hide()
+    end
+    panel:SetHeight(height)
+end
+
+chrome:HookScript("OnHide", function()
+    StopPartyRefresh()
+    field:Select(nil)
+end)
+chrome:HookScript("OnShow", function()
+    if panel.fieldTracking and entries[index] then Render(false) else UpdateTrackerHighlight() end
+end)
 
 Render = function(reveal)
     local sort = sorts[GetSortIndex()]
@@ -1292,9 +1346,9 @@ Render = function(reveal)
     selection:SetHeight(0)
     local selectionHeight = math.min(2 * selectionLineHeight, math.ceil(selection:GetStringHeight()))
     selection:SetHeight(selectionHeight)
-    local height = titleTop + math.ceil(title:GetStringHeight()) + titleGap + selectionHeight
+    controlsHeight = titleTop + math.ceil(title:GetStringHeight()) + titleGap + selectionHeight
         + lootHeight + controlsFooter:GetHeight() + 17
-    panel:SetHeight(height)
+    RefreshPartyProgress(true)
     UpdateTrackerHighlight(reveal ~= false)
 end
 
@@ -2881,6 +2935,7 @@ panel:SetScript("OnEvent", function(self, event, id)
     elseif event == "SUPER_TRACKING_CHANGED" then
         OnQuestFocusChanged()
     elseif (event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED") and self:IsShown() then
+        if panel.fieldTracking and chrome:IsVisible() then Render(false) end
         if panelMap then AnchorMapPanel(panelMap) else AnchorTrackerPanel() end
         if questActions and questActions:IsShown() and questActions.pinEntry then LayoutQuestActions(questActions) end
     elseif event == "WORLD_MAP_OPEN" and mapCenterRequest and mapCenterRequest.mapId == id then
