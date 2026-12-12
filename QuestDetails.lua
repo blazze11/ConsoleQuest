@@ -2512,13 +2512,23 @@ function card:MoveDungeonPage(direction)
     end
 end
 
+local function SelectAdjacentRow(self, target, step)
+    if step < 0 and target.reward and target:GetHeight() > scroll:GetHeight() then
+        -- Enter an oversized item from below without skipping its last lines.
+        self:SelectRow(target)
+        self:SetScroll(target.y + target:GetHeight() - scroll:GetHeight(), self.boss ~= nil)
+    else
+        self:SelectRow(target, true)
+    end
+end
+
 function card:BrowseVertically(step)
     local target = SelectionTarget(self.focused, step)
     local top = scroll:GetVerticalScroll()
     -- Focus a visible action. Otherwise, keep reading toward the next action.
     local withinList = target and target.followUpY and self.focused and self.focused.followUpY
     if target and (withinList or (target.y < top + scroll:GetHeight() and target.y + target:GetHeight() > top)) then
-        self:SelectRow(target, true)
+        SelectAdjacentRow(self, target, step)
         return false
     end
     return self:ScrollBy(step * 42)
@@ -2540,13 +2550,7 @@ function card:BrowseBossLoot(step)
         end
     end
     local target = SelectionTarget(row, step)
-    if not target then return end
-    if step < 0 and target:GetHeight() > height then
-        self:SelectRow(target)
-        self:SetScroll(target.y + target:GetHeight() - height, true)
-    else
-        self:SelectRow(target, true)
-    end
+    if target then SelectAdjacentRow(self, target, step) end
 end
 
 function card:ReleaseBossLootScroll()
@@ -2631,10 +2635,9 @@ end
 
 function card:FitToContent()
     local dungeon = self:GetSummaryDungeon()
-    local dungeonRoute = self.chain and self.chain.area ~= "quest"
     local cap = (self.dungeons or (self.chain and self.chain.accessIndex)) and dungeonListHeight
         or self.dungeon and dungeonOverviewHeight
-        or (dungeon or self.boss or self.trackShelf or self.questList or dungeonRoute) and dungeonQuestHeight
+        or dungeonQuestHeight
     local summaryTop = dungeonSummaryTop
     if dungeon then
         local bannerSpace = 0
@@ -2696,13 +2699,14 @@ function card:FitToContent()
     if self.boss and self.expandedLootKey then
         for _, row in ipairs(focusRows) do
             if row.key == self.expandedLootKey and row.reward and row.expandedHeight then
-                -- Fit the expanded item itself, then let the remaining drops scroll.
-                cap = math.max(cap, row:GetHeight() + top + detailBottom + 4)
+                -- Give an opened drop extra room, then scroll through longer set bonuses.
+                local itemHeight = row:GetHeight() + top + detailBottom + 4
+                cap = math.min(dungeonOverviewHeight, math.max(cap, itemHeight))
                 break
             end
         end
     end
-    self:FitToHeight(cap and math.min(cap, desired) or desired, top)
+    self:FitToHeight(math.min(cap, desired), top)
 end
 
 function card:Open(id, name, preview, alignLeft, hint, state, movePreview, anchorToPreview)
