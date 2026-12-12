@@ -1386,7 +1386,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.badges:SetPoint("RIGHT", row, "RIGHT", -8, 0)
     end
     row.text:ClearAllPoints()
-    if (boss and not bossDescription) or (style == "quest" and card.questList == true) then
+    if (boss and not bossDescription) or (quest and quest.followUps) or (style == "quest" and card.questList == true) then
         row.text:SetPoint("LEFT", row, "LEFT", inset, 0)
     else
         row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset, prerequisite and -4 or tile and -7 or -headingInset)
@@ -1407,7 +1407,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.text:SetTextColor(unpack(colors.completed))
     elseif questRow or (quest and quest.id) or detailValue then
         row.text:SetTextColor(unpack(quest and quest.isFocused and colors.active or colors.questTitle))
-    elseif section or subheading then
+    elseif section or subheading or (quest and quest.followUps) then
         row.text:SetTextColor(unpack(colors.heading))
     elseif fact then
         row.text:SetTextColor(unpack(colors.secondary))
@@ -1741,8 +1741,14 @@ local function QuestRewardTotals(id, summary)
     return {summary = table.concat(summary, "  ·  "), reputation = reputation}
 end
 
-local function AddQuestRewardRows(addRow, totals, fixed, choices, pending, loaded)
-    if totals then addRow("Rewards", "rewardHeading", nil, nil, nil, nil, totals) end
+local function AddQuestRewardRows(addRow, totals, fixed, choices, pending)
+    if totals then
+        addRow("Rewards", "rewardHeading", nil, nil, nil, nil, totals)
+    elseif #fixed > 0 or #choices > 0 or pending then
+        addRow("Rewards", "heading")
+    else
+        return
+    end
     for _, item in ipairs(fixed) do
         local key = item.slot and "reward:" .. item.slot
         addRow(item.name, "item", item.icon, key, item.slot and item or nil)
@@ -1753,11 +1759,7 @@ local function AddQuestRewardRows(addRow, totals, fixed, choices, pending, loade
             addRow(item.name, "item", item.icon, "choice:" .. item.slot, item)
         end
     end
-    if pending then
-        addRow("Loading rewards…")
-    elseif not loaded and #fixed == 0 and #choices == 0 then
-        addRow("Item reward data unavailable")
-    end
+    if pending then addRow("Loading rewards…") end
 end
 
 -- Questie locations usually read "contact, place". Keep free-form directions and coordinates intact.
@@ -1812,27 +1814,15 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
         zone:SetText(zoneName or levelRequirement or "Zone unavailable")
     end
     self.loaded = self.loaded or ReadAPIResult(rewardDataAvailable, id) == true
-    local summary, fixed, choices = Rewards(id, self.loaded)
-    local totals = QuestRewardTotals(id, summary)
-    local pages = {"Objectives"}
-    if totals or #fixed > 0 or #choices > 0 then pages[#pages + 1] = "Rewards" end
-    if #self.followUps > 0 then pages[#pages + 1] = "Follow-ups" end
-    self.questPages = pages
     local description, objectives = BlizzardQuestText(id)
     self.hasQuestText = description ~= nil
     if not self.hasQuestText then self.showQuestText = false end
-    if not tContains(pages, self.questPage) then
-        self.questPage = "Objectives"
-        self.focusKey, self.expandedLootKey, self.compareKey = nil, nil, nil
-    end
     if self.showQuestText then
         addRow("Quest text", "heading")
         addRow(description)
         return
-    elseif self.questPage == "Rewards" then
-        AddQuestRewardRows(addRow, totals, fixed, choices, self.pending, self.loaded)
-        return
-    elseif self.questPage == "Follow-ups" then
+    elseif self.followUpList then
+        addRow("Follow-up quests", "heading")
         for _, nextQuest in ipairs(self.followUps) do
             addRow(nextQuest.text, "quest", QuestStatusIcon(addon.GetQuestListState(nextQuest.id)),
                 "quest:" .. nextQuest.id, nil, nextQuest)
@@ -1843,6 +1833,7 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     local preview = dungeonRoute and addon.GetDungeonQuestPreview(dungeonRoute, id, chainRoot)
     local override = addon.foreverDungeonQuestOverrides[id]
     local objectiveNote = preview and preview.objectiveNote or override and override.objectiveNote
+    addRow("Objectives", "heading")
     addRow(Objectives(id, quest, preview and preview.objective or objectives))
     if objectiveNote then addRow(objectiveNote) end
     if weekly then
@@ -1888,6 +1879,13 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
         elseif requirement then
             addRow(requirement)
         end
+    end
+
+    local summary, fixed, choices = Rewards(id, self.loaded)
+    AddQuestRewardRows(addRow, QuestRewardTotals(id, summary), fixed, choices, self.pending)
+    if #self.followUps > 0 then
+        addRow("Follow-up quests", "quest", symbols.chain, "followUps", nil, {followUps = true}, nil,
+            colorCodes.heading .. #self.followUps .. "  ›|r")
     end
 end
 
@@ -1963,7 +1961,7 @@ local function CreateItemView()
         addon.SetJournalIconTexture(icon, row.reward.icon)
         name:SetText(row.text:GetText())
         kind:SetText(row.reward.typeText or "")
-        index:SetText(("%d / %d"):format(number, #focusRows))
+        index:SetText(("%d / %d"):format(number, card.itemCount))
         local function Layout(scale, compact)
             body:SetScale(scale)
             local width = math.floor((detailContentWidth - 2 * padding) / scale)
@@ -1996,40 +1994,6 @@ local function CreateItemView()
         self:Show()
     end
     return view
-end
-
-local pageTabs = {}
-local function UpdateQuestTabs(self)
-    local pages = self:IsQuestPage() and self.questPages or {}
-    for i, page in ipairs(pages) do
-        local tab = pageTabs[i]
-        if not tab then
-            tab = addon.CreateFrame("Button", "QuestPageTab", self)
-            tab:SetHeight(25)
-            tab.label = tab:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-            tab.label:SetPoint("CENTER")
-            tab.rule = tab:CreateTexture(nil, "ARTWORK")
-            tab.rule:SetHeight(2)
-            tab.rule:SetPoint("BOTTOMLEFT", 4, 0)
-            tab.rule:SetPoint("BOTTOMRIGHT", -4, 0)
-            tab.rule:SetColorTexture(unpack(colors.heading))
-            tab:SetScript("OnClick", function(button)
-                if not InCombatLockdown() then self:ShowQuestPage(button.page) end
-            end)
-            addon.EnableJournalBack(tab)
-            pageTabs[i] = tab
-        end
-        local active = not self.showQuestText and page == self.questPage
-        local width = detailContentWidth / #pages
-        tab.page = page
-        tab:SetWidth(width)
-        tab:SetPoint("TOPLEFT", zone, "BOTTOMLEFT", (i - 1) * width - (weeklyQuests[self.questId] and weeklyIconInset or 0), -5)
-        tab.label:SetText(page)
-        tab.label:SetTextColor(unpack(active and colors.heading or colors.muted))
-        tab.rule:SetShown(active)
-        tab:Show()
-    end
-    for i = #pages + 1, #pageTabs do pageTabs[i]:Hide() end
 end
 
 function card:UpdateChainViews()
@@ -2069,10 +2033,12 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
     self.dungeonTracking = summaryDungeon and addon.GetDungeonTrackingInfo and addon.GetDungeonTrackingInfo(summaryDungeon)
     local reading = self:IsQuestPage()
     wipe(focusRows)
+    self.itemCount = 0
     local function Add(text, style, icon, key, reward, nextQuest, description, badges, stepColumns)
         if (style == "heading" or style == "rewardHeading") and index > 0 then
             rowOffset = rowOffset + (reading and 8 or sectionGap)
         end
+        if reward then self.itemCount = self.itemCount + 1 end
         index = index + 1
         rowOffset = AddRow(index, rowOffset, text, style, icon, key, reward, nextQuest, description, badges, stepColumns)
         return rows[index]
@@ -2277,7 +2243,6 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             rowOffset = AddReputationProgress(rowOffset, reputation)
         end)
     end
-    UpdateQuestTabs(self)
     for i = index + 1, #rows do rows[i]:Hide() end
     content:SetHeight(math.max(1, rowOffset))
     local selected
@@ -2318,13 +2283,16 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             or (self.filterDungeonList and (self.focusKey or resetScroll)) then
             selected = focusRows[1]
             revealSelection = true
-        elseif self.trackShelf or self.questList or (resetScroll and
-            ((reading and not restoredPosition) or scroll:GetVerticalScrollRange() == 0)) then
+        elseif self.trackShelf or self.questList or (resetScroll and scroll:GetVerticalScrollRange() == 0) then
             selected = focusRows[1]
+        elseif reading and resetScroll and not restoredPosition then
+            -- Start at the objectives even if the first reward is far below them.
+            local first = focusRows[1]
+            if first and first.y + first:GetHeight() <= scroll:GetHeight() then selected = first end
         end
     end
     self:SelectRow(selected)
-    if selected and (keepVisible or revealSelection or resetScroll and (self.boss or (reading and not restoredPosition))) then
+    if selected and (keepVisible or revealSelection or resetScroll and self.boss) then
         local lastStep = revealSelection and selected == expandedHeader and lastExpandedStep
         self:ScrollToRow(selected, lastStep)
     end
@@ -2366,8 +2334,9 @@ function card:UpdateKeyHint()
     if self.hint then
         local row = self.focused
         local action = row and (row.reward and (self.expandedLootKey == row.key and "Collapse item" or "Expand item")
-            or row.quest and (row.quest.boss and "Loot" or "Details"))
-        local hasChoices = #focusRows > (self.expandedLootKey and 1 or 0)
+            or row.quest and (row.quest.boss and "Loot" or row.quest.followUps and "Open" or "Details"))
+        local hasChoices = #focusRows > 0
+        if self.expandedLootKey then hasChoices = self.itemCount > 1 end
         local prompts = self.hint(action, destination, canScroll, hasChoices)
         local emptyShelf = self.trackShelf and #focusRows == 0
         local columns = not emptyShelf and (reading or self.boss or self.questList == true or self.chain or self.trackShelf) and 2 or nil
@@ -2390,35 +2359,21 @@ function card:UpdateKeyHint()
     end
 end
 
-function card:ShowQuestPage(page, showText)
-    if not self:IsQuestPage() or not self.questPages or not tContains(self.questPages, page) then return end
-    if page == self.questPage and not showText and not self.showQuestText then return end
-    local old = self.showQuestText and "Quest text" or self.questPage
-    self.pagePositions[old] = {focus = self.focusKey, scroll = scroll:GetVerticalScroll(),
-        expanded = showText and self.expandedLootKey, compare = showText and self.compareKey}
-    local saved = self.pagePositions[showText and "Quest text" or page]
-    HideReward()
-    self.questPage, self.showQuestText = page, showText
-    self.focusKey = saved and saved.focus
-    self.expandedLootKey = saved and saved.expanded
-    self.compareKey = saved and saved.compare
-    self:Refresh(true, saved and saved.scroll, saved and saved.focus ~= nil)
-end
-
-function card:ChangeQuestPage(step)
-    local pages = self.questPages
-    if not pages or #pages < 2 then return end
-    for i, page in ipairs(pages) do
-        if page == self.questPage then
-            self:ShowQuestPage(pages[(i - 1 + step) % #pages + 1])
-            return
-        end
-    end
-end
-
 function card:ToggleQuestText()
-    if self:IsQuestPage() and self.hasQuestText then
-        self:ShowQuestPage(self.questPage, not self.showQuestText)
+    if not self:IsQuestPage() or not self.hasQuestText then return end
+    HideReward()
+    if self.showQuestText then
+        local saved = self.textReturn
+        self.showQuestText, self.textReturn = false, nil
+        self.focusKey = saved.focus
+        self.expandedLootKey, self.compareKey = saved.expanded, saved.compare
+        self:Refresh(true, saved.scroll)
+    else
+        self.textReturn = {focus = self.focusKey, scroll = scroll:GetVerticalScroll(),
+            expanded = self.expandedLootKey, compare = self.compareKey}
+        self.showQuestText = true
+        self.focusKey, self.expandedLootKey, self.compareKey = nil, nil, nil
+        self:Refresh(true)
     end
 end
 
@@ -2537,7 +2492,12 @@ end
 
 function card:MoveSelection(step)
     local target = SelectionTarget(self.focused, step)
-    if target then self:SelectRow(target, true) end
+    if target then
+        self:SelectRow(target, true)
+    elseif step < 0 and self:IsQuestPage() then
+        -- Jump back to the objectives above the first selectable row.
+        self:SetScroll(0)
+    end
 end
 
 function card:GetAdjacentQuestLogZones()
@@ -2619,9 +2579,8 @@ function card:LoadQuest(id, name, previous)
         or self.chain and self.chain.faction or self.history[1] and self.history[1].dungeons
     self:UpdatePosition()
     self.showQuestText = previous and previous.showQuestText
-    self.questPage = previous and previous.questPage or "Objectives"
-    self.pagePositions = previous and previous.pagePositions or {}
-    self.questPages = nil
+    self.followUpList = previous and previous.followUpList
+    self.textReturn = previous and previous.textReturn
     self.focusKey = previous and previous.focus
     self.pending = false
     if not (self.chain or self.dungeons or self.lootDungeon or self.trackShelf or self.questList or self.dungeonFilterMenu) then
@@ -2726,15 +2685,15 @@ function card:FitToContent()
         bossRule:SetPoint("TOPRIGHT", -33, -ruleTop)
         top = ruleTop + 10
     elseif self:IsQuestPage() then
-        top = 71 + math.ceil(nameText:GetStringHeight()) + math.ceil(zone:GetStringHeight())
+        top = 36 + math.ceil(nameText:GetStringHeight()) + math.ceil(zone:GetStringHeight())
     end
     scroll:SetPoint("TOPLEFT", 20, -top)
     local desired = content:GetHeight() + top + detailBottom + 4
     if not self.dungeons and (not (self.dungeon or self.trackShelf) or #focusRows > 0) then
         desired = math.max(368, desired)
     end
-    -- Reserve the same space on every page, including the collapsed list.
-    if self:IsQuestPage() or self.boss then desired = cap end
+    -- Keep the footer stationary when a reward opens or switches to comparison.
+    if self.boss or (self:IsQuestPage() and self.itemCount > 0) then desired = cap end
     self:FitToHeight(math.min(cap, desired), top)
 end
 
@@ -2757,7 +2716,7 @@ local function CaptureNavigation(self)
         id = self.questId, name = self.questName, dungeons = self.dungeons,
         filterDungeonList = self.filterDungeonList, dungeonFilterMenu = self.dungeonFilterMenu,
         focus = self.focusKey, scroll = scroll:GetVerticalScroll(),
-        questPage = self.questPage, pagePositions = self.pagePositions,
+        followUpList = self.followUpList, textReturn = self.textReturn,
         showQuestText = self.showQuestText, chain = self.chain,
         expandedQuest = self.expandedQuest, dungeon = self.dungeon, chainRoot = chainRoot,
         lootDungeon = self.lootDungeon, boss = self.boss, bossIndex = self.bossIndex,
@@ -3067,7 +3026,10 @@ function card:Activate(openDetails)
         end
         self.history[#self.history + 1] = CaptureNavigation(self)
         HideReward()
-        if self.trackShelf then
+        if row.quest.followUps then
+            self:LoadQuest(self.questId, self.questName, {followUpList = true, scroll = 0,
+                questRoute = self.questRoute, questChainRoot = self.questChainRoot, pinQuest = self.pinQuest})
+        elseif self.trackShelf then
             self:LoadQuest(row.quest.id, row.quest.text, {questRoute = tracked.route,
                 questChainRoot = tracked.root, scroll = 0})
         elseif row.quest.boss then
@@ -3084,12 +3046,13 @@ end
 
 function card:Back()
     if self.expandedLootKey then return self:Activate() end
+    if self.showQuestText then return self:ToggleQuestText() end
     if not RestoreNavigation(self, #self.history) then self:Hide() end
 end
 
 local function ResetQuestDetails(self)
     self.questId, self.request, self.pending = nil, nil, false
-    self.questPage, self.questPages, self.pagePositions = nil, nil, nil
+    self.followUpList, self.textReturn = nil, nil
     self.compareKey, self.focused, self.history = nil, nil, nil
     self.chain, self.dungeons, self.expandedQuest = nil, nil, nil
     self.filterDungeonList, self.dungeonFilterMenu = nil, nil

@@ -1233,7 +1233,7 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
         local mapLabel = QuestMapLabel(details.questId)
         Add("DIRPADVERTICAL", "↑↓", details.expandedLootKey and "Change item" or "Scroll / select",
             not (canScroll or hasChoices), {"Scroll / select", "Change item"})
-        Add("DIRPADHORIZONTAL", "←→", "Change page", not details.questPages or #details.questPages < 2)
+        Add("DIRPADHORIZONTAL", "←→", "Jump", details.expandedLootKey ~= nil or not hasChoices)
         AddItemControls()
         Add("PAD3", "X", mapLabel or "Show on map", not mapLabel, {"Show on map", "Show turn-in"})
         Add("PAD4", "Y", destination or "Quest text", not destination, "Hide quest text")
@@ -2446,8 +2446,8 @@ local function HandleDetailsButton(button)
             details:BrowseDungeons(direction)
         elseif details.lootDungeon then
             details:BrowseBossPages(direction)
-        elseif details:IsQuestPage() then
-            details:ChangeQuestPage(direction)
+        elseif details.expandedLootKey then
+            return
         else
             details:MoveSelection(direction)
         end
