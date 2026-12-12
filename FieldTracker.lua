@@ -404,6 +404,78 @@ local function OpenRowDetails(self)
     if not InCombatLockdown() and field.OnClickRow then field.OnClickRow(self.entry) end
 end
 
+local forever = QuestieLoader:ImportModule("Forever")
+local questLib = QuestieLoader:ImportModule("QuestieLib")
+local questieTooltips = QuestieLoader:ImportModule("QuestieTooltips")
+local l10n = QuestieLoader:ImportModule("l10n")
+
+-- Use Questie's party reader and objective order. Its tracker tooltip also
+-- advertises a share shortcut that has a different action on our rows.
+function field:GetPartyProgress(id)
+    if not id or InCombatLockdown() or not IsInGroup() or not addon.IsQuestieReady()
+        or not Questie.db.profile.enableTooltips or not (C_TooltipInfo and C_TooltipInfo.GetQuestPartyProgress) then return end
+    local quest = trackerData.GetQuest(id)
+    if not quest then return end
+    local members = forever.GetQuestPartyMembers
+        and forever.GetQuestPartyMembers(C_TooltipInfo.GetQuestPartyProgress(id, true, false))
+    if not members then return nil, quest end -- Only the native tooltip can render restricted data.
+
+    local lines, objectives = {}, {}
+    for _, member in ipairs(members) do
+        local suffix = " (" .. member.classColor .. member.name .. "|r)"
+        if member.complete or (member.isPlayer and (quest:IsComplete() == 1 or quest.isComplete)) then
+            lines[#lines + 1] = Questie:Colorize(l10n("Quest Complete!"), "28FF28") .. suffix
+        else
+            for index, objective in ipairs(member.objectives) do
+                local group = objectives[index] or {}
+                objectives[index] = group
+                group[#group + 1] = questLib:GetRGBForObjective(objective) .. objective.text .. "|r" .. suffix
+            end
+        end
+    end
+    for _, group in ipairs(objectives) do
+        for _, line in ipairs(group) do lines[#lines + 1] = line end
+    end
+    return lines, quest
+end
+
+local partyTooltip, hoveredRow, hoverTicker
+
+local function HidePartyTooltip()
+    hoveredRow = nil
+    if hoverTicker then
+        hoverTicker:Cancel()
+        hoverTicker = nil
+    end
+    if partyTooltip then partyTooltip:Hide() end
+end
+
+local function RefreshPartyTooltip()
+    local row = hoveredRow
+    if not row or not row:IsVisible() or not row:IsMouseOver() then return HidePartyTooltip() end
+    local id = row.entry and row.entry.id
+    local lines, quest = field:GetPartyProgress(id)
+    if not quest then return HidePartyTooltip() end
+    if not partyTooltip then
+        partyTooltip = addon.CreateFrame("GameTooltip", "FieldQuestTooltip", UIParent, "GameTooltipTemplate")
+        partyTooltip:SetClampedToScreen(true)
+        if questieTooltips.RegisterNativeQuestTooltip then questieTooltips.RegisterNativeQuestTooltip(partyTooltip) end
+    end
+    local x = row:GetCenter()
+    local onLeft = x and x * row:GetEffectiveScale() < UIParent:GetWidth() * UIParent:GetEffectiveScale() / 2
+    partyTooltip:SetOwner(row, onLeft and "ANCHOR_RIGHT" or "ANCHOR_LEFT")
+    if lines then
+        local profile = Questie.db.profile
+        partyTooltip:SetText(trackerData.GetColoredQuestName(quest, profile.enableTooltipsQuestLevel, true,
+            type(profile.showQuestIDs) == "table" and profile.showQuestIDs.tooltip))
+        for _, line in ipairs(lines) do partyTooltip:AddLine("   " .. line, 0.93, 0.93, 0.93, true) end
+    elseif not partyTooltip.SetQuestPartyProgress or not partyTooltip:SetQuestPartyProgress(id, false, false) then
+        partyTooltip:Hide()
+        return
+    end
+    partyTooltip:Show()
+end
+
 local hoverRed, hoverGreen, hoverBlue = 0xff, 0xc2, 0x33
 local hoverTextCode = ("|c%%1%02x%02x%02x"):format(hoverRed, hoverGreen, hoverBlue)
 
@@ -427,9 +499,11 @@ end
 local function SetHoverLabel(button, text, color)
     button.labelText, button.labelColor = text, color
     UpdateHoverLabel(button)
+    if button == hoveredRow then RefreshPartyTooltip() end
 end
 
 local function ClearTextHover(button)
+    if button == hoveredRow then HidePartyTooltip() end
     if button.textHovered then
         button.textHovered = nil
         UpdateHoverLabel(button)
@@ -441,6 +515,12 @@ local function HookTextHover(button, label)
     button:HookScript("OnEnter", function(self)
         self.textHovered = true
         UpdateHoverLabel(self)
+        if self.entry and self.entry.id then
+            HidePartyTooltip()
+            hoveredRow = self
+            RefreshPartyTooltip()
+            if hoveredRow then hoverTicker = C_Timer.NewTicker(0.5, RefreshPartyTooltip) end
+        end
     end)
     button:HookScript("OnLeave", ClearTextHover)
     button:HookScript("OnHide", ClearTextHover)
