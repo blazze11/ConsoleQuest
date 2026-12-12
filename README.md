@@ -2,6 +2,8 @@
 
 Console Quest brings Questie quests, map pins, and dungeon information into a controller-friendly Field Journal for **WoW Forever**. Open the journal with `/cq` to choose a quest, follow its chain, or check which bosses and quests are waiting in a dungeon.
 
+[Read the changelog](CHANGELOG.md)
+
 ## Install
 
 Console Quest requires the **WoW Forever** versions of [Questie](https://www.curseforge.com/wow/addons/questie) and [QuestieDB](https://www.curseforge.com/wow/addons/questiedb). Install both, then choose one way to install Console Quest.
@@ -46,7 +48,7 @@ With **OpenMap**, open the world map and press **R3** to enter pan mode. Move th
 
 ## Dungeons and attunements
 
-Open **Dungeon Overview** from the journal, or type `/cq dungeon`. Choose a dungeon to browse its quests, prerequisites, bosses, and loot. During a run, the field tracker shows the timer and defeated bosses. **Raid Attunements** in the Field Journal lets you follow quest chains such as the Onyxia attunement.
+Open **Dungeon Overview** from the journal, or type `/cq dungeon`. Choose a dungeon to browse its quests, prerequisites, bosses, and loot. During a run, the field tracker shows the timer and defeated bosses. Open **Keys & Attunements** in the Field Journal to follow quest chains for the Skeleton Key, the Seal of Ascension, or the Onyxia attunement.
 
 | Dungeon Overview | Boss loot |
 | --- | --- |
