@@ -741,6 +741,21 @@ local function CenterPanOnPlayer(view)
     panStartedMoving = true
 end
 
+local function GetMapPinNode(node, scroll, canvas)
+    local pin = node
+    while pin and pin ~= scroll and pin ~= map do
+        if pin == canvas then
+            -- Addons can draw their own markers directly on the moving canvas.
+            if node ~= canvas then return node end
+            return
+        end
+        if questiePinTemplate and pin.pinTemplate == questiePinTemplate then return pin.icon end
+        -- OpenMap positions its stitched pins in a separate layer of the viewport.
+        if pin.pinTemplate or (pin.look and IsMapValue(pin.u, "number") and IsMapValue(pin.v, "number")) then return pin end
+        pin = pin:GetParent()
+    end
+end
+
 local function GetSelectedMapPin(view, display)
     if not cursorAPI then
         local stitch = OpenMap.MapStitch
@@ -755,13 +770,7 @@ local function GetSelectedMapPin(view, display)
         return
     end
     if not CanUseCursor() then return end
-    local scroll = map.ScrollContainer
-    local pin = ConsolePort:GetCursorNode()
-    while pin and pin ~= scroll and pin ~= map do
-        if questiePinTemplate and pin.pinTemplate == questiePinTemplate then return pin.icon end
-        if pin.pinTemplate or (pin.look and IsMapValue(pin.u, "number") and IsMapValue(pin.v, "number")) then return pin end
-        pin = pin:GetParent()
-    end
+    return GetMapPinNode(ConsolePort:GetCursorNode(), map.ScrollContainer, map:GetCanvas())
 end
 
 local function StartMapPan(useStartMode)
@@ -1248,11 +1257,11 @@ local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId
     end
     if cursorNodes and (inPan or not questId or #candidates == 0) then
         local canvas = map:GetCanvas()
-        -- Scan the viewport so custom overlay objects are included alongside Blizzard's pins.
+        -- Scan the viewport for pin layers, but leave fixed map controls to the UI cursor.
         -- Copy candidates before setting focus, which runs a new scan and replaces this cache.
         for _, candidate in ipairs(cursorNodes(scroll)) do
             local node = candidate.node
-            if node ~= scroll and node ~= canvas and not seen[node] then
+            if not seen[node] and GetMapPinNode(node, scroll, canvas) then
                 if questId or inPan then
                     local id, _, questiePin, pin = GetPinQuest(node)
                     if inPan and pin then node = questiePin and pin.icon or pin end
