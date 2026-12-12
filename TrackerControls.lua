@@ -1126,11 +1126,30 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
         local trackingAction = tracking and tracking.action
         Add("PADRTRIGGER", "RT", trackingAction or "Track quests", not trackingAction, {"Track quests", "Restore tracker"})
     end
-    if details.lootDungeon then
-        if hasChoices then Add("DIRPADVERTICAL", "↑↓", details.boss and canScroll and "Scroll / select" or "Select") end
-        Add("DIRPADHORIZONTAL", "←→", details.boss and "Change boss" or "Change dungeon")
-        if not details.boss then AddDungeonTracking() end
-        if action then Add("PAD1", "A", action, nil, details.boss and {"Expand item", "Collapse item"} or nil) end
+    local function AddItemControls()
+        local row = details.focused
+        local compare = row and row.canCompare
+        local comparing = compare and details.compareKey == row.key
+        Add("PADLSHOULDER", "LB", comparing and "Hide comparison" or "Compare stats", not compare,
+            {"Compare stats", "Hide comparison"})
+        if not details.boss then
+            local actions = details.pinQuest or details:GetQuestChain() or CanOpenDetailsActions(details.questId)
+            Add("PADRSHOULDER", "RB", "Actions", not actions)
+        end
+        Add("PAD1", "A", action or (details.boss and "Expand item" or "Details"), not action,
+            {"Expand item", "Collapse item", "Details"})
+        backReserve = {"Back", "Collapse item"}
+        if details.expandedLootKey then back = "Collapse item" end
+    end
+    if details.boss then
+        Add("DIRPADVERTICAL", "↑↓", details.expandedLootKey and "Change item" or "Select", not hasChoices, "Change item")
+        Add("DIRPADHORIZONTAL", "←→", "Change boss")
+        AddItemControls()
+    elseif details.lootDungeon then
+        if hasChoices then Add("DIRPADVERTICAL", "↑↓", "Select") end
+        Add("DIRPADHORIZONTAL", "←→", "Change dungeon")
+        AddDungeonTracking()
+        if action then Add("PAD1", "A", action) end
     elseif details.questList then
         local id = DetailsActionQuestID()
         local pinList = type(details.questList) == "table"
@@ -1211,17 +1230,11 @@ local function DetailsHint(action, destination, canScroll, hasChoices)
         Add("PAD4", "Y", "Jump to step", not details:CanJumpToChainStep())
         if dungeon and details.expandedQuest then back = "Collapse" end
     else
-        local row = details.focused
         local mapLabel = QuestMapLabel(details.questId)
-        local compare = row and row.canCompare
-        local comparing = compare and details.compareKey == row.key
-        local actions = details.pinQuest or details:GetQuestChain() or CanOpenDetailsActions(details.questId)
-        Add("DIRPADVERTICAL", "↑↓", "Scroll / select", not (canScroll or hasChoices))
-        Add("DIRPADHORIZONTAL", "←→", "Change page", #details.questPages < 2)
-        Add("PADLSHOULDER", "LB", comparing and "Hide comparison" or "Compare stats", not compare,
-            {"Compare stats", "Hide comparison"})
-        Add("PADRSHOULDER", "RB", "Actions", not actions)
-        Add("PAD1", "A", action or "Details", not action, {"Expand item", "Collapse item", "Details"})
+        Add("DIRPADVERTICAL", "↑↓", details.expandedLootKey and "Change item" or "Scroll / select",
+            not (canScroll or hasChoices), {"Scroll / select", "Change item"})
+        Add("DIRPADHORIZONTAL", "←→", "Change page", not details.questPages or #details.questPages < 2)
+        AddItemControls()
         Add("PAD3", "X", mapLabel or "Show on map", not mapLabel, {"Show on map", "Show turn-in"})
         Add("PAD4", "Y", destination or "Quest text", not destination, "Hide quest text")
     end
@@ -2356,7 +2369,6 @@ local function StopDetailScroll()
     if detailScrollKey then
         detailScrollKey = nil
         panel:SetScript("OnUpdate", nil)
-        details:ReleaseBossLootScroll()
     end
 end
 
@@ -2364,11 +2376,6 @@ local function StartDetailScroll(key)
     if detailScrollKey == key then return end
     StopDetailScroll()
     local step = key == "PADDUP" and -1 or 1
-    if details.boss then
-        detailScrollKey = key
-        details:BrowseBossLoot(step)
-        return
-    end
     if not details:BrowseVertically(step) then return end
     detailScrollKey = key
     local wait = 0.28
@@ -2387,7 +2394,11 @@ details:HookScript("OnHide", StopDetailScroll)
 
 local function HandleDetailsButton(button)
     if button == "PADDUP" or button == "PADDDOWN" then
-        local hasSelectableRows = (details.chain and not details.chain.sourceGuide) or (details.lootDungeon and not details.boss)
+        if details.expandedLootKey then
+            details:BrowseItem(button == "PADDUP" and -1 or 1)
+            return
+        end
+        local hasSelectableRows = (details.chain and not details.chain.sourceGuide) or details.lootDungeon
             or details.trackShelf or details.questList
         if hasSelectableRows then
             details:MoveSelection(button == "PADDUP" and -1 or 1)
