@@ -1225,16 +1225,16 @@ end
 
 if cursorAPI and GameTooltip then HookMapTooltip(GameTooltip) end
 
-function QuestieIcons.ScanOtherMapLayers(scroll, canvas)
+function QuestieIcons.ScanOtherMapLayers(scroll, canvas, pinRoot, art)
     -- ConsolePort recursively collects and sorts hit rectangles for every descendant.
     -- Give it the remaining roots together so it still resolves overlapping controls,
     -- without processing Questie's entire layer a second time on each pan update.
     local roots = {}
     for _, child in ipairs({scroll:GetChildren()}) do
-        if child ~= canvas then roots[#roots + 1] = child end
+        if child ~= canvas and child ~= pinRoot then roots[#roots + 1] = child end
     end
     for _, child in ipairs({canvas:GetChildren()}) do
-        if not child:IsForbidden() and child.pinTemplate ~= questiePinTemplate and child:IsVisible() then
+        if child ~= art and not child:IsForbidden() and child.pinTemplate ~= questiePinTemplate and child:IsVisible() then
             roots[#roots + 1] = child
         end
     end
@@ -1308,30 +1308,54 @@ local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId
         end
     end
 
-    if inPan and not cursorAPI then
-        local stitch = OpenMap and OpenMap.MapStitch
-        local pin = stitch and stitch.PinAt and stitch.PinAt(targetX, targetY, 24 * viewScale)
-        if pin and (not questId or GetPinQuest(pin) == questId) then AddNode(pin) end
-        -- Blizzard's canvas is transparent underneath OpenMap's controller view.
-        if padPan then
-            QuestieIcons.ForEach(AddQuestieIcon)
-            return candidates
-        end
-    end
-    if questId or inPan then
-        -- The reticle can target Questie objectives skipped by the ConsolePort cursor.
+    -- Blizzard's canvas is transparent underneath OpenMap's controller view.
+    if (questId or inPan) and not padPan then
         AddQuestPins("QuestPinTemplate")
         if inPan and not questId then
             AddQuestPins("QuestOfferPinTemplate")
             AddQuestPins("StorylineQuestPinTemplate")
         end
+    end
+    local pinRoot, art
+    if sharedPan and addon.MapPanIndex then
+        local nearest, reach = nil, (24 * viewScale) ^ 2
+        local function Visit(icon, questie, near)
+            if questie then
+                if QuestieIcons.IsVisible(icon) and (not padPan or IsWithin(icon, map)) then AddQuestieIcon(icon) end
+            elseif (cursorAPI or near) and icon:IsVisible() and icon:IsMouseEnabled() then
+                if cursorAPI then
+                    if not icon:GetAttribute("nodeignore") and (not questId or GetPinQuest(icon) == questId) then
+                        AddNode(icon)
+                    end
+                else
+                    -- Match OpenMap's PinAt reach and nearest-center rule without its full scan.
+                    local x, y = icon:GetCenter()
+                    if x and y then
+                        local scale = icon:GetEffectiveScale()
+                        local distance = (x * scale - targetX) ^ 2 + (y * scale - targetY) ^ 2
+                        if distance < reach then nearest, reach = icon, distance end
+                    end
+                end
+            end
+        end
+        pinRoot, art = addon.MapPanIndex.Search(hbdPins, padPan ~= nil, targetX, targetY,
+            (maxX - minX) / 2, (maxY - minY) / 2, viewScale, candidates, Visit)
+        if nearest and (not questId or GetPinQuest(nearest) == questId) then AddNode(nearest) end
+    end
+    if not pinRoot and (questId or inPan) then
+        if inPan and not cursorAPI then
+            local stitch = OpenMap and OpenMap.MapStitch
+            local pin = stitch and stitch.PinAt and stitch.PinAt(targetX, targetY, 24 * viewScale)
+            if pin and (not questId or GetPinQuest(pin) == questId) then AddNode(pin) end
+        end
         QuestieIcons.ForEach(AddQuestieIcon)
     end
+    if inPan and padPan then return candidates end
     if cursorNodes and (inPan or not questId or #candidates == 0) then
         local canvas = map:GetCanvas()
         -- Scan the viewport for pin layers, but leave fixed map controls to the UI cursor.
         -- Copy candidates before setting focus, which runs a new scan and replaces this cache.
-        local nodes = sharedPan and QuestieIcons.ScanOtherMapLayers(scroll, canvas) or cursorNodes(scroll)
+        local nodes = sharedPan and QuestieIcons.ScanOtherMapLayers(scroll, canvas, pinRoot, art) or cursorNodes(scroll)
         for _, candidate in ipairs(nodes) do
             local node = candidate.node
             if not seen[node] and GetMapPinNode(node, scroll, canvas) then
@@ -1531,6 +1555,7 @@ local function PositionPanTarget(node, changed)
 end
 
 ClearPanPreview = function()
+    if addon.MapPanIndex then addon.MapPanIndex.Reset() end
     SetPanHover(nil)
     HidePanTarget()
     panTargetNode, nextPanPreview, lastPanScan = nil, nil, nil
@@ -1551,7 +1576,7 @@ UpdatePanPreview = function(force)
         and last.worldX == worldX and last.worldY == worldY and last.zoom == zoom
         and last.viewportLeft == viewportLeft and last.viewportBottom == viewportBottom
         and last.width == width and last.height == height and last.quest == panDestinationQuest
-        and (not panTargetNode or panTargetNode:IsVisible()) then
+        and (not panTargetNode or (panTargetNode:IsVisible() and panTargetNode.data == last.data)) then
         if panHoverNode and not panHoverKind then AnchorPanTooltip(panHoverNode) end
         return
     end
@@ -1561,7 +1586,9 @@ UpdatePanPreview = function(force)
     local candidates = scroll and GetMapCandidates(scroll, nil, nil, nil, panDestinationQuest, true)
     local candidate = candidates and candidates[1]
     local node = candidate and candidate.node
-    local changed = panTargetNode ~= node
+    -- Questie can assign a new quest to the same button between scans.
+    lastPanScan.data = node and node.data
+    local changed = panTargetNode ~= node or (last and last.data ~= lastPanScan.data)
     if changed then
         SetPanHover(nil)
         panTargetNode = node
