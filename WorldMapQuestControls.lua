@@ -90,9 +90,52 @@ local function AddMapMenuCancel(description, restoreCursor)
 end
 
 local padPan
-local function IsPadQuestieIcon(pin)
-    return padPan and hbdPins and hbdPins.worldmapPins and hbdPins.worldmapPins[pin]
-        and pin.miniMapIcon == false and pin.data and not pin.hidden and IsWithin(pin, map)
+local function RegisteredQuestieIcons()
+    if not hbdPins then return end
+    if hbdPins.EnumerateRegisteredWorldMapIcons then
+        -- The iterator's state is Questie's live, read-only registration index.
+        local _, icons = hbdPins.EnumerateRegisteredWorldMapIcons()
+        return icons
+    end
+    return hbdPins.worldmapPins
+end
+
+local function IsVisibleQuestieIcon(icon)
+    if not (icon and icon.miniMapIcon == false and icon.data and not icon.hidden and icon:IsVisible()) then return false end
+    -- Questie can fade the texture out without hiding the button.
+    return not icon.texture or select(4, icon.texture:GetVertexColor()) ~= 0
+end
+
+local function IsQuestieMapIcon(icon)
+    if not IsVisibleQuestieIcon(icon) then return false end
+    if padPan then
+        local icons = RegisteredQuestieIcons()
+        return icons and icons[icon] and IsWithin(icon, map)
+    end
+    local parent = icon:GetParent()
+    return questiePinTemplate and parent and parent.pinTemplate == questiePinTemplate and parent:GetMap() == map
+        and (parent.icon == icon or hbdPins.EnumerateWorldMapIcons ~= nil)
+end
+
+local function ForEachQuestieIcon(visit)
+    if not hbdPins then return end
+    if padPan then
+        -- OpenMap detaches these buttons from the Blizzard canvas while its pad view is up.
+        local icons = RegisteredQuestieIcons()
+        if not icons then return end
+        for icon in pairs(icons) do
+            if IsVisibleQuestieIcon(icon) and IsWithin(icon, map) then visit(icon) end
+        end
+    elseif hbdPins.EnumerateWorldMapIcons then
+        -- Questie 12.21 shares one canvas-sized pin among all placed icons.
+        for icon in hbdPins.EnumerateWorldMapIcons() do
+            if IsVisibleQuestieIcon(icon) then visit(icon) end
+        end
+    elseif questiePinTemplate and map.EnumeratePinsByTemplate then
+        for pin in map:EnumeratePinsByTemplate(questiePinTemplate) do
+            if IsVisibleQuestieIcon(pin.icon) then visit(pin.icon) end
+        end
+    end
 end
 
 local function GetOpenMapQuestPinKind(pin)
@@ -115,11 +158,13 @@ local function GetPinQuest(node)
         elseif (pin.pinTemplate == "QuestOfferPinTemplate" or pin.pinTemplate == "StorylineQuestPinTemplate")
             and pin:GetMap() == map then
             id, nativeOffer = pin.questID, true
-        elseif (questiePinTemplate and pin.pinTemplate == questiePinTemplate and pin:GetMap() == map) or IsPadQuestieIcon(pin) then
-            local icon = pin.icon or pin
-            local info = icon and icon:IsVisible() and not icon.hidden and icon.data
-            local quest = info and info.QuestData
-            if quest then id, name, questiePin = info.Id, quest.name, true end
+        elseif questiePinTemplate and pin.pinTemplate == questiePinTemplate then
+            -- Only the older per-icon wrapper identifies a quest on its own.
+            if pin == node and pin.icon then return GetPinQuest(pin.icon) end
+            return
+        elseif IsQuestieMapIcon(pin) then
+            local quest = pin.data.QuestData
+            if quest then id, name, questiePin = pin.data.Id, quest.name, true end
         else
             openMapKind = GetOpenMapQuestPinKind(pin)
             if openMapKind and IsWithin(pin, map) then id, name = pin.data.id, pin.data.name end
@@ -442,9 +487,8 @@ local function GetPinWaypoint(node)
     local mapID, mapX, mapY
     local api = OpenMapAPI
     if questiePin then
-        local icon = pin.icon or pin
-        mapID = icon.UiMapID
-        if IsMapValue(icon.x, "number") and IsMapValue(icon.y, "number") then mapX, mapY = icon.x / 100, icon.y / 100 end
+        mapID = pin.UiMapID
+        if IsMapValue(pin.x, "number") and IsMapValue(pin.y, "number") then mapX, mapY = pin.x / 100, pin.y / 100 end
     elseif openMapKind then
         return GetOpenMapPinWaypoint(pin)
     elseif pin.GetPosition then
@@ -484,26 +528,16 @@ local function GetQuestsAtOffer(node, id, name, waypoint)
         quests[#quests + 1] = {id = questID, text = questName, waypoint = point or waypoint, fromPin = true}
     end
     Add(id, name, waypoint)
-    if questiePin and (pin.icon or pin).data.Type == "available" and waypoint then
-        local function AddOffer(candidate)
-            local icon = candidate.icon or candidate
-            local info = icon:IsVisible() and not icon.hidden and icon.data
-            if info and info.Type == "available" and info.QuestData and icon.UiMapID == waypoint.mapID then
-                local point = GetPinWaypoint(candidate)
+    if questiePin and pin.data.Type == "available" and waypoint then
+        ForEachQuestieIcon(function(icon)
+            local info = icon.data
+            if info.Type == "available" and info.QuestData and icon.UiMapID == waypoint.mapID then
+                local point = GetPinWaypoint(icon)
                 if point and SameQuestLocation(point.x, point.y, waypoint.x, waypoint.y) then
                     Add(info.Id, info.QuestData.name, point)
                 end
             end
-        end
-        if padPan and hbdPins and hbdPins.worldmapPins then
-            for icon in pairs(hbdPins.worldmapPins) do
-                if IsPadQuestieIcon(icon) then AddOffer(icon) end
-            end
-        elseif map.EnumeratePinsByTemplate then
-            for candidate in map:EnumeratePinsByTemplate(questiePinTemplate) do
-                if candidate.icon then AddOffer(candidate) end
-            end
-        end
+        end)
     elseif openMapKind == "offer" then
         local set = OpenMap.MapStitch.GetPinSet("questoffers")
         for _, candidate in ipairs(set and set.pins or {}) do
@@ -742,17 +776,21 @@ local function CenterPanOnPlayer(view)
 end
 
 local function GetMapPinNode(node, scroll, canvas)
-    local pin = node
+    local pin, child = node
     while pin and pin ~= scroll and pin ~= map do
         if pin == canvas then
             -- Addons can draw their own markers directly on the moving canvas.
             if node ~= canvas then return node end
             return
         end
-        if questiePinTemplate and pin.pinTemplate == questiePinTemplate then return pin.icon end
+        if questiePinTemplate and pin.pinTemplate == questiePinTemplate then
+            local icon = pin.icon or child
+            if IsQuestieMapIcon(icon) then return icon end
+            return
+        end
         -- OpenMap positions its stitched pins in a separate layer of the viewport.
         if pin.pinTemplate or (pin.look and IsMapValue(pin.u, "number") and IsMapValue(pin.v, "number")) then return pin end
-        pin = pin:GetParent()
+        child, pin = pin, pin:GetParent()
     end
 end
 
@@ -1221,14 +1259,19 @@ local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId
         end
     end
 
-    local function AddQuestPins(template, useIcon)
+    local function AddQuestPins(template)
         if not (template and map.EnumeratePinsByTemplate) then return end
-        for pin in map:EnumeratePinsByTemplate(template) do
-            local node = useIcon and pin.icon or pin
+        for node in map:EnumeratePinsByTemplate(template) do
             local id = GetPinQuest(node)
             if id and (not questId or id == questId) and CanRestorePanNode(node, inPan) then
                 AddNode(node)
             end
+        end
+    end
+
+    local function AddQuestieIcon(icon)
+        if (not questId or GetPinQuest(icon) == questId) and CanRestorePanNode(icon, inPan) then
+            AddNode(icon)
         end
     end
 
@@ -1238,11 +1281,7 @@ local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId
         if pin and (not questId or GetPinQuest(pin) == questId) then AddNode(pin) end
         -- Blizzard's canvas is transparent underneath OpenMap's controller view.
         if padPan then
-            for icon in pairs(hbdPins and hbdPins.worldmapPins or {}) do
-                if icon:IsVisible() and IsPadQuestieIcon(icon) and (not questId or GetPinQuest(icon) == questId) then
-                    AddNode(icon)
-                end
-            end
+            ForEachQuestieIcon(AddQuestieIcon)
             return candidates
         end
     end
@@ -1253,7 +1292,7 @@ local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId
             AddQuestPins("QuestOfferPinTemplate")
             AddQuestPins("StorylineQuestPinTemplate")
         end
-        AddQuestPins(questiePinTemplate, true)
+        ForEachQuestieIcon(AddQuestieIcon)
     end
     if cursorNodes and (inPan or not questId or #candidates == 0) then
         local canvas = map:GetCanvas()
@@ -1263,8 +1302,8 @@ local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId
             local node = candidate.node
             if not seen[node] and GetMapPinNode(node, scroll, canvas) then
                 if questId or inPan then
-                    local id, _, questiePin, pin = GetPinQuest(node)
-                    if inPan and pin then node = questiePin and pin.icon or pin end
+                    local id, _, _, pin = GetPinQuest(node)
+                    if inPan and pin then node = pin end
                     if (not questId or id == questId) and not seen[node] and CanRestorePanNode(node, inPan) then
                         AddNode(node)
                     end
@@ -1294,12 +1333,8 @@ local function SelectClosestMapNode(scroll, targetX, targetY, radiusSquared, que
 end
 
 local function HasPanShiftTooltip(node)
-    if not (node and node.miniMapIcon == false and node.data and questiePinTemplate
-        and questieMapTooltip and questieMapTooltip.ShowOnTooltip and questieFrame and questieFrame.ResetHoverHighlights) then
-        return
-    end
-    local parent = node:GetParent()
-    return IsPadQuestieIcon(node) or (parent and parent.pinTemplate == questiePinTemplate and parent.icon == node)
+    return questieMapTooltip and questieMapTooltip.ShowOnTooltip and questieFrame and questieFrame.ResetHoverHighlights
+        and IsQuestieMapIcon(node)
 end
 
 local function CreatePanTooltip(role)
@@ -1316,7 +1351,7 @@ panLogTooltip = CreatePanTooltip("MapPanQuestLogTooltip")
 
 local function ShowPanQuestieTooltip(node)
     -- Questie's modifier event rebuilds the shared GameTooltip.
-    questieMapTooltip.ShowOnTooltip(node, panQuestieTooltip, nil, IsPadQuestieIcon(node) and {node} or nil)
+    questieMapTooltip.ShowOnTooltip(node, panQuestieTooltip, nil, padPan and {node} or nil)
     if panQuestieTooltip:IsShown() then panQuestieTooltip:SetAnchorType("ANCHOR_RIGHT", 8, 0) end
 end
 
