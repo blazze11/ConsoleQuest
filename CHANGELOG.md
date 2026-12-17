@@ -1,6 +1,6 @@
 # Console Quest changelog
 
-## 1.1.1 — Unreleased
+## [1.1.1](https://github.com/blazze11/ConsoleQuest/releases/tag/v1.1.1) — December 17, 2026
 
 - **R3 pan mode** can select individual Questie icons again on OpenMap, including in its controller view.
 - The reticle checks nearby Questie and OpenMap icons first, reducing how many icons it scans as you pan across crowded maps.
