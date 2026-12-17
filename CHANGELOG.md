@@ -1,5 +1,11 @@
 # Console Quest changelog
 
+## 1.1.1 — Unreleased
+
+- **R3 pan mode** can select individual Questie icons again on OpenMap, including in its controller view.
+- The reticle checks nearby Questie and OpenMap icons first, reducing how many icons it scans as you pan across crowded maps.
+- The highlight stays on the quest marker when you press **X** to focus or unfocus it.
+
 ## [1.1.0](https://github.com/blazze11/ConsoleQuest/releases/tag/v1.1.0) — December 12, 2026
 
 - **Quest Details** shows objectives, rewards, and reputation together. Use D-pad left or right to switch quests and **Y** to read the quest text.
