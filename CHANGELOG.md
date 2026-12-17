@@ -6,6 +6,19 @@
 - The reticle checks nearby Questie and OpenMap icons first, reducing how many icons it scans as you pan across crowded maps.
 - The highlight stays on the quest marker when you press **X** to focus or unfocus it.
 
+### Recommended settings for smoother panning
+
+- **Questie → Icons** — Set **Objective Icon Theme** to **Blizzard**. This replaces Questie’s individual enemy and item icons with Blizzard’s quest markers. Leave **Enable Map Icons** on to keep Questie’s pickup and turn-in markers.
+- **OpenMap → More → Moving about** — Turn off **Load the zone in view** if the map hitches just after you stop panning. This skips the automatic refresh of map pins when you cross a zone boundary. Some quest areas and addon pins may stay tied to the zone where you opened the map.
+
+To have Questie follow the quest you select in Blizzard’s map or quest log, turn on **Questie → Tracker → Follow Blizzard Super Tracking**. This controls quest focus separately from the icon theme.
+
+### Performance findings
+
+With 2,000 Questie icons in an offline test, the reticle chose the same target as a full scan on all 120 pan and zoom updates. On the busiest update, it checked **80 icons** for position and size, down from **2,000**.
+
+In Winterspring at 2.5× zoom, OpenMap’s benchmark averaged **8.8 ms per frame** while panning with Blizzard quest markers, down from **25.3 ms** in an earlier run on the same system. Several settings changed between runs, so the results don’t isolate the effect of the icon theme. The benchmark skips automatic zone switching and doesn’t exercise R3 controls.
+
 ## [1.1.0](https://github.com/blazze11/ConsoleQuest/releases/tag/v1.1.0) — December 12, 2026
 
 - **Quest Details** shows objectives, rewards, and reputation together. Use D-pad left or right to switch quests and **Y** to read the quest text.
