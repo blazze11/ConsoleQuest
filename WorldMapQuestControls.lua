@@ -679,6 +679,10 @@ local function CenterPanOnNode(view, node, instant)
     local scale = node:GetEffectiveScale() / scroll:GetEffectiveScale()
     local targetWorldX = worldX + (nodeCenterX * scale - centerX) * 2 * halfWidth / width
     local targetWorldY = worldY - (nodeCenterY * scale - centerY) * 2 * halfHeight / height
+    if lastPanScan and lastPanScan.focusId and node == panTargetNode then
+        panTarget:SetPoint("CENTER", node, "CENTER")
+        lastPanScan.focusId = nil
+    end
     panStickX, panStickY, zoomTilt, zoomLimit = nil, nil, 0, nil
     if instant or padPan then
         view.ShowNow(targetWorldX, targetWorldY, zoom)
@@ -1061,16 +1065,20 @@ end
 
 -- Keep the glow in the same map layer while super tracking recycles the badge.
 -- Its parent (the canvas or OpenMap's pin cell) survives the redraw.
-local function HoldQuestGlow(id)
-    local last, node = lastPanScan, panTargetNode
-    if not (last and node and (node.pinTemplate == "QuestPinTemplate" or node.questMark)) then return end
+local function AnchorQuestGlow(node)
+    if not (node.pinTemplate == "QuestPinTemplate" or node.questMark) then return end
     local parent = panTarget:GetParent()
-    local x, y = panTarget:GetCenter()
+    local x, y = node:GetCenter()
     local cx, cy = parent:GetCenter()
     if not (x and y and cx and cy) then return end
-    local scale = parent:GetEffectiveScale() / panTarget:GetEffectiveScale()
-    panTarget:SetPoint("CENTER", parent, "CENTER", x - cx * scale, y - cy * scale)
-    last.focusId, last.retryAt = id, GetTime() + 0.8
+    local scale, parentScale = node:GetEffectiveScale(), parent:GetEffectiveScale()
+    local glowScale = panTarget:GetEffectiveScale()
+    local dx, dy = (x * scale - cx * parentScale) / glowScale, (y * scale - cy * parentScale) / glowScale
+    local _, relative, _, oldX, oldY = panTarget:GetPoint(1)
+    if relative ~= parent or dx ~= oldX or dy ~= oldY then
+        panTarget:SetPoint("CENTER", parent, "CENTER", dx, dy)
+    end
+    return true
 end
 
 local function GetPanQuestTarget(key)
@@ -1133,7 +1141,9 @@ panInput:SetScript("OnGamePadButtonUp", function(self, key)
         local id, name, focused, useQuestie = GetPanQuestTarget(key)
         if id ~= pressed then return end
         if key == questFocusKey then
-            HoldQuestGlow(id)
+            if lastPanScan and (lastPanScan.focusId == id or AnchorQuestGlow(panTargetNode)) then
+                lastPanScan.focusId, lastPanScan.focusUntil = id, GetTime() + 0.8
+            end
             ToggleQuestFocus(id, focused, useQuestie)
         elseif id == panTargetNode then
             OpenPanPanel(function(onClose)
@@ -1547,7 +1557,7 @@ local function HidePanTarget()
     panTarget:SetParent(panInput)
 end
 
-local function PositionPanTarget(node, changed)
+local function PositionPanTarget(node, changed, heldQuest, focusUntil)
     if not node then
         if changed then HidePanTarget() end
         return
@@ -1558,7 +1568,9 @@ local function PositionPanTarget(node, changed)
         panTarget:SetParent(parent)
         changed = true
     end
-    if changed then
+    if heldQuest and AnchorQuestGlow(node) then
+        lastPanScan.focusId, lastPanScan.focusUntil = heldQuest, focusUntil
+    elseif changed then
         panTarget:ClearAllPoints()
         panTarget:SetPoint("CENTER", node, "CENTER")
     end
@@ -1582,8 +1594,10 @@ UpdatePanPreview = function(force)
     local now = GetTime()
     local last = lastPanScan
     local heldQuest = last and last.focusId
-    if heldQuest and (now >= last.retryAt or zoomTilt ~= 0 or (panStickX and (panStickX ~= 0 or panStickY ~= 0))) then
+    if heldQuest and (zoomTilt ~= 0 or (panStickX and (panStickX ~= 0 or panStickY ~= 0))) then
         heldQuest, force = nil, true
+    elseif heldQuest and not panTargetNode and now >= last.focusUntil then
+        force = true
     end
     if not force and nextPanPreview and now < nextPanPreview then return end
     nextPanPreview = now + 0.18
@@ -1592,11 +1606,12 @@ UpdatePanPreview = function(force)
     local mapId = map:GetMapID()
     local viewportLeft, viewportBottom, width, height
     if scroll then viewportLeft, viewportBottom, width, height = scroll:GetRect() end
-    local stationary = last and now < last.retryAt and last.scroll == scroll and last.mapId == mapId
+    local stationary = last and last.scroll == scroll and last.mapId == mapId
         and last.worldX == worldX and last.worldY == worldY and last.zoom == zoom
         and last.viewportLeft == viewportLeft and last.viewportBottom == viewportBottom
         and last.width == width and last.height == height and last.quest == panDestinationQuest
-    if not force and stationary and (not heldQuest or GetPinQuest(panTargetNode) == heldQuest)
+    if not stationary then heldQuest = nil end
+    if not force and stationary and now < last.retryAt and (not heldQuest or GetPinQuest(panTargetNode) == heldQuest)
         and (not panTargetNode or (panTargetNode:IsVisible() and panTargetNode.data == last.data)) then
         if panHoverNode and not panHoverKind then AnchorPanTooltip(panHoverNode) end
         return
@@ -1605,11 +1620,16 @@ UpdatePanPreview = function(force)
     local candidates = scroll and GetMapCandidates(scroll, nil, nil, nil, panDestinationQuest, true)
     local candidate = candidates and candidates[1]
     local node = candidate and candidate.node
-    if heldQuest and stationary and GetPinQuest(node) ~= heldQuest then
-        -- A gap in the redraw must not redirect a button press to a nearby quest.
-        SetPanHover(nil)
-        panTargetNode = nil
-        return
+    -- Multiple redraws can replace the same quest even after the next idle scan.
+    -- Only a missing badge has a deadline. Rescans never extend it.
+    if heldQuest and GetPinQuest(node) ~= heldQuest then
+        if now < last.focusUntil then
+            -- A gap in the redraw must not redirect a button press to a nearby quest.
+            SetPanHover(nil)
+            panTargetNode = nil
+            return
+        end
+        heldQuest = nil
     end
     lastPanScan = {retryAt = now + 0.8, scroll = scroll, mapId = mapId, worldX = worldX, worldY = worldY, zoom = zoom,
         viewportLeft = viewportLeft, viewportBottom = viewportBottom, width = width, height = height, quest = panDestinationQuest}
@@ -1622,7 +1642,7 @@ UpdatePanPreview = function(force)
     elseif panHoverNode and not panHoverKind then
         AnchorPanTooltip(panHoverNode)
     end
-    PositionPanTarget(node, changed or (last and last.focusId))
+    PositionPanTarget(node, changed or (last and last.focusId), heldQuest, last and last.focusUntil)
 end
 
 TogglePanTooltip = function(mode)
