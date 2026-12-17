@@ -1059,23 +1059,17 @@ local function PanCancelUp(self, cancel)
     if cancel then StopMapPan(true) end
 end
 
--- Super tracking can release the badge and reuse its frame for a different quest.
--- Leave only the glow at its viewport position until the replacement is ready.
+-- Keep the glow in the same map layer while super tracking recycles the badge.
+-- Its parent (the canvas or OpenMap's pin cell) survives the redraw.
 local function HoldQuestGlow(id)
     local last, node = lastPanScan, panTargetNode
-    if not (last and last.scroll and node and (node.pinTemplate == "QuestPinTemplate" or node.questMark)) then return end
-    local x, y = node:GetCenter()
-    local cx, cy = last.scroll:GetCenter()
+    if not (last and node and (node.pinTemplate == "QuestPinTemplate" or node.questMark)) then return end
+    local parent = panTarget:GetParent()
+    local x, y = panTarget:GetCenter()
+    local cx, cy = parent:GetCenter()
     if not (x and y and cx and cy) then return end
-    local scale, viewportScale = node:GetEffectiveScale(), last.scroll:GetEffectiveScale()
-    panTarget:ClearAllPoints()
-    panTarget:SetParent(panInput)
-    local s = panTarget:GetEffectiveScale()
-    panTarget:SetPoint("CENTER", last.scroll, "CENTER", (x * scale - cx * viewportScale) / s,
-        (y * scale - cy * viewportScale) / s)
-    panTarget:SetFrameStrata(node:GetFrameStrata())
-    panTarget:SetFrameLevel(math.max(0, node:GetFrameLevel() - 1))
-    ResizePanTargetGlow(node, last.zoom)
+    local scale = parent:GetEffectiveScale() / panTarget:GetEffectiveScale()
+    panTarget:SetPoint("CENTER", parent, "CENTER", x - cx * scale, y - cy * scale)
     last.focusId, last.retryAt = id, GetTime() + 0.8
 end
 
