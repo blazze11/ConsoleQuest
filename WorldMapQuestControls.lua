@@ -328,7 +328,7 @@ local function ReadPanZone(view, worldX, worldY)
         local ok, zoneText = pcall(view.PlaceLabel, mapID, mapX, mapY, true)
         if ok and IsMapValue(zoneText, "string") then title = zoneText end
     end
-    return {mapX = mapX, mapY = mapY, title = title, mapID = mapID}
+    return {x = mapX, y = mapY, title = title, mapID = mapID}
 end
 
 local function GetPanPosition()
@@ -356,14 +356,18 @@ local function UpdatePanMapInfo(view)
     local worldX, worldY = GetPanPosition()
     worldX, worldY = IsMapValue(worldX, "number") and worldX or nil, IsMapValue(worldY, "number") and worldY or nil
     local now = GetTime()
+    local freshZone
     if not panZoneInfo or panZoneInfo.view ~= view or panZoneInfo.worldX ~= worldX or panZoneInfo.worldY ~= worldY
         or now >= panZoneInfo.retryAt then
         panZoneInfo = ReadPanZone(view, worldX, worldY)
         panZoneInfo.view, panZoneInfo.worldX, panZoneInfo.worldY = view, worldX, worldY
         panZoneInfo.retryAt = now + 0.8
+        freshZone = panZoneInfo
     end
-    WriteCoordinates(diamondCoordinates, "Cursor", panZoneInfo.mapX, panZoneInfo.mapY)
+    WriteCoordinates(diamondCoordinates, "Cursor", panZoneInfo.x, panZoneInfo.y)
     ShowZone(panZoneInfo.title, panZoneInfo.mapID)
+    -- The host map can change while stationary. Only share this refresh's lookup.
+    return freshZone
 end
 
 local panShortcut = addon.CreateFrame("Frame", "MapPanShortcut", map)
@@ -588,23 +592,24 @@ local function IsPanMarkerUnderReticle(view, worldX, worldY, zoom, marker)
     return offsetX * offsetX + offsetY * offsetY <= radius * radius
 end
 
-local function GetPanMarkerAction(view)
+local function GetPanMarkerAction(view, freshZone)
     if not (view and OpenMapAPI.MapAt and OpenMapAPI.MapFromWorld) then return end
     local worldX, worldY, zoom = GetPanPosition()
-    if not (worldX and worldY) then return end
+    if not (IsMapValue(worldX, "number") and IsMapValue(worldY, "number")) then return end
     local marker = addon.GetQuestWaypoint()
     if marker and IsPanMarkerUnderReticle(view, worldX, worldY, zoom, marker) then return marker, true end
-    local mapID = OpenMapAPI.MapAt(worldX, worldY)
+    if freshZone and (freshZone.worldX ~= worldX or freshZone.worldY ~= worldY) then freshZone = nil end
+    local point = freshZone or {mapID = OpenMapAPI.MapAt(worldX, worldY)}
     local worldMapID = OpenMap.MapStitch and OpenMap.MapStitch.WORLD
-    if not mapID or mapID == worldMapID then return end
-    local mapX, mapY = OpenMapAPI.MapFromWorld(mapID, worldX, worldY)
-    local point = {mapID = mapID, x = mapX, y = mapY}
+    if not IsMapValue(point.mapID, "number") or point.mapID == worldMapID then return end
+    if not freshZone then point.x, point.y = OpenMapAPI.MapFromWorld(point.mapID, worldX, worldY) end
     if addon.CanSetQuestWaypoint(point) then return point end
 end
 
 local function TogglePanMarker()
     if GetOpenMenu() or GetCurrentKeyBoardFocus() then return end
-    local point, remove = GetPanMarkerAction(GetPanView())
+    local view = GetPanView()
+    local point, remove = GetPanMarkerAction(view)
     if remove then
         addon.ClearQuestWaypoint()
     elseif point then
@@ -1924,8 +1929,8 @@ local function SetMapPrompts(prompts, layout)
     end
 end
 
-local function UpdatePanHints(view)
-    local point, remove = GetPanMarkerAction(view)
+local function UpdatePanHints(view, freshZone)
+    local point, remove = GetPanMarkerAction(view, freshZone)
     local markerLabel = remove and "Remove marker" or "Place marker"
     local clearReady = clearMarkersReadyAt and GetTime() >= clearMarkersReadyAt
     local id = GetPinQuest(panTargetNode)
@@ -2112,10 +2117,10 @@ local function UpdateHint()
     end
     if panInput:IsShown() and view then
         SetMapCursorBindings(nil)
-        UpdatePanMapInfo(view)
+        local freshZone = UpdatePanMapInfo(view)
         LayoutMapHeader()
         mapFooter:Show()
-        UpdatePanHints(view)
+        UpdatePanHints(view, freshZone)
         hint:Show()
         return
     end
