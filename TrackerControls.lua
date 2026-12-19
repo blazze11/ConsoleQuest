@@ -19,8 +19,7 @@ local mapEligibility = QuestieLoader:ImportModule("TrackerMapEligibility")
 local distanceUtils = QuestieLoader:ImportModule("DistanceUtils")
 local zones = QuestieLoader:ImportModule("ZoneDB")
 local questCache = QuestieLoader:ImportModule("QuestLogCache")
-local toggleQuestNotes = QuestieLoader:ImportModule("MapIconVisibility").ToggleQuestNotes
-    or QuestieLoader:ImportModule("QuestieQuest").ToggleQuestNotes
+local questieAPI = Questie.API
 
 local sorts = {
     {"byZone", "Zone"},
@@ -868,13 +867,19 @@ function addon.RefreshDungeonTrackerMenu()
     end
 end
 
+-- Questie has public focus commands but no focused-ID getter. Blizzard
+-- supertracking can point at a different quest and must never authorize a clear.
+local function GetQuestieFocusId()
+    local character = Questie.db and Questie.db.char
+    return character and character.TrackerFocus
+end
+
 local function GetDisplayedFocusId()
     local id = compat.GetSuperTrackedQuestID and compat.GetSuperTrackedQuestID()
     if not (issecretvalue and issecretvalue(id)) and type(id) == "number" and id > 0 then
         return id
     end
-    local character = Questie.db and Questie.db.char
-    return character and character.TrackerFocus
+    return GetQuestieFocusId()
 end
 addon.GetDisplayedTrackerFocusID = GetDisplayedFocusId
 
@@ -898,10 +903,12 @@ TrackerSort = function(direction)
 end
 
 local function GetFocusTarget(id)
-    if not (id and trackerMenu.addFocusUnfocusOption and trackerData.ContainsQuest(id)) then return end
+    if not (questieAPI and questieAPI.isReady and type(questieAPI.SetFocusQuest) == "function"
+        and type(questieAPI.ClearFocusQuest) == "function"
+        and type(id) == "number" and id > 0 and trackerData.ContainsQuest(id)) then return end
     local quest = trackerData.GetQuest(id)
     if not quest then return end
-    if Questie.db.char.TrackerFocus == id then return quest, true end
+    if GetQuestieFocusId() == id then return quest, true end
     local capabilities = mapEligibility.GetCapabilities and mapEligibility.GetCapabilities(quest)
     if capabilities and capabilities.canFocusQuest then return capabilities.quest, false end
 end
@@ -1550,16 +1557,22 @@ local function ChangeVisibility(id)
     RefreshAfterLayout()
 end
 
+local function SetQuestieFocus(id)
+    if not (questieAPI.isReady and type(questieAPI.SetFocusQuest) == "function"
+        and type(id) == "number" and id > 0) then return false end
+    return questieAPI.SetFocusQuest(id)
+end
+
 local function ChangeFocus(id)
     if InCombatLockdown() then return end
     local quest, wasFocused = GetFocusTarget(id)
     if not quest then return end
-    local actions = {}
-    trackerMenu.addFocusUnfocusOption(actions, quest)
-    if not actions[1] then return end
-    actions[1].func()
-    if not wasFocused and Questie.db.char.TrackerFocus == id and not field:IsWatched(id) then
-        field:ToggleWatch(id)
+    if wasFocused then
+        -- ClearFocusQuest takes no ID. Recheck ownership immediately before calling.
+        if GetQuestieFocusId() ~= id or not questieAPI.ClearFocusQuest() then return end
+    else
+        if not SetQuestieFocus(id) or GetQuestieFocusId() ~= id then return end
+        if not field:IsWatched(id) then field:ToggleWatch(id) end
     end
     RefreshAfterLayout()
 end
@@ -1568,7 +1581,7 @@ addon.ToggleQuestieFocus = ChangeFocus
 
 local progressSnapshots = {}
 local canAutoFocus = questCache and questCache.CheckForChanges and questCache.questLog_DO_NOT_MODIFY
-    and trackerUtils.FocusQuest and toggleQuestNotes
+    and questieAPI and type(questieAPI.SetFocusQuest) == "function"
 
 GetSettingValue = function(key)
     if key == "autoFocusOnProgress" and not canAutoFocus then return end
@@ -1657,8 +1670,7 @@ local function ScheduleAutoFocus()
         end
         table.sort(candidates)
         for _, id in ipairs(candidates) do
-            if IsTrackedQuest(id) and trackerUtils:FocusQuest(id) then
-                toggleQuestNotes(false)
+            if IsTrackedQuest(id) and SetQuestieFocus(id) then
                 field:QueueRefresh()
                 return
             end
