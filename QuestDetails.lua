@@ -584,7 +584,11 @@ function addon.GetMapQuestPreview(id, waypoint, loadedObjectives)
     local level = (override and override.questLevel) or ReadAPIResult(questLib.GetEffectiveQuestLevel, id)
         or ReadAPIResult(questData.Quest, id, "questLevel")
     local minimum = addon.GetQuestMinimumLevel(id)
-    local _, questType = ReadAPIResult(questDB.GetQuestTagInfo, id)
+    local questType = addon.GetLocalQuestTag and addon.GetLocalQuestTag(id)
+    if not questType then
+        local _, tag = ReadAPIResult(questDB.GetQuestTagInfo, id)
+        questType = tag
+    end
     local facts = {}
     if zoneName and zoneName ~= "" then facts[#facts + 1] = zoneName end
     if weekly then facts[#facts + 1] = "Weekly" end
@@ -1952,7 +1956,7 @@ local function AddQuestLogRows(addRow)
             state = "ready"
             ready = ready + 1
         end
-        local text = addon.ColorJournalQuestPrefix(trackerData.GetColoredQuestName(quest, true, true))
+        local text = addon.ColorJournalQuestPrefix(addon.GetQuestLogTitle(quest, true, trackerData.GetColoredQuestName))
         local weekly = weeklyQuests[quest.Id]
         local label = weekly and (text .. " " .. colorCodes.active .. "(Weekly)|r") or text
         addRow(label, "quest", weekly and symbols.weekly or QuestStatusIcon(state), quest.Id, nil,

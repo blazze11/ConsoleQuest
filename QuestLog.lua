@@ -1,5 +1,32 @@
 local _, addon = ...
 local log = C_QuestLog or {}
+local questInfo = addon.foreverQuestInfo or {}
+local locale = GetLocale and GetLocale() or "enUS"
+local suffixes = {Dungeon = "D", Elite = "+", Raid = "R", PvP = "", ["World Event"] = "W"}
+
+-- Questie's translated tag names also determine the level suffix in many locales.
+function addon.GetLocalQuestTag(id)
+    if locale == "enUS" or locale == "enGB" then
+        local info = questInfo[id]
+        return info and info.tag
+    end
+end
+
+function addon.GetLocalQuestPrefix(id, level)
+    local suffix = suffixes[addon.GetLocalQuestTag(id)]
+    if suffix and level then return "[" .. level .. suffix .. "] " end
+end
+
+-- Ask the existing formatter for the colored name and completion state only
+-- when the snapshot supplies the prefix. Keep the prefix inside its color span.
+function addon.GetQuestLogTitle(label, showLevel, formatter)
+    local prefix = showLevel and addon.GetLocalQuestPrefix(label.Id, label.level)
+    if not prefix then return formatter(label, showLevel, true) end
+    local name = formatter(label, false, true)
+    local color = name:match("^|c%x%x%x%x%x%x%x%x")
+    if color then return color .. prefix .. name:sub(#color + 1) end
+    return prefix .. name
+end
 
 local function IsSecret(value)
     return issecretvalue and issecretvalue(value)

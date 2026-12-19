@@ -949,7 +949,7 @@ local function BuildQuests(sort)
             local autoCollapsible = autoCollapse and ready and not timed
             local entry = {
                 id = id, key = id, name = label.name,
-                text = trackerData.GetColoredQuestName(label, Questie.db.profile.trackerShowQuestLevel, true),
+                text = addon.GetQuestLogTitle(label, Questie.db.profile.trackerShowQuestLevel, trackerData.GetColoredQuestName),
                 level = label.level, groupName = QuestZone(label),
                 isCollapsed = collapsed[id] == true or (autoCollapsible and not expandedCompletedQuests[id]) or false,
                 autoCollapsible = autoCollapsible, expandable = true,

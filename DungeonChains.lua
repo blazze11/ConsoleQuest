@@ -8,18 +8,12 @@ local questLib = QuestieLoader:ImportModule("QuestieLib")
 local professions = QuestieLoader:ImportModule("QuestieProfessions")
 local corrections = QuestieLoader:ImportModule("QuestieCorrections")
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
-local contentPhases = QuestieLoader:ImportModule("ContentPhases")
-local laterPhaseStatus = "Later phase"
-local cachedPhase, laterQuests
+local questInfo = addon.foreverQuestInfo or {}
+local unavailableStatus = "Currently unavailable"
 
-local function IsLaterPhaseQuest(id)
-    local phase = Questie.IsForever and contentPhases and contentPhases.activePhases and contentPhases.activePhases.Forever
-    if type(phase) ~= "number" or not contentPhases.BlacklistForeverQuestsByPhase then return false end
-    if cachedPhase ~= phase then
-        laterQuests = contentPhases.BlacklistForeverQuestsByPhase({}, phase)
-        cachedPhase = phase
-    end
-    return laterQuests[id] == true
+local function IsUnavailable(id)
+    local info = questInfo[id]
+    return info and info.status == "unavailable"
 end
 
 local catalogueQuests = addon.foreverDungeonQuests or {}
@@ -691,7 +685,7 @@ end
 function addon.GetDungeonQuestStarter(id)
     local questArea = dungeonByArea and questData.Quest(id, "zoneOrSort")
     if not (addon.GetDungeonChain(id) or dungeonByArea and dungeonByArea[questArea]) then return end
-    if IsTurnedIn(id) or IsOnQuest(id) or IsLaterPhaseQuest(id) then return end
+    if IsTurnedIn(id) or IsOnQuest(id) or IsUnavailable(id) then return end
     local _, starters = GetEndpoint(id, "startedBy")
     if not (starters and distanceUtils.GetNearestFinisherOrStarter and zones.GetUiMapIdByAreaId) then return end
     local spawn, area = distanceUtils.GetNearestFinisherOrStarter(starters)
@@ -753,7 +747,7 @@ local function ListCataloguePrerequisites(quest, byId)
                 local option = byId[math.abs(candidate)]
                 if option then
                     local rank = option.state == "completed" and 4 or option.state == "ready" and 3
-                        or option.state == "active" and 2 or option.status == laterPhaseStatus and -1
+                        or option.state == "active" and 2 or option.status == unavailableStatus and -1
                         or option.state == "locked" and 0 or 1
                     if not priority or rank > priority then alternative, priority = candidate, rank end
                 end
@@ -800,8 +794,8 @@ local function GetCurrentChainStep(entry, prerequisites, objective)
             nextRequired = step
         end
     end
-    if entry.status == laterPhaseStatus then return nil, entry end
-    if nextRequired.status == laterPhaseStatus then return nil, nextRequired end
+    if entry.status == unavailableStatus then return nil, entry end
+    if nextRequired.status == unavailableStatus then return nil, nextRequired end
     return nextRequired
 end
 
@@ -956,6 +950,7 @@ local function QuestTitle(id, name, grouped)
         or questData.Quest(id, "questLevel")
     if not level or level <= 0 then return name end
     local prefix = dungeonQuests[id] and ("[%dD] "):format(level)
+        or addon.GetLocalQuestPrefix and addon.GetLocalQuestPrefix(id, level)
         or questLib.GetLevelString and questLib:GetLevelString(id, level) or ("[%d] "):format(level)
     if override and override.outsideDungeon then prefix = prefix:gsub("D%]", "]") end
     prefix = prefix:gsub("%s+$", "")
@@ -1062,7 +1057,7 @@ local function GetQuestStatus(id, level, races, classes, any, all, override)
         end
         return "In progress", "active"
     end
-    if IsLaterPhaseQuest(id) then return laterPhaseStatus, "locked" end
+    if IsUnavailable(id) then return unavailableStatus, "locked" end
     local restricted = CharacterRestriction(races, classes)
     if restricted then return restricted, "locked" end
     if level and level > 1 then
@@ -1092,7 +1087,7 @@ function addon.GetQuestListState(id)
 end
 
 function addon.GetDungeonChainSteps(route)
-    local steps, activeId, nextId, firstVisiblePhaseId = {}, nil, nil, nil
+    local steps, activeId, nextId, firstVisibleId = {}, nil, nil, nil
     local _, areas = addon.GetDungeonCatalogue()
     for _, id in ipairs(route) do
         local name = QuestName(id)
@@ -1103,7 +1098,7 @@ function addon.GetDungeonChainSteps(route)
             local classes = RequiredClasses(id)
             local any, all = ReadPrerequisites(id, route)
             local status, state = GetQuestStatus(id, level, races, classes, any, all, override)
-            if status ~= laterPhaseStatus then firstVisiblePhaseId = firstVisiblePhaseId or id end
+            if status ~= unavailableStatus then firstVisibleId = firstVisibleId or id end
             if state == "ready" or state == "active" then
                 activeId = activeId or id
             elseif not state then
@@ -1123,7 +1118,7 @@ function addon.GetDungeonChainSteps(route)
         end
     end
     local grouped = route.grouped and GroupDungeonSteps(route, steps, areas[route.area])
-    return steps, activeId or nextId or firstVisiblePhaseId, grouped
+    return steps, activeId or nextId or firstVisibleId, grouped
 end
 
 function addon.GetDungeonQuestCount(dungeon)
@@ -1297,7 +1292,9 @@ local function GetStandaloneDungeonName(id, route, entry)
     end
     local _, areas = addon.GetDungeonCatalogue()
     local dungeon = areas[questData.Quest(id, "zoneOrSort")]
-    if dungeon and questDB.IsDungeonQuest and questDB.IsDungeonQuest(id) then
+    if not dungeon then return end
+    local tag = questInfo[id] and questInfo[id].tag
+    if tag == "Dungeon" or (not tag and questDB.IsDungeonQuest and questDB.IsDungeonQuest(id)) then
         return dungeonShortNames[dungeon.id] or dungeon.name
     end
 end
@@ -1400,7 +1397,7 @@ function addon.GetDungeonQuestPreview(route, id, chainRoot)
             or (stops and stops[2]) or addon.GetQuestLocation(id, "finishedBy"),
         position = position,
         chainName = position and entry.id ~= id and entry.name or nil,
-        progress = quest.status == laterPhaseStatus and laterPhaseStatus or (progress ~= prerequisite and progress or nil),
+        progress = quest.status == unavailableStatus and unavailableStatus or (progress ~= prerequisite and progress or nil),
         prerequisite = prerequisite,
     }
 end
