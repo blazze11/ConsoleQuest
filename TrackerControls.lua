@@ -18,7 +18,6 @@ local compat = QuestieLoader:ImportModule("QuestieCompat")
 local mapEligibility = QuestieLoader:ImportModule("TrackerMapEligibility")
 local distanceUtils = QuestieLoader:ImportModule("DistanceUtils")
 local zones = QuestieLoader:ImportModule("ZoneDB")
-local questCache = QuestieLoader:ImportModule("QuestLogCache")
 local questieAPI = Questie.API
 
 local sorts = {
@@ -1577,9 +1576,11 @@ end
 
 addon.ToggleQuestieFocus = ChangeFocus
 
-local progressSnapshots = {}
-local canAutoFocus = questCache and questCache.CheckForChanges and questCache.questLog_DO_NOT_MODIFY
-    and questieAPI and type(questieAPI.SetFocusQuest) == "function"
+local updateReasons = questieAPI and questieAPI.Enums and questieAPI.Enums.QuestUpdateTriggerReason
+local canAutoFocus = updateReasons and updateReasons.QUEST_UPDATED
+    and questieAPI.RegisterForQuestUpdates and questieAPI.RegisterOnReady
+    and type(questieAPI.SetFocusQuest) == "function" and C_QuestLog and C_QuestLog.GetInfo
+    and C_QuestLog.GetQuestObjectives and C_QuestLog.IsComplete and C_QuestLog.IsFailed
 
 GetSettingValue = function(key)
     if key == "autoFocusOnProgress" and not canAutoFocus then return end
@@ -1634,20 +1635,6 @@ function addon.PopulateMapSettingsMenu(root)
     end
 end
 
-local function HasQuestProgress(previous, current)
-    if not previous or previous == current then return false end
-    if previous.isComplete ~= 1 and current.isComplete == 1 then return true end
-    for index, objective in pairs(current.objectives) do
-        local old = previous.objectives[index]
-        -- Questie can normalize display counts on completion. Compare the raw progress instead.
-        if old and old.type == objective.type and not old.raw_finished
-            and (objective.raw_finished or (objective.raw_numFulfilled or 0) > (old.raw_numFulfilled or 0)) then
-            return true
-        end
-    end
-    return false
-end
-
 local function IsTrackedQuest(id)
     return addon.IsQuestInLog(id) and addon.IsControllerQuestTracked(id)
 end
@@ -1690,31 +1677,92 @@ local function ScheduleAutoFocus()
     end)
 end
 
-local function ScanQuestProgress(seed)
-    local nextSnapshots, candidates = {}, {}
-    -- Cache entries are replaced on progress. Keep references and read only Questie's raw fields.
-    for id, quest in pairs(questCache.questLog_DO_NOT_MODIFY) do
-        nextSnapshots[id] = quest
-        if not seed and HasQuestProgress(progressSnapshots[id], quest) and IsTrackedQuest(id) then
-            candidates[#candidates + 1] = id
+local progressSnapshots, changedQuests = {}, {}
+local scanScheduled
+
+local function ForgetQuestProgress(id)
+    progressSnapshots[id], changedQuests[id] = nil, nil
+    if pendingAutoFocus then
+        for index = #pendingAutoFocus, 1, -1 do
+            if pendingAutoFocus[index] == id then table.remove(pendingAutoFocus, index) end
         end
     end
-    progressSnapshots = nextSnapshots
+end
+
+local function ScanQuestProgress()
+    scanScheduled = nil
+    local changed, candidates = changedQuests, {}
+    changedQuests = {}
+    if not (questieAPI.isReady and GetSettingValue("autoFocusOnProgress")) then return end
+    for id, retries in pairs(changed) do
+        local current = addon.IsQuestInLog(id) and addon.ReadQuestProgress(id, progressSnapshots[id])
+        if not current then
+            -- A restricted or late read cannot replace the last usable counts.
+            if retries > 0 then changedQuests[id] = retries - 1 end
+        elseif current.failed then
+            ForgetQuestProgress(id)
+        else
+            if addon.HasQuestProgress(progressSnapshots[id], current) and addon.IsControllerQuestTracked(id) then
+                candidates[#candidates + 1] = id
+            end
+            progressSnapshots[id] = current
+        end
+    end
+    if next(changedQuests) then
+        scanScheduled = true
+        C_Timer.After(0.25, ScanQuestProgress)
+    end
     if #candidates > 0 then
         pendingAutoFocus = candidates
         ScheduleAutoFocus()
     end
 end
 
-if canAutoFocus then
-    hooksecurefunc(questCache, "CheckForChanges", function()
-        if GetSettingValue("autoFocusOnProgress") then ScanQuestProgress() end
-    end)
-    if questCache.RemoveQuest then
-        hooksecurefunc(questCache, "RemoveQuest", function(id)
-            progressSnapshots[id] = nil
-        end)
+local function QueueQuestProgress(id)
+    -- Questie can send one callback per objective for the same change.
+    changedQuests[id] = 2
+    if not scanScheduled then
+        scanScheduled = true
+        C_Timer.After(0, ScanQuestProgress)
     end
+end
+
+local function SeedQuestProgress(id)
+    progressSnapshots[id] = addon.ReadQuestProgress(id)
+    if not progressSnapshots[id] then QueueQuestProgress(id) end
+end
+
+local function SeedQuestLog(snapshots, retries)
+    if snapshots ~= progressSnapshots or not questieAPI.isReady or not GetSettingValue("autoFocusOnProgress") then return end
+    local ids = addon.GetJournalQuestLogIDs()
+    if ids then
+        for id in pairs(ids) do
+            if not snapshots[id] then SeedQuestProgress(id) end
+        end
+    elseif retries > 0 then
+        C_Timer.After(0.25, function() SeedQuestLog(snapshots, retries - 1) end)
+    end
+end
+
+local function ResetQuestProgress()
+    pendingAutoFocus, progressSnapshots, changedQuests = nil, {}, {}
+    if canAutoFocus then SeedQuestLog(progressSnapshots, 2) end
+end
+
+if canAutoFocus then
+    questieAPI.RegisterOnReady(ResetQuestProgress)
+    questieAPI.RegisterForQuestUpdates(function(id, _, reason)
+        if not questieAPI.isReady or not GetSettingValue("autoFocusOnProgress")
+            or (issecretvalue and issecretvalue(id)) or type(id) ~= "number" or id <= 0 then return end
+        if reason == updateReasons.QUEST_TURNED_IN or reason == updateReasons.QUEST_ABANDONED then
+            ForgetQuestProgress(id)
+        elseif reason == updateReasons.QUEST_ACCEPTED then
+            ForgetQuestProgress(id)
+            SeedQuestProgress(id)
+        elseif reason == updateReasons.QUEST_UPDATED then
+            QueueQuestProgress(id)
+        end
+    end)
 end
 
 local function ChangeExpansion(entry)
@@ -3066,10 +3114,16 @@ end
 panel:RegisterEvent("PLAYER_REGEN_DISABLED")
 panel:RegisterEvent("PLAYER_REGEN_ENABLED")
 panel:RegisterEvent("SUPER_TRACKING_CHANGED")
+panel:RegisterEvent("QUEST_REMOVED")
 panel:RegisterEvent("WORLD_MAP_OPEN")
 panel:RegisterEvent("UI_SCALE_CHANGED")
 panel:RegisterEvent("DISPLAY_SIZE_CHANGED")
 panel:SetScript("OnEvent", function(self, event, id)
+    if event == "QUEST_REMOVED" then
+        -- Discard pending combat work before Questie classifies the removal.
+        if not (issecretvalue and issecretvalue(id)) and type(id) == "number" then ForgetQuestProgress(id) end
+        return
+    end
     if event == "PLAYER_REGEN_ENABLED" then ScheduleAutoFocus() end
     if event == "PLAYER_REGEN_DISABLED" then
         CloseForCombat()
@@ -3139,7 +3193,7 @@ local categoryResets = {
     resettracker = function(settings)
         settings.autoFocusOnProgress, settings.autoCollapseCompletedQuests = nil, nil
         settings.showTrackerPartyTooltips = nil
-        pendingAutoFocus, progressSnapshots = nil, {}
+        ResetQuestProgress()
         field:ResetTrackerSettings()
     end,
     resetmouse = function(settings)
@@ -3203,16 +3257,11 @@ ApplyTrackerSetting = function(command, report)
         message = "Tracker border " .. (enabled and "enabled." or "disabled.")
     elseif command == "autofocus" then
         if not canAutoFocus then
-            print("Console Quest: Auto-focus on progress requires a compatible Questie version.")
+            print("Console Quest: Auto-focus on progress requires quest log data and a compatible Questie version.")
             return true
         end
         settings.autoFocusOnProgress = not GetSettingValue("autoFocusOnProgress")
-        pendingAutoFocus = nil
-        if settings.autoFocusOnProgress then
-            ScanQuestProgress(true)
-        else
-            progressSnapshots = {}
-        end
+        ResetQuestProgress()
         message = "Auto-focus on progress " .. (settings.autoFocusOnProgress and "enabled." or "disabled.")
     elseif command == "autocollapse" then
         settings.autoCollapseCompletedQuests = not GetSettingValue("autoCollapseCompletedQuests")

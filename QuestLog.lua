@@ -60,3 +60,61 @@ function addon.GetJournalQuestLogIDs()
         if ok then return ids end
     end
 end
+
+-- Keep only native values needed to compare two observations. Questie can
+-- normalize the displayed counters on completion, and the client reuses rows.
+local function ReadProgress(id, previous)
+    if HaveQuestData then
+        local loaded = HaveQuestData(id)
+        if IsSecret(loaded) or not loaded then return end
+    end
+    local failed = log.IsFailed(id)
+    if IsSecret(failed) or type(failed) ~= "boolean" then return end
+    if failed then return {failed = true} end
+
+    local complete = log.IsComplete(id)
+    if IsSecret(complete) or type(complete) ~= "boolean" then return end
+    local rows = log.GetQuestObjectives(id)
+    if not IsReadableTable(rows) then return end
+    -- During a zone change the client can temporarily return no rows at all.
+    if not complete and #rows == 0 and previous and previous.objectives and next(previous.objectives) then return end
+    local objectives, allFinished = {}, true
+    for index, row in ipairs(rows) do
+        if not IsReadableTable(row) or IsSecret(row.text) or type(row.text) ~= "string" then return end
+        -- Empty placeholder rows must not shift later objectives to a different index.
+        if row.text ~= "" then
+            local kind, finished, count = row.type, row.finished, row.numFulfilled
+            if IsSecret(kind) or IsSecret(finished) or IsSecret(count) then return end
+            if type(kind) ~= "string" or type(finished) ~= "boolean"
+                or (count ~= nil and type(count) ~= "number") then return end
+            if not finished then allFinished = false end
+            objectives[index] = {type = kind, finished = finished, count = count}
+        end
+    end
+    -- Some quests report completion a frame after the last row. Count that
+    -- once, while letting sequenced quests advance to another objective stage.
+    if not complete and allFinished and next(objectives) then
+        local sequenced = IsQuestSequenced and IsQuestSequenced(id)
+        if IsSecret(sequenced) then return end
+        complete = not sequenced
+    end
+    return {complete = complete, objectives = objectives}
+end
+
+function addon.ReadQuestProgress(id, previous)
+    local ok, progress = pcall(ReadProgress, id, previous)
+    if ok then return progress end
+end
+
+function addon.HasQuestProgress(previous, current)
+    if not previous or previous.failed or current.failed then return false end
+    if current.complete and not previous.complete then return true end
+    for index, row in pairs(current.objectives) do
+        local old = previous.objectives[index]
+        if old and old.type == row.type and not old.finished
+            and (row.finished or (old.count and row.count and row.count > old.count)) then
+            return true
+        end
+    end
+    return false
+end
