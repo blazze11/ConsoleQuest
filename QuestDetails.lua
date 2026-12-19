@@ -1786,6 +1786,23 @@ local function QuestRewardTotals(id, summary)
     return {summary = table.concat(summary, "  ·  "), reputation = reputation}
 end
 
+-- Share the journal's character-adjusted amounts, localized names and
+-- fractional reputation formatting with the map.
+function addon.GetPanReputationText(id)
+    local totals = QuestRewardTotals(id, {})
+    if not totals then return end
+    local lines = {}
+    for _, reward in ipairs(totals.reputation) do
+        lines[#lines + 1] = reward.sign .. reward.whole .. reward.fraction .. " " .. reward.name
+    end
+    return table.concat(lines, " / ")
+end
+
+function addon.GetPanMoneyText(id)
+    local money = ReadAPIResult(GetQuestLogRewardMoney, id)
+    if type(money) == "number" and money > 0 and coinText then return coinText(money) end
+end
+
 local function AddQuestRewardRows(addRow, totals, fixed, choices, status)
     if totals then
         addRow("Rewards", "rewardHeading", nil, nil, nil, nil, totals)

@@ -392,6 +392,62 @@ local function CharacterMatches(id)
         and (not player.HasRequiredClass or player.HasRequiredClass(classes))
 end
 
+-- A future step can be above the player's level or have unmet prerequisites.
+-- Only reject a branch the character cannot take.
+local function CanShowPanStep(id)
+    if not QuestName(id) or (corrections and corrections.hiddenQuests and corrections.hiddenQuests[id])
+        or not CharacterMatches(id) then return false end
+    if not professions then return true end
+    local skill = questData.Quest(id, "requiredSkill")
+    if skill and professions.HasProfessionAndSkillLevel and not professions:HasProfessionAndSkillLevel(skill) then
+        return false
+    end
+    local ranks = questData.Quest(id, "requiredRanks")
+    if ranks and professions.HasProfessionAndRankLevel then
+        local trained, _, negative = professions:HasProfessionAndRankLevel(ranks)
+        if not negative and not trained then return false end
+    end
+    local spec = questData.Quest(id, "requiredSpecialization")
+    return not spec or spec <= 0 or not professions.HasSpecialization or professions.HasSpecialization(spec)
+end
+
+function addon.GetPanFollowUps(id)
+    local following, seen = {}, {[id] = true}
+    while true do
+        local step = questData.Quest(id, "nextQuestInChain")
+        if not step or step == 0 then step = questData.Quest(id, "breadcrumbForQuestId") end
+        if type(step) ~= "number" or step <= 0 or seen[step] then break end
+        if not CharacterMatches(step) then
+            for _, alternative in ipairs(questData.Quest(step, "exclusiveTo") or {}) do
+                if CanShowPanStep(alternative) then step = alternative break end
+            end
+        end
+        if seen[step] or not CanShowPanStep(step) then break end
+        following[#following + 1], seen[step], id = step, true, step
+    end
+    return following
+end
+
+function addon.GetPanBreadcrumbs(id)
+    local crumbs = {}
+    for _, step in ipairs(questData.Quest(id, "breadcrumbs") or {}) do
+        for _, other in ipairs(questData.Quest(step, "exclusiveTo") or {}) do
+            if IsQuestFlaggedComplete(other) or IsOnQuest(other) then return {} end
+        end
+        local untilId = questData.Quest(step, "availableUntilCompleted")
+        if CanShowPanStep(step) and not IsQuestFlaggedComplete(step)
+            and not (untilId and untilId > 0 and IsQuestFlaggedComplete(untilId)) then
+            crumbs[#crumbs + 1] = step
+        end
+    end
+    return crumbs
+end
+
+function addon.GetPanInstanceName(id)
+    local area = questData.Quest(id, "zoneOrSort")
+    if area and area > 0 and zones.GetLocalizedDungeonName then return zones:GetLocalizedDungeonName(area) end
+end
+
 local function AddRouteQuest(route, seen, id)
     if seen[id] or not QuestName(id) or not CharacterMatches(id) then return end
     seen[id] = true

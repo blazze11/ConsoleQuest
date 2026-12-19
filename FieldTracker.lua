@@ -489,11 +489,12 @@ local function SplitPartyObjective(text)
     if title and title:find("%S") then return title, count end
 end
 
-function field:GetPartyProgress(id)
+function field:GetPartyProgress(id, allowUntracked)
     if not id or InCombatLockdown() or not IsInGroup() or not addon.IsQuestieReady()
         or not Questie.db.profile.enableTooltips or not (C_TooltipInfo and C_TooltipInfo.GetQuestPartyProgress) then return end
     local quest = trackerData.GetQuest(id)
-    if not quest then return end
+    -- A nearby party pin may refer to a quest absent from the local tracker.
+    if not quest and not allowUntracked then return end
     local members, native = VisiblePartyMembers(id)
     if not members then return nil, quest, native end
 
@@ -501,7 +502,7 @@ function field:GetPartyProgress(id)
     local progress = {}
     for _, member in ipairs(members) do
         local name = member.classColor .. member.name .. "|r"
-        if member.complete or (member.isPlayer and (quest:IsComplete() == 1 or quest.isComplete)) then
+        if member.complete or (member.isPlayer and quest and (quest:IsComplete() == 1 or quest.isComplete)) then
             statuses[#statuses + 1] = {name = name, value = Questie:Colorize(l10n("Quest Complete!"), "28FF28")}
         else
             if member.isPlayer and #member.objectives > 0 then progress.hasPlayerObjectives = true end
@@ -514,7 +515,7 @@ function field:GetPartyProgress(id)
                 byIndex[index] = byIndex[index] or {}
                 local group = byIndex[index][title]
                 if not group then
-                    group = {title = title}
+                    group = {title = title, index = index}
                     byIndex[index][title] = group
                     groups[#groups + 1] = group
                 end

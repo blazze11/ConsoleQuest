@@ -1448,6 +1448,44 @@ local function AnchorPanTooltip(node)
     end
 end
 
+-- Group only for display. The selected pin still owns the tooltip, glow
+-- and all actions. Questie uses area coordinates (0 to 100), not pixels.
+local function UpdatePanPins(hover, now)
+    local pin = hover.pin
+    if not hover.questie then return end
+    local mapID = map:GetMapID()
+    local info = IsMapValue(mapID, "number") and C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(mapID)
+    local kind = info and info.mapType
+    local range = (kind == 0 or kind == 1) and 6 or kind == 2 and 4 or 1
+    local function Near(other)
+        return other ~= pin and other.AreaID == pin.AreaID and not (other.texture and other.texture.a == 0)
+            and IsMapValue(other.x, "number")
+            and IsMapValue(other.y, "number") and math.abs(other.x - pin.x) < range
+            and math.abs(other.y - pin.y) < range
+    end
+
+    local pins = {pin.data}
+    if IsMapValue(pin.x, "number") and IsMapValue(pin.y, "number") and IsMapValue(pin.AreaID, "number") then
+        -- Only scan while a tooltip is open. Revalidate the few nearby buttons
+        -- on progress refreshes in between scans, as Questie pools them.
+        if not hover.nearby or now >= hover.scanAt or hover.range ~= range then
+            hover.nearby, hover.scanAt, hover.range = {}, now + 2, range
+            QuestieIcons.ForEach(function(other)
+                if Near(other) then hover.nearby[#hover.nearby + 1] = other end
+            end)
+        end
+        for _, other in ipairs(hover.nearby) do
+            if QuestieIcons.IsMapIcon(other) and Near(other) then
+                local data = other.data
+                if data.QuestData and IsMapValue(data.Id, "number") and data.Id > 0 then
+                    pins[#pins + 1] = data
+                end
+            end
+        end
+    end
+    hover.pins = pins
+end
+
 local function SetPanHover(node, mode)
     local cursor = ConsolePortCursor
     local old = panHover
@@ -1470,18 +1508,16 @@ local function SetPanHover(node, mode)
     local id, name, questie, pin, openMapKind, nativeOffer = GetPinQuest(node)
     local hover = {node = node, mode = mode, id = id}
     if id then
-        local target
-        if questie then
-            target = pin.data.Name
-        elseif openMapKind == "offer" then
-            target = pin.data.line
-        end
         hover.name = IsMapValue(name, "string") and name or nil
-        hover.questie = questie
-        hover.offer = nativeOffer or openMapKind == "offer" or (questie and pin.data.Type == "available")
-        if IsMapValue(target, "string") and target ~= "" and target ~= hover.name then hover.target = target end
+        hover.pin, hover.questie = pin, questie
+        hover.offer = nativeOffer or openMapKind == "offer"
+        if openMapKind == "offer" and IsMapValue(pin.data.line, "string") and pin.data.line ~= hover.name then
+            hover.target = pin.data.line
+        end
         hover.tooltip = questie and panQuestieTooltip or panLogTooltip
-        hover.refreshAt = GetTime() + 0.5
+        local now = GetTime()
+        hover.refreshAt = now + 0.5
+        UpdatePanPins(hover, now)
         addon.ShowPanQuestTooltip(hover)
     elseif cursor and cursor.OnEnterNode then
         cursor:OnEnterNode(node)
@@ -1502,6 +1538,7 @@ local function RefreshPanHover(now)
         SetPanHover(nil)
     elseif now >= hover.refreshAt then
         hover.refreshAt = now + 0.5
+        UpdatePanPins(hover, now)
         addon.ShowPanQuestTooltip(hover)
     end
 end
