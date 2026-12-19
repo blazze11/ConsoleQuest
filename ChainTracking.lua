@@ -55,19 +55,6 @@ function addon.UpdateChainTracking(target, change)
     addon.RefreshChainTracker(true, change == "track" and target or nil)
 end
 
-function addon.GetJournalQuestLogIDs()
-    local ids = {}
-    local log = C_QuestLog
-    if not (log and log.GetInfo) then return ids end
-    local index = 1
-    while true do
-        local info = log.GetInfo(index)
-        if not info then return ids end
-        if not info.isHeader and info.questID and info.questID > 0 then ids[info.questID] = true end
-        index = index + 1
-    end
-end
-
 local function SortChains(list)
     table.sort(list, function(firstChain, secondChain)
         if firstChain.label == secondChain.label then return firstChain.key < secondChain.key end
@@ -148,7 +135,7 @@ function addon.GetCurrentChains()
     local list = {}
     if not addon.IsQuestieReady() then return list end
     local logIDs = addon.GetJournalQuestLogIDs()
-    if next(logIDs) == nil then return list end
+    if not logIDs or next(logIDs) == nil then return list end
     local added, groupsByRoute = {}, {}
     local function Add(route, id)
         if not route then return end

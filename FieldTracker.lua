@@ -103,7 +103,7 @@ end
 
 function field:IsAvailable()
     return not not (Questie.IsForever and questLog and questLog.GetQuestWatchType and questLog.AddQuestWatch and questLog.RemoveQuestWatch
-        and trackerData.Refresh and trackerData.GetColoredQuestName and trackerData.GetQuest and trackerData.ContainsQuest)
+        and trackerData.Refresh and trackerData.GetColoredQuestName and trackerData.GetQuest)
 end
 
 local function GetNumericLayoutSetting(key)

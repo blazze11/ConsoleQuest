@@ -293,11 +293,7 @@ end
 
 addon.IsDungeonQuestTurnedIn = IsTurnedIn
 
-local function IsOnQuest(id)
-    return trackerData.ContainsQuest(id) or (C_QuestLog and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id))
-end
-
-addon.IsQuestInLog = IsOnQuest
+local IsOnQuest = addon.IsQuestInLog
 
 local function HasCompletedPrerequisites(any, all)
     if any then

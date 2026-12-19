@@ -1,5 +1,4 @@
 local _, addon = ...
-local trackerData = QuestieLoader:ImportModule("TrackerData")
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
 
 local activeBatch
@@ -10,12 +9,8 @@ local function RefreshSharePrompt()
     if details:IsShown() and (details.questList == true or details:IsQuestPage()) then details:UpdateKeyHint() end
 end
 
-local function InQuestLog(id)
-    return trackerData.ContainsQuest(id) or (C_QuestLog and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id))
-end
-
 function addon.CanShareQuest(id)
-    return id and InQuestLog(id) and not InCombatLockdown()
+    return id and addon.IsQuestInLog(id) and not InCombatLockdown()
         and trackerUtils.CanShareQuest and trackerUtils.ShareQuest and trackerUtils.CanShareQuest(id)
 end
 

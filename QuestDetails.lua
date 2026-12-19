@@ -897,7 +897,7 @@ function card:UpdateVisibleArtwork()
 end
 
 local function BlizzardQuestText(id)
-    local index = ReadAPIResult(compat.GetQuestLogIndexByID or questLog.GetLogIndexForQuestID, id)
+    local index = ReadAPIResult(questLog.GetLogIndexForQuestID, id)
     local description, objectives
     if type(index) == "number" and index > 0 then
         description, objectives = ReadAPIResult(GetQuestLogQuestText, index)
@@ -1748,7 +1748,7 @@ end
 
 local function UpdateQuestLogSummary(rowCount, readyCount)
     -- The second return value counts quests even when a native log category is collapsed.
-    local _, count = ReadAPIResult(questLog.GetNumQuestLogEntries or compat.GetNumQuestLogEntries)
+    local _, count = ReadAPIResult(questLog.GetNumQuestLogEntries)
     if (issecretvalue and issecretvalue(count)) or type(count) ~= "number" then count = rowCount end
     local limit = Constants and Constants.QuestLogConsts and Constants.QuestLogConsts.MAXIMUM_NUM_QUESTS_LOG_CAN_ACCEPT
     limit = limit or ReadAPIResult(questLog.GetMaxNumQuestsCanAccept) or MAX_QUESTLOG_QUESTS

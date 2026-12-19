@@ -905,7 +905,7 @@ end
 local function GetFocusTarget(id)
     if not (questieAPI and questieAPI.isReady and type(questieAPI.SetFocusQuest) == "function"
         and type(questieAPI.ClearFocusQuest) == "function"
-        and type(id) == "number" and id > 0 and trackerData.ContainsQuest(id)) then return end
+        and type(id) == "number" and id > 0 and addon.IsQuestInLog(id)) then return end
     local quest = trackerData.GetQuest(id)
     if not quest then return end
     if GetQuestieFocusId() == id then return quest, true end
@@ -923,7 +923,7 @@ function addon.IsControllerQuestTracked(id)
 end
 
 local function CanHideTrackerQuest(id)
-    return id and trackerData.ContainsQuest(id) and addon.IsControllerQuestTracked(id)
+    return id and addon.IsQuestInLog(id) and addon.IsControllerQuestTracked(id)
 end
 
 local function RefreshLegend(entry)
@@ -940,7 +940,7 @@ local function RefreshLegend(entry)
     local left, right, action, shortcut, extra
     if entry and entry.expandable then left = entry.isCollapsed and "Expand" or "Collapse" end
     if entry and entry.id then
-        if trackerMenu.GetMenuForQuest and trackerData.ContainsQuest(entry.id) then right = "Actions" end
+        if trackerMenu.GetMenuForQuest and addon.IsQuestInLog(entry.id) then right = "Actions" end
         action = "Details"
         local focusTarget, focused = GetFocusTarget(entry.id)
         if focusTarget then shortcut = focused and "Unfocus" or "Focus" end
@@ -1079,7 +1079,7 @@ dragHeader:SetScript("OnHide", FinishDrag)
 local function QuestTurnInDestination(id)
     if not id then return end
     local quest = trackerData.GetQuest(id)
-    local inLog = trackerData.ContainsQuest(id) or (C_QuestLog and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id))
+    local inLog = addon.IsQuestInLog(id)
     local ready = inLog and ((C_QuestLog and C_QuestLog.ReadyForTurnIn and C_QuestLog.ReadyForTurnIn(id))
         or (quest and quest.IsComplete and quest:IsComplete() == 1))
     if not ready then return end
@@ -1121,7 +1121,7 @@ end
 
 local function CanOpenDetailsActions(id)
     return id and addon.IsQuestieReady() and (HasWowheadDialog() or (trackerMenu.GetMenuForQuest and mapEligibility.GetCapabilities
-        and trackerData.ContainsQuest(id) and trackerData.GetQuest(id)))
+        and addon.IsQuestInLog(id) and trackerData.GetQuest(id)))
 end
 
 local function DetailsActionQuestID()
@@ -1132,9 +1132,7 @@ local function DetailsActionQuestID()
     local row = details.focused
     local quest = row and row.quest
     if not (quest and quest.id) then return end
-    local function InLog(id)
-        return trackerData.ContainsQuest(id) or (C_QuestLog and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id))
-    end
+    local InLog = addon.IsQuestInLog
     if InLog(quest.id) then return quest.id end
     if quest.dungeonObjective and InLog(quest.dungeonObjective.id) then return quest.dungeonObjective.id end
     for index = #(quest.prerequisites or {}), 1, -1 do
@@ -1550,7 +1548,7 @@ for _, method in ipairs({"FocusQuest", "UnFocus"}) do
 end
 
 local function ChangeVisibility(id)
-    if not id or not trackerData.ContainsQuest(id) or InCombatLockdown() then
+    if not id or not addon.IsQuestInLog(id) or InCombatLockdown() then
         return
     end
     field:ToggleWatch(id)
@@ -1651,7 +1649,7 @@ local function HasQuestProgress(previous, current)
 end
 
 local function IsTrackedQuest(id)
-    return trackerData.ContainsQuest(id) and addon.IsControllerQuestTracked(id)
+    return addon.IsQuestInLog(id) and addon.IsControllerQuestTracked(id)
 end
 
 local function FocusProgressQuest(id)
@@ -2141,7 +2139,7 @@ local function ActivateQuestAction(index)
     if InCombatLockdown() or not (questActions and questActions:IsShown()) then return end
     local action = questActions.options[index]
     local id = questActions.questId
-    if not (action and (action.allowOutsideLog or trackerData.ContainsQuest(id))) then
+    if not (action and (action.allowOutsideLog or addon.IsQuestInLog(id))) then
         CloseQuestActions()
         return
     elseif action.leaveTracker then
@@ -2353,7 +2351,7 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
     if not (entry and entry.id) then return end
     local options, id = {}, entry.id
     local quest = trackerMenu.GetMenuForQuest and mapEligibility.GetCapabilities
-        and trackerData.ContainsQuest(id) and trackerData.GetQuest(id)
+        and addon.IsQuestInLog(id) and trackerData.GetQuest(id)
     local capabilities = quest and mapEligibility.GetCapabilities(quest)
     if (quest or entry.fromPin) and not fromDetails then
         options[#options + 1] = {
@@ -2985,7 +2983,7 @@ end
 
 function addon.OpenWorldMapQuestDetails(id, name, onClose, fromPin, actions, waypoint)
     if not (id and CanOpenWorldMapPanel()) then return end
-    if not fromPin and not (trackerData.ContainsQuest and trackerData.ContainsQuest(id)) then return end
+    if not fromPin and not addon.IsQuestInLog(id) then return end
     if actions and not (fromPin or CanOpenDetailsActions(id)) then return end
     name = WorldMapQuestName(id, name)
     if not name then
@@ -3023,7 +3021,7 @@ OpenTracker = function(state, journal, returnToMenu)
     local directJournal = journal ~= nil or state and state.directJournal
     if InCombatLockdown() then
         if not state then print("Console Quest: Open tracker controls out of combat.") end
-    elseif not (trackerData.GetQuest and trackerData.ContainsQuest and trackerData.GetColoredQuestName and trackerData.Refresh
+    elseif not (trackerData.GetQuest and trackerData.GetColoredQuestName and trackerData.Refresh
         and (directJournal or field:IsAvailable())) then
         if not state then print("Console Quest: Tracker controls require a compatible Questie version.") end
     else
