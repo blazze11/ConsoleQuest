@@ -1368,6 +1368,37 @@ function card:IsQuestPage()
         or self.lootDungeon or self.dungeonFilterMenu)
 end
 
+-- A holiday can end while the list is open or while it is in Back history.
+function card:CloseEmptyFollowUps()
+    if not self.followUpList or #self.followUps > 0 then return end
+    self.followUpList = nil
+    local parent = self.history and self.history[#self.history]
+    if parent and parent.id == self.questId and not parent.followUpList then
+        self.history[#self.history] = nil
+        if self.showQuestText then
+            self.textReturn = parent
+            return
+        end
+        self:LoadQuest(parent.id, parent.name, parent)
+        return true
+    end
+end
+
+-- A calendar update can resolve after a quest has already been opened.
+function addon.RefreshJournalFollowUps()
+    if not card:IsShown() then return end
+    if card.dungeon and card.chain and card.chain.zoneQuests then
+        card.chain = addon.GetDungeonRoute(card.dungeon)
+        card:Refresh()
+    elseif card:IsQuestPage() and not card.questList then
+        local previous = card.followUps or {}
+        card.followUps = addon.GetFollowUps(card.questId)
+        if #previous ~= #card.followUps and not card:CloseEmptyFollowUps() then
+            card:Refresh()
+        end
+    end
+end
+
 local stepMeasure = content:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
 stepMeasure:Hide()
 
@@ -3010,6 +3041,7 @@ function card:LoadQuest(id, name, previous)
     self.pending = false
     if not (self.chain or self.dungeons or self.lootDungeon or self.trackShelf or self.questList or self.dungeonFilterMenu) then
         self.followUps = addon.GetFollowUps(id)
+        if self:CloseEmptyFollowUps() then return end
         self.loaded = ReadAPIResult(rewardDataAvailable, id) == true
         self.pending = not self.loaded and questLog.RequestLoadQuestByID ~= nil
     end

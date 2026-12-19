@@ -11,6 +11,7 @@
 Frames.lua
 QuestData.lua
 ForeverQuestInfo.lua
+QuestCalendar.lua
 QuestLog.lua
 QuestieMapTooltip.lua
 MapObjectiveFilter.lua

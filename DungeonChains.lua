@@ -6,7 +6,6 @@ local distanceUtils = QuestieLoader:ImportModule("DistanceUtils")
 local zones = QuestieLoader:ImportModule("ZoneDB")
 local questLib = QuestieLoader:ImportModule("QuestieLib")
 local professions = QuestieLoader:ImportModule("QuestieProfessions")
-local corrections = QuestieLoader:ImportModule("QuestieCorrections")
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
 local questInfo = addon.foreverQuestInfo or {}
 local unavailableStatus = "Currently unavailable"
@@ -323,11 +322,11 @@ function addon.IsQuestSuggestionHidden(id)
     local status = info and info.status
     if status == "hidden" or status == "hideOnMap" or status == "unavailable" then return true end
 
-    -- Questie removes an event's default hide while it is active. Its live
-    -- table can also contain new exceptions added since the last snapshot.
-    local live = corrections and corrections.hiddenQuests
-    if live then return not not live[id] end
-    return status == "event" and not IsOnQuest(id)
+    if status == "event" then
+        if addon.IsQuestEventActive and addon.IsQuestEventActive(id) then return false end
+        return not IsOnQuest(id)
+    end
+    return false
 end
 
 local function GroupRequirementMet(id)
@@ -668,15 +667,27 @@ function addon.GetDungeonRoute(dungeon)
         for id in pairs(ids) do
             local area = questData.Quest(id, "zoneOrSort")
             local owner = areas[area]
-            if owner and not addon.IsQuestSuggestionHidden(id) and CharacterMatches(id) then
+            -- Index holiday candidates even when the calendar is still loading.
+            -- Their visibility can change without a new QuestieDB ID map.
+            local seasonal = questInfo[id] and questInfo[id].status == "event"
+            if owner and (seasonal or not addon.IsQuestSuggestionHidden(id)) and CharacterMatches(id) then
                 local route = dungeonRoutes[owner.id] or {name = owner.name, zoneQuests = true}
                 dungeonRoutes[owner.id] = route
                 route[#route + 1] = id
+                if seasonal then route.seasonal = true end
             end
         end
         for _, route in pairs(dungeonRoutes) do table.sort(route) end
     end
-    return ids and dungeonRoutes[dungeon.id] or {name = dungeon.name, zoneQuests = true}
+    local indexed = ids and dungeonRoutes[dungeon.id]
+    if indexed and indexed.seasonal then
+        local visible = {name = indexed.name, zoneQuests = true}
+        for _, id in ipairs(indexed) do
+            if not addon.IsQuestSuggestionHidden(id) then visible[#visible + 1] = id end
+        end
+        return visible
+    end
+    return indexed or {name = dungeon.name, zoneQuests = true}
 end
 
 local function GetEndpoint(id, field)
