@@ -109,20 +109,29 @@ local function HasObjectiveText(text, objectiveType)
     return not objectiveType or ReadAPIResult(questLib.IsObjectiveDataLoaded, {text = text, type = objectiveType}) ~= false
 end
 
+local function IsObjectiveTable(value)
+    return not (issecretvalue and issecretvalue(value)) and type(value) == "table"
+        and not (issecrettable and issecrettable(value))
+end
+
 local function NativeObjectiveLines(id, formatLine)
     local native = ReadAPIResult(questLog.GetQuestObjectives, id)
-    if type(native) ~= "table" or (issecrettable and issecrettable(native)) then return {} end
+    if not IsObjectiveTable(native) then return {} end
     local lines, allReadable = {}, true
     for _, objective in ipairs(native) do
-        local kind, finished = objective.type, objective.finished
-        if issecretvalue and issecretvalue(kind) then kind = nil end
-        if issecretvalue and issecretvalue(finished) then finished = nil end
-        if HasObjectiveText(objective.text, kind) then
-            lines[#lines + 1] = formatLine(objective.text, finished, nil, objective, kind)
-        else
+        if not IsObjectiveTable(objective) then
             allReadable = false
+        else
+            local kind, finished = objective.type, objective.finished
+            if issecretvalue and issecretvalue(kind) then kind = nil end
+            if issecretvalue and issecretvalue(finished) then finished = nil end
+            if HasObjectiveText(objective.text, kind) then
+                lines[#lines + 1] = formatLine(objective.text, finished, nil, objective, kind)
+            else
+                allReadable = false
+            end
+            if type(finished) ~= "boolean" then allReadable = false end
         end
-        if type(finished) ~= "boolean" then allReadable = false end
     end
     return lines, native, allReadable
 end
@@ -186,9 +195,13 @@ local function RestoreMapObjectiveNames(id, lines, rows, textKey)
     local nameQuery = {monster = questData.Npc, item = questData.Item, object = questData.Object}
     local restored, readable = {}, 0
     for i, row in ipairs(rows) do
+        if not IsObjectiveTable(row) then return end
         local target = targets[i]
-        local objectiveType = row.Type or row.type
+        local objectiveType = row.Type
         if issecretvalue and issecretvalue(objectiveType) then return end
+        objectiveType = objectiveType or row.type
+        if issecretvalue and issecretvalue(objectiveType) then return end
+        if issecretvalue and issecretvalue(row.NativeIndex) then return end
         if (row.NativeIndex and row.NativeIndex ~= i) or (objectiveType and objectiveType ~= target.Type) then return end
         local name = ReadAPIResult(nameQuery[target.Type], target.Id, "name") or target.Text
         if not HasObjectiveText(name) then return end
@@ -334,10 +347,11 @@ local function Rewards(id, loaded, slots)
 end
 
 local function LoadedMapObjectiveLines(rows)
-    if not rows then return end
+    if not IsObjectiveTable(rows) then return end
     local indices = {}
     for index, row in pairs(rows) do
-        if HasObjectiveText(row.text, row.type) then indices[#indices + 1] = index end
+        if IsObjectiveTable(row) and not (issecretvalue and issecretvalue(row.type))
+            and HasObjectiveText(row.text, row.type) then indices[#indices + 1] = index end
     end
     if #indices == 0 then return end
     table.sort(indices)
