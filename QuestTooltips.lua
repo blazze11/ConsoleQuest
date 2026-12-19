@@ -385,7 +385,7 @@ local function AddPanDescription(tooltip, text)
     end
 end
 
-local function PanObjectiveText(entry, expanded, useWaypoint)
+local function PanObjectiveText(entry, expanded, useWaypoint, objectives)
     local id, log = entry.id, C_QuestLog
     if useWaypoint and log.GetNextWaypointText then
         local tracked = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID and C_SuperTrack.GetSuperTrackedQuestID()
@@ -395,11 +395,11 @@ local function PanObjectiveText(entry, expanded, useWaypoint)
             if waypoint then return (QUEST_DASH or "- ") .. waypoint end
         end
     end
-    local objectives = log.GetQuestObjectives and log.GetQuestObjectives(id)
-    if not IsPublicTable(objectives) then return end
+    if not objectives then return end
     local lines, seen = {}, {}
     for index, row in ipairs(objectives) do
-        if (not next(entry.indices) or entry.indices[index]) and IsPublicTable(row)
+        if (not next(entry.indices) or entry.indices[index]) and not (entry.party and entry.party.playerIndices[index])
+            and IsPublicTable(row)
             and PublicText(row.text) and not seen[row.text] and not IsSecret(row.finished)
             and (row.finished == false or (expanded and row.finished == true)) then
             local done, total = PublicNumber(row.numFulfilled), PublicNumber(row.numRequired)
@@ -558,8 +558,11 @@ local function ReadPanEntry(entry, expanded, questie, profile, settings, showPar
     local complete = active and C_QuestLog.IsComplete and C_QuestLog.IsComplete(id)
     entry.complete = entry.turnIn or (not IsSecret(complete) and complete == true)
     local counters = not entry.extras or next(entry.indices)
+    local showProgress = settings.panProgress ~= false and not entry.complete
+    local rows = counters and active and showProgress and C_QuestLog.GetQuestObjectives and C_QuestLog.GetQuestObjectives(id)
+    if not IsPublicTable(rows) then rows = nil end
     entry.party = counters and (active or entry.remote) and showParty
-        and addon.FieldTracker:GetPartyProgress(id, true)
+        and addon.FieldTracker:GetPartyProgress(id, true, rows)
     -- Keep each creature list beside the matching objective in multi-target quests.
     entry.names = {}
     local targets = {}
@@ -571,7 +574,6 @@ local function ReadPanEntry(entry, expanded, questie, profile, settings, showPar
         end
         table.sort(targets)
     end
-    local showProgress = settings.panProgress ~= false and not entry.complete
     local extras = {}
     for _, extra in ipairs(entry.extras or {}) do
         if expanded and settings.panTargets ~= false then extra.names = PublicText(PanTargetText(extra.targets)) end
@@ -579,8 +581,8 @@ local function ReadPanEntry(entry, expanded, questie, profile, settings, showPar
         extras[#extras + 1] = (extra.names or "") .. "\t" .. (extra.description or "")
     end
     if counters and showProgress then
-        entry.objectives = active and not (entry.party and entry.party.hasPlayerObjectives)
-            and PanObjectiveText(entry, expanded, not questie and not expanded)
+        local useWaypoint = not questie and not expanded and not (entry.party and entry.party.hasPlayerObjectives)
+        entry.objectives = active and PanObjectiveText(entry, expanded, useWaypoint, rows)
         if not entry.objectives and not entry.party then entry.objectives = entry.description end
     end
     if expanded and profile then

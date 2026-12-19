@@ -489,7 +489,23 @@ local function SplitPartyObjective(text)
     if title and title:find("%S") then return title, count end
 end
 
-function field:GetPartyProgress(id, allowUntracked)
+-- The party tooltip omits blank rows. Pins refer to the original log indices.
+-- Only link a visible heading to a unique, readable native objective.
+local function PartyObjectiveIndices(rows)
+    if not rows or #rows == 0 then return end
+    local indices = {}
+    for index, row in ipairs(rows) do
+        if not (issecretvalue and issecretvalue(row)) and type(row) == "table"
+            and not (issecrettable and issecrettable(row)) and not (issecretvalue and issecretvalue(row.text))
+            and type(row.text) == "string" and row.text:find("%S") then
+            local title = SplitPartyObjective(row.text) or row.text
+            indices[title] = indices[title] == nil and index or false
+        end
+    end
+    return indices
+end
+
+function field:GetPartyProgress(id, allowUntracked, nativeRows)
     if not id or InCombatLockdown() or not IsInGroup() or not addon.IsQuestieReady()
         or not Questie.db.profile.enableTooltips or not (C_TooltipInfo and C_TooltipInfo.GetQuestPartyProgress) then return end
     local quest = trackerData.GetQuest(id)
@@ -499,28 +515,38 @@ function field:GetPartyProgress(id, allowUntracked)
     if not members then return nil, quest, native end
 
     local groups, byIndex, statuses = {}, {}, {}
-    local progress = {}
+    local progress = {playerIndices = {}}
+    local indices = PartyObjectiveIndices(nativeRows)
     for _, member in ipairs(members) do
         local name = member.classColor .. member.name .. "|r"
         if member.complete or (member.isPlayer and quest and (quest:IsComplete() == 1 or quest.isComplete)) then
             statuses[#statuses + 1] = {name = name, value = Questie:Colorize(l10n("Quest Complete!"), "28FF28")}
         else
-            if member.isPlayer and #member.objectives > 0 then progress.hasPlayerObjectives = true end
-            for index, objective in ipairs(member.objectives) do
+            for position, objective in ipairs(member.objectives) do
                 -- A status such as "Not on quest" can occupy the first objective slot.
                 -- Match both position and wording before sharing a heading.
                 local title, count = SplitPartyObjective(objective.text)
                 local color = questLib:GetRGBForObjective(objective)
                 title = title or objective.text
-                byIndex[index] = byIndex[index] or {}
-                local group = byIndex[index][title]
-                if not group then
-                    group = {title = title, index = index}
-                    byIndex[index][title] = group
-                    groups[#groups + 1] = group
+                local index = position
+                if indices then index = indices[title] end
+                if index then
+                    if member.isPlayer then
+                        progress.hasPlayerObjectives = true
+                        progress.playerIndices[index] = true
+                    end
+                    byIndex[index] = byIndex[index] or {}
+                    local group = byIndex[index][title]
+                    if not group then
+                        group = {title = title, index = index}
+                        byIndex[index][title] = group
+                        groups[#groups + 1] = group
+                    end
+                    if member.isPlayer or count then group.objective = true end
+                    group[#group + 1] = {name = name, value = count and color .. count .. "|r"}
+                elseif not member.isPlayer and not count then
+                    statuses[#statuses + 1] = {name = name, value = addon.JournalColorCodes.muted .. title .. "|r"}
                 end
-                if member.isPlayer or count then group.objective = true end
-                group[#group + 1] = {name = name, value = count and color .. count .. "|r"}
             end
         end
     end
@@ -542,6 +568,7 @@ function field:GetPartyProgress(id, allowUntracked)
     -- The polling views only reflow when a visible cell or the local fallback changes.
     local key = {progress.hasPlayerObjectives and "1" or "0"}
     for _, group in ipairs(progress) do
+        key[#key + 1] = group.index or ""
         key[#key + 1] = group.title or ""
         for _, row in ipairs(group) do key[#key + 1] = row.name .. "\t" .. (row.value or "") end
     end
