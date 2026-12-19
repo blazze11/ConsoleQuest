@@ -9,9 +9,8 @@ addon.FieldTracker = field
 local questSnapshot, snapshotRevision = nil, 0
 local questLabels, questSources, levelUp
 local cachedQuestStates, trackedChains, trackedAttunements
-local collapsed = {["field:chains"] = true, ["field:attunements"] = true}
+local collapsed = {}
 local expandedCompletedQuests = {}
-local showCompleted = {}
 local stepObjectivesShown = {}
 local rows, entries, rowsByKey = {}, {}, {}
 local bossPortraits, bossPortraitCount = {}, 0
@@ -123,6 +122,16 @@ local function GetLayoutSettings()
         end
     end
     return layout
+end
+
+-- Section headings follow the layout. Quest rows and combat minimization
+-- are temporary, and each tracked chain has its own character record.
+local function SectionStates()
+    local layout = GetLayoutSettings()
+    if type(layout.collapsedSections) ~= "table" then
+        layout.collapsedSections = {["field:chains"] = true, ["field:attunements"] = true}
+    end
+    return layout.collapsedSections
 end
 
 function field:IsAvailable()
@@ -396,6 +405,10 @@ end
 function field:ResetTrackerSettings()
     local settings = GetLayoutSettings()
     settings.sort, settings.combatMode, settings.combatSection = nil, nil, nil
+    settings.collapsedSections = nil
+    for _, chain in ipairs(addon.GetTrackedChains()) do
+        chain.saved.trackerCollapsed, chain.saved.showCompleted = nil, nil
+    end
     self:ResetAppearance("all")
 end
 
@@ -991,7 +1004,7 @@ local function AddTrackerBranch(list, key, title, depth, count, combatSection)
     local combatCollapsed = key == combatSection
     local entry = {
         key = key, text = title, depth = depth, count = count, heading = true,
-        expandable = true, isCollapsed = combatCollapsed or collapsed[key] == true, combatCollapsed = combatCollapsed,
+        expandable = true, isCollapsed = combatCollapsed or SectionStates()[key] == true, combatCollapsed = combatCollapsed,
     }
     list[#list + 1] = entry
     return entry
@@ -1003,6 +1016,9 @@ end
 
 local function SetChainRow(entry, chain)
     entry.heading, entry.chain = false, chain
+    local saved = chain.saved
+    -- Older records only carried the journal's expansion choice.
+    entry.isCollapsed = saved.trackerCollapsed == true or (saved.trackerCollapsed == nil and saved.collapsed == true)
     local group = chain.group
     if not group then
         if not entry.isCollapsed then entry.body = chain.status end
@@ -1010,7 +1026,7 @@ local function SetChainRow(entry, chain)
     end
     entry.stepCount = group.stepCount
     entry.stepProgress = ("%d/%d"):format(chain.completed, entry.stepCount)
-    entry.showCompleted = showCompleted[entry.key] == true
+    entry.showCompleted = saved.showCompleted == true
     entry.hasCompleted = chain.completed > 0
     if not entry.hasCompleted then
         for _, step in ipairs(group.prerequisites) do
@@ -1066,7 +1082,6 @@ local function AddChains(list, combatSection)
         if section.isCollapsed then return end
         for _, chain in ipairs(items) do
             local key = "field:chain:" .. chain.key
-            if collapsed[key] == nil then collapsed[key] = chain.saved and chain.saved.collapsed == true or false end
             local entry = AddTrackerBranch(list, key, chain.label, 1)
             SetChainRow(entry, chain)
         end
@@ -1100,7 +1115,7 @@ end
 
 local function AddDungeonRunRows(list, combatSection, portraitColumns)
     local key = "field:run"
-    local run = addon.GetFieldDungeonRun and addon.GetFieldDungeonRun(not (collapsed[key] or key == combatSection))
+    local run = addon.GetFieldDungeonRun and addon.GetFieldDungeonRun(not (SectionStates()[key] == true or key == combatSection))
     if not run then return end
     local section = AddTrackerBranch(list, key, "Dungeon Run", 0, run.count, combatSection)
     section.destination = "dungeon"
@@ -1141,7 +1156,13 @@ end
 function field:Toggle(entry)
     if not (entry and entry.expandable) or entry.combatCollapsed or (entry.id and InCombatLockdown()) then return end
     if entry.autoCollapsible then expandedCompletedQuests[entry.id] = entry.isCollapsed or nil end
-    collapsed[entry.key] = not entry.isCollapsed
+    if entry.chain then
+        entry.chain.saved.trackerCollapsed = not entry.isCollapsed
+    elseif entry.heading then
+        SectionStates()[entry.key] = not entry.isCollapsed or nil
+    else
+        collapsed[entry.key] = not entry.isCollapsed
+    end
     self:Refresh()
     if self.OnExpansionChanged then self.OnExpansionChanged(entry.key) end
 end
@@ -1157,17 +1178,17 @@ end
 
 function field:ToggleCompleted(entry)
     if not (entry and entry.hasCompleted) then return end
-    showCompleted[entry.key] = not entry.showCompleted or nil
-    if showCompleted[entry.key] then collapsed[entry.key] = false end
+    local saved = entry.chain.saved
+    saved.showCompleted = not entry.showCompleted or nil
+    if saved.showCompleted then saved.trackerCollapsed = false end
     self:Refresh()
     if self.OnExpansionChanged then self.OnExpansionChanged(entry.key) end
 end
 
 function field:RevealChain(chain)
     local section = addon.IsAttunementChain(chain) and "field:attunements" or "field:chains"
-    collapsed["field:all"] = false
-    collapsed[section] = false
-    collapsed["field:chain:" .. chain.key] = false
+    local sections = SectionStates()
+    sections["field:all"], sections[section] = nil, nil
     self:Refresh()
 end
 
