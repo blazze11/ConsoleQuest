@@ -1,5 +1,6 @@
 local _, addon = ...
 local questDB = QuestieLoader:ImportModule("QuestieDB")
+local questData = addon.QuestData
 local player = QuestieLoader:ImportModule("QuestiePlayer")
 local trackerData = QuestieLoader:ImportModule("TrackerData")
 local distanceUtils = QuestieLoader:ImportModule("DistanceUtils")
@@ -227,7 +228,6 @@ end
 local pickupDungeons = {}
 
 local function FindDungeonSpawn(ids, query, areas)
-    if not query then return end
     for _, id in ipairs(ids or {}) do
         local found
         local spawns = query(id, "spawns")
@@ -241,11 +241,11 @@ local function FindDungeonSpawn(ids, query, areas)
 end
 
 local function FindItemPickup(itemId, areas, seen)
-    if seen[itemId] or not questDB.QueryItemSingle then return end
+    if seen[itemId] then return end
     seen[itemId] = true
-    local query = questDB.QueryItemSingle
-    local dungeon = FindDungeonSpawn(query(itemId, "npcDrops"), questDB.QueryNPCSingle, areas)
-        or FindDungeonSpawn(query(itemId, "objectDrops"), questDB.QueryObjectSingle, areas)
+    local query = questData.Item
+    local dungeon = FindDungeonSpawn(query(itemId, "npcDrops"), questData.Npc, areas)
+        or FindDungeonSpawn(query(itemId, "objectDrops"), questData.Object, areas)
     if dungeon then return dungeon end
     for _, container in ipairs(query(itemId, "itemDrops") or {}) do
         dungeon = FindItemPickup(container, areas, seen)
@@ -258,23 +258,23 @@ local function GetPickupDungeon(id)
     local _, areas = addon.GetDungeonCatalogue()
     local override = questOverrides[id]
     local dungeon = override and areas[override.pickupDungeon]
-    local starters = questDB.QueryQuestSingle(id, "startedBy")
+    local starters = questData.Quest(id, "startedBy")
     if not dungeon and starters then
-        dungeon = FindDungeonSpawn(starters[1], questDB.QueryNPCSingle, areas)
-            or FindDungeonSpawn(starters[2], questDB.QueryObjectSingle, areas)
+        dungeon = FindDungeonSpawn(starters[1], questData.Npc, areas)
+            or FindDungeonSpawn(starters[2], questData.Object, areas)
         local seen = {}
         for _, item in ipairs(starters[3] or {}) do
             if dungeon then break end
             dungeon = FindItemPickup(item, areas, seen)
         end
     end
-    if dungeonByArea then pickupDungeons[id] = dungeon or false end
+    if dungeonByArea and questData.IsReady() then pickupDungeons[id] = dungeon or false end
     return dungeon
 end
 
 local function QuestName(id)
     local override = questOverrides[id]
-    return questDB.QueryQuestSingle(id, "name") or (override and override.name)
+    return questData.Quest(id, "name") or (override and override.name)
 end
 
 local function IsQuestFlaggedComplete(id)
@@ -316,7 +316,7 @@ local function HasCompletedPrerequisites(any, all)
 end
 
 local function GetDrownedRoute(id)
-    if not questDB.QueryQuestSingle then return end
+    if not questData.IsReady() then return end
     local route = UnitFactionGroup and drownedCity[UnitFactionGroup("player")]
     if not route then return end
     if id == nil then return route end
@@ -339,13 +339,13 @@ local function ReadPrerequisites(id, route)
     if route and route.prerequisites then return nil, route.prerequisites[id] end
     local override = questOverrides[id]
     if override and (override.any or override.all) then return override.any, override.all end
-    local any = questDB.QueryQuestSingle(id, "preQuestSingle")
+    local any = questData.Quest(id, "preQuestSingle")
     if any and next(any) then return any, nil end
-    return nil, questDB.QueryQuestSingle(id, "preQuestGroup")
+    return nil, questData.Quest(id, "preQuestGroup")
 end
 
 local function GetBreadcrumbs(id)
-    local breadcrumbs = questDB.QueryQuestSingle(id, "breadcrumbs")
+    local breadcrumbs = questData.Quest(id, "breadcrumbs")
     for _, sourceId in ipairs(breadcrumbs or {}) do
         if sourceId ~= id then return breadcrumbs end
     end
@@ -386,11 +386,11 @@ end
 
 local function RequiredClasses(id)
     local override = questOverrides[id]
-    return override and override.requiredClasses or questDB.QueryQuestSingle(id, "requiredClasses")
+    return override and override.requiredClasses or questData.Quest(id, "requiredClasses")
 end
 
 local function CharacterMatches(id)
-    local races = questDB.QueryQuestSingle(id, "requiredRaces")
+    local races = questData.Quest(id, "requiredRaces")
     local classes = RequiredClasses(id)
     return (not player.HasRequiredRace or player.HasRequiredRace(races))
         and (not player.HasRequiredClass or player.HasRequiredClass(classes))
@@ -411,7 +411,7 @@ local function GetCatalogueEntries(area)
     if catalogueEntries[area] then return catalogueEntries[area] end
     local faction = UnitFactionGroup and UnitFactionGroup("player")
     local factions = catalogueQuests[area]
-    if not (faction and factions and questDB.QueryQuestSingle) then return end
+    if not (faction and factions and questData.IsReady()) then return end
     local entries = {}
     for _, list in ipairs({factions.neutral or {}, factions[faction] or {}}) do
         for _, id in ipairs(list) do
@@ -447,7 +447,7 @@ function addon.GetDungeonChain(id, preferredRoute)
     end
     local route = GetDrownedRoute(id)
     if route or not id then return route end
-    if not questDB.QueryQuestSingle then return end
+    if not questData.IsReady() then return end
     local dungeons, areas = addon.GetDungeonCatalogue()
     local owner = areas[dungeonByQuest[id]]
     if owner then
@@ -457,7 +457,7 @@ function addon.GetDungeonChain(id, preferredRoute)
         end
     end
     if routeByQuest[id] then return routeByQuest[id] end
-    local area = questDB.QueryQuestSingle(id, "zoneOrSort")
+    local area = questData.Quest(id, "zoneOrSort")
     local dungeon = areas[area]
     if dungeon then GetCatalogueRoute(dungeon.id, dungeon.name) end
     for _, candidate in ipairs(dungeons) do
@@ -467,20 +467,22 @@ function addon.GetDungeonChain(id, preferredRoute)
     return routeByQuest[id] or routeByBreadcrumb[id]
 end
 
-local dungeonRoutes
+local dungeonRoutes, indexedIDs
 function addon.GetDungeonRoute(dungeon)
     if dungeon.id == "drowned" then return GetDrownedRoute() or {name = dungeon.name} end
     local route = GetCatalogueRoute(dungeon.id, dungeon.name)
     if route then return route end
     local _, areas = addon.GetDungeonCatalogue()
-    if not dungeonRoutes and questDB.QuestPointers and questDB.QueryQuestSingle then
-        dungeonRoutes = {}
+    -- QuestieDB replaces the shared ID map when corrections change membership.
+    local ids = questData.GetQuestIDs()
+    if ids and ids ~= indexedIDs then
+        dungeonRoutes, indexedIDs = {}, ids
         local hiddenQuests = corrections.hiddenQuests or {}
-        for id in pairs(questDB.QuestPointers) do
-            local area = questDB.QueryQuestSingle(id, "zoneOrSort")
+        for id in pairs(ids) do
+            local area = questData.Quest(id, "zoneOrSort")
             local owner = areas[area]
             if owner and not hiddenQuests[id] then
-                local races = questDB.QueryQuestSingle(id, "requiredRaces")
+                local races = questData.Quest(id, "requiredRaces")
                 local classes = RequiredClasses(id)
                 if (not player.HasRequiredRace or player.HasRequiredRace(races))
                     and (not player.HasRequiredClass or player.HasRequiredClass(classes)) then
@@ -492,27 +494,27 @@ function addon.GetDungeonRoute(dungeon)
         end
         for _, route in pairs(dungeonRoutes) do table.sort(route) end
     end
-    return dungeonRoutes and dungeonRoutes[dungeon.id] or {name = dungeon.name, zoneQuests = true}
+    return ids and dungeonRoutes[dungeon.id] or {name = dungeon.name, zoneQuests = true}
 end
 
 local function GetEndpoint(id, field)
-    local endpoint = questDB.QueryQuestSingle(id, field)
+    local endpoint = questData.Quest(id, field)
     if not endpoint then return end
     local npcs, objects, items = endpoint[1], endpoint[2], endpoint[3]
-    if items and items[1] and questDB.QueryItemSingle then
-        return questDB.QueryItemSingle(items[1], "name")
+    if items and items[1] then
+        return questData.Item(items[1], "name")
     end
     local name
-    if npcs and npcs[1] and questDB.QueryNPCSingle then
-        name = questDB.QueryNPCSingle(npcs[1], "name")
-    elseif objects and objects[1] and questDB.QueryObjectSingle then
-        name = questDB.QueryObjectSingle(objects[1], "name")
+    if npcs and npcs[1] then
+        name = questData.Npc(npcs[1], "name")
+    elseif objects and objects[1] then
+        name = questData.Object(objects[1], "name")
     end
     return name, {NPC = npcs, GameObject = objects}
 end
 
 function addon.GetDungeonQuestStarter(id)
-    local questArea = dungeonByArea and questDB.QueryQuestSingle and questDB.QueryQuestSingle(id, "zoneOrSort")
+    local questArea = dungeonByArea and questData.Quest(id, "zoneOrSort")
     if not (addon.GetDungeonChain(id) or dungeonByArea and dungeonByArea[questArea]) then return end
     if IsTurnedIn(id) or IsOnQuest(id) or IsLaterPhaseQuest(id) then return end
     local _, starters = GetEndpoint(id, "startedBy")
@@ -776,7 +778,7 @@ local function QuestTitle(id, name, grouped)
     end
     local override = questOverrides[id]
     local level = override and override.questLevel or questLib.GetEffectiveQuestLevel and questLib.GetEffectiveQuestLevel(id)
-        or questDB.QueryQuestSingle(id, "questLevel")
+        or questData.Quest(id, "questLevel")
     if not level or level <= 0 then return name end
     local prefix = dungeonQuests[id] and ("[%dD] "):format(level)
         or questLib.GetLevelString and questLib:GetLevelString(id, level) or ("[%d] "):format(level)
@@ -895,14 +897,14 @@ end
 function addon.GetQuestMinimumLevel(id, route)
     if route and route[1] == id and route.minimum then return route.minimum end
     local override = questOverrides[id]
-    return override and override.level or questDB.QueryQuestSingle(id, "requiredLevel") or (weeklyQuests[id] and 60)
+    return override and override.level or questData.Quest(id, "requiredLevel") or (weeklyQuests[id] and 60)
 end
 
 function addon.GetQuestListState(id)
     local override = questOverrides[id]
     local level = addon.GetQuestMinimumLevel(id)
     local any, all = ReadPrerequisites(id)
-    local _, state = GetQuestStatus(id, level, questDB.QueryQuestSingle(id, "requiredRaces"),
+    local _, state = GetQuestStatus(id, level, questData.Quest(id, "requiredRaces"),
         RequiredClasses(id), any, all, override)
     return state
 end
@@ -915,7 +917,7 @@ function addon.GetDungeonChainSteps(route)
         if name then
             local override = questOverrides[id]
             local level = addon.GetQuestMinimumLevel(id, route)
-            local races = questDB.QueryQuestSingle(id, "requiredRaces")
+            local races = questData.Quest(id, "requiredRaces")
             local classes = RequiredClasses(id)
             local any, all = ReadPrerequisites(id, route)
             local status, state = GetQuestStatus(id, level, races, classes, any, all, override)
@@ -1038,7 +1040,7 @@ local function GetLinearQuestChain(id, buildRoute)
     local root, step = id, 1
     local previous = GetSinglePrerequisite(root)
     while previous do
-        if seen[previous] or not QuestName(previous) or questDB.QueryQuestSingle(previous, "nextQuestInChain") ~= root then return end
+        if seen[previous] or not QuestName(previous) or questData.Quest(previous, "nextQuestInChain") ~= root then return end
         seen[previous], root, step = true, previous, step + 1
         if backwards then backwards[#backwards + 1] = previous end
         previous = GetSinglePrerequisite(root)
@@ -1050,12 +1052,12 @@ local function GetLinearQuestChain(id, buildRoute)
         for i = #backwards, 1, -1 do route[#route + 1] = backwards[i] end
     end
     local last, count = id, step
-    local following = questDB.QueryQuestSingle(last, "nextQuestInChain")
+    local following = questData.Quest(last, "nextQuestInChain")
     while following and following > 0 do
         if seen[following] or not QuestName(following) or GetSinglePrerequisite(following) ~= last then return end
         seen[following], last, count = true, following, count + 1
         if route then route[#route + 1] = following end
-        following = questDB.QueryQuestSingle(last, "nextQuestInChain")
+        following = questData.Quest(last, "nextQuestInChain")
     end
     if count > 1 then
         if route then route.entries = {last} end
@@ -1101,7 +1103,7 @@ local function GetStandaloneDungeonName(id, route, entry)
         return dungeonShortNames[route.area] or route.name
     end
     local _, areas = addon.GetDungeonCatalogue()
-    local dungeon = areas[questDB.QueryQuestSingle(id, "zoneOrSort")]
+    local dungeon = areas[questData.Quest(id, "zoneOrSort")]
     if dungeon and questDB.IsDungeonQuest and questDB.IsDungeonQuest(id) then
         return dungeonShortNames[dungeon.id] or dungeon.name
     end
@@ -1145,7 +1147,7 @@ function addon.GetQuestTooltipDetails(ids, includeRequirements)
             if includeRequirements then
                 local override = questOverrides[id]
                 local minimum = addon.GetQuestMinimumLevel(id, route)
-                local races = questDB.QueryQuestSingle(id, "requiredRaces")
+                local races = questData.Quest(id, "requiredRaces")
                 detail.classes = RequiredClasses(id)
                 local any, all = ReadPrerequisites(id, route)
                 detail.status, detail.state = GetQuestStatus(id, minimum, races, detail.classes, any, all, override)

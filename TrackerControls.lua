@@ -11,7 +11,7 @@ BINDING_NAME_QUESTIE_CONTROLLER_JOURNAL = "Open Field Journal"
 local trackerMenu = QuestieLoader:ImportModule("TrackerMenu")
 local questiePopup = QuestieLoader:ImportModule("QuestiePopup")
 local trackerData = QuestieLoader:ImportModule("TrackerData")
-local questDB = QuestieLoader:ImportModule("QuestieDB")
+local questData = addon.QuestData
 local questLib = QuestieLoader:ImportModule("QuestieLib")
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
 local compat = QuestieLoader:ImportModule("QuestieCompat")
@@ -1076,7 +1076,7 @@ local function QuestTurnInDestination(id)
     local ready = inLog and ((C_QuestLog and C_QuestLog.ReadyForTurnIn and C_QuestLog.ReadyForTurnIn(id))
         or (quest and quest.IsComplete and quest:IsComplete() == 1))
     if not ready then return end
-    local finishers = questDB.QueryQuestSingle and questDB.QueryQuestSingle(id, "finishedBy")
+    local finishers = questData.Quest(id, "finishedBy")
     if not (finishers and distanceUtils.GetNearestFinisherOrStarter and zones.GetUiMapIdByAreaId) then return end
     local spawn, area = distanceUtils.GetNearestFinisherOrStarter({NPC = finishers[1], GameObject = finishers[2]})
     local map = spawn and area and zones:GetUiMapIdByAreaId(area)
@@ -2519,7 +2519,7 @@ local function OpenDetailsActions()
     local weekly = addon.foreverDungeonWeeklies[id]
     local name = id == details.questId and not details.chain and details.questName
         or (trackerData.GetQuest(id) and trackerData.GetQuest(id).name)
-        or (questDB.QueryQuestSingle and questDB.QueryQuestSingle(id, "name"))
+        or questData.Quest(id, "name")
         or (weekly and weekly.name)
     OpenQuestActions({id = id, text = name or ("Quest #" .. id)}, true)
 end
@@ -2945,7 +2945,7 @@ function addon.OpenWorldMapQuestChoices(quests, onClose, actions)
     if not (#quests > 1 and CanOpenWorldMapPanel()) then return end
     for _, quest in ipairs(quests) do
         local id = quest.id
-        local storedName = questDB.QueryQuestSingle and questDB.QueryQuestSingle(id, "name")
+        local storedName = questData.Quest(id, "name")
         quest.text = WorldMapQuestName(id, quest.text) or storedName or ("Quest #" .. id)
         local formatted = storedName and questLib.GetColoredQuestName and questLib:GetColoredQuestName(id, true, false)
         quest.label = formatted and addon.ColorJournalQuestPrefix(formatted) or quest.text
@@ -2964,7 +2964,7 @@ function addon.OpenWorldMapQuestDetails(id, name, onClose, fromPin, actions, way
     name = WorldMapQuestName(id, name)
     if not name then
         if not fromPin then return end
-        name = (questDB.QueryQuestSingle and questDB.QueryQuestSingle(id, "name")) or ("Quest #" .. id)
+        name = questData.Quest(id, "name") or ("Quest #" .. id)
     end
     OpenWorldMapPanel(onClose)
     local entry = {id = id, text = name, fromPin = fromPin, waypoint = waypoint}

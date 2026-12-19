@@ -3,12 +3,13 @@
 ## IconTexture: Interface\AddOns\ConsoleQuest\Media\icon.tga
 ## Notes: Adds controller controls for Questie map pins and the quest tracker.
 ## Version: 1.1.1
-## RequiredDeps: Questie
+## RequiredDeps: QuestieDB, Questie
 ## OptionalDeps: ConsolePort, Immersion, OpenMap, TomTom
 ## SavedVariables: QuestieControllerDetailsSettings
 ## SavedVariablesPerCharacter: QuestieControllerDetailsTrackedChains, QuestieControllerDetailsDungeonTracker, QuestieControllerDetailsXPSession, QuestieControllerDetailsWeeklyOffer
 
 Frames.lua
+QuestData.lua
 QuestieMapTooltip.lua
 MapObjectiveFilter.lua
 ForeverDungeonQuests.lua

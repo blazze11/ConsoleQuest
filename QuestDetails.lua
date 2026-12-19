@@ -2,6 +2,7 @@ local addonName, addon = ...
 
 local colors, colorCodes = addon.JournalColors, addon.JournalColorCodes
 local questDB = QuestieLoader:ImportModule("QuestieDB")
+local questData = addon.QuestData
 local questLib = QuestieLoader:ImportModule("QuestieLib")
 local corrections = QuestieLoader:ImportModule("QuestieCorrections")
 local trackerData = QuestieLoader:ImportModule("TrackerData")
@@ -62,8 +63,8 @@ function addon.GetBossLootItem(id)
 end
 
 function addon.GetFollowUps(questId)
-    local query = questDB.QueryQuestSingle
-    if not (query and questLib.GetColoredQuestName and query(questId, "name")) then
+    local query = questData.Quest
+    if not (questLib.GetColoredQuestName and query(questId, "name")) then
         return {}
     end
 
@@ -84,7 +85,7 @@ local function ZoneName(id, quest)
     if quest and quest.zoneName then
         return quest.zoneName
     end
-    local zone = (quest and quest.zoneOrSort) or ReadAPIResult(questDB.QueryQuestSingle, id, "zoneOrSort")
+    local zone = (quest and quest.zoneOrSort) or ReadAPIResult(questData.Quest, id, "zoneOrSort")
     local areaName = addon.GetQuestAreaName(zone)
     if areaName then return areaName end
     local mapId = ReadAPIResult(compat.GetQuestUiMapID, id)
@@ -147,7 +148,7 @@ local function ObjectiveLines(id, quest, formatLine, preferNative)
     if not preferNative then nativeLines, native = NativeObjectiveLines(id, formatLine) end
     if #nativeLines > 0 then return nativeLines, native, "text" end
 
-    local stored = ReadAPIResult(questDB.QueryQuestSingle, id, "objectivesText")
+    local stored = ReadAPIResult(questData.Quest, id, "objectivesText")
     if HasObjectiveText(stored) then
         list[1] = formatLine(stored, false)
     elseif type(stored) == "table" then
@@ -182,7 +183,7 @@ local function RestoreMapObjectiveNames(id, lines, rows, textKey)
     local targets = quest and quest.ObjectiveData
     if not targets or #targets ~= #rows then return end
 
-    local nameQuery = {monster = questDB.QueryNPCSingle, item = questDB.QueryItemSingle, object = questDB.QueryObjectSingle}
+    local nameQuery = {monster = questData.Npc, item = questData.Item, object = questData.Object}
     local restored, readable = {}, 0
     for i, row in ipairs(rows) do
         local target = targets[i]
@@ -352,7 +353,7 @@ function addon.GetMapQuestPreview(id, waypoint, loadedObjectives)
     local zoneName = (type(map) == "table" and map.name) or ZoneName(id, quest) or (weekly and "Booty Bay")
     local override = addon.foreverDungeonQuestOverrides[id]
     local level = (override and override.questLevel) or ReadAPIResult(questLib.GetEffectiveQuestLevel, id)
-        or ReadAPIResult(questDB.QueryQuestSingle, id, "questLevel")
+        or ReadAPIResult(questData.Quest, id, "questLevel")
     local minimum = addon.GetQuestMinimumLevel(id)
     local _, questType = ReadAPIResult(questDB.GetQuestTagInfo, id)
     local facts = {}
@@ -1761,7 +1762,7 @@ local function QuestRewardTotals(id, summary)
     local reputation, precision = {}, 0
     -- Questie applies the character's reputation bonuses when they are available.
     local rewards = ReadAPIResult(questReputation.GetReputationReward, id)
-        or ReadAPIResult(questDB.QueryQuestSingle, id, "reputationReward")
+        or ReadAPIResult(questData.Quest, id, "reputationReward")
     for _, pair in ipairs(rewards or {}) do
         local factionId, amount = pair[1], pair[2]
         if type(factionId) == "number" and type(amount) == "number" and amount ~= 0 then

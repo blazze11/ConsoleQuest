@@ -6,7 +6,7 @@ local getPlate = C_NamePlate and C_NamePlate.GetNamePlateForUnit
 if not (Questie.IsForever and getPlate and questLog) then return end
 
 local tooltips = QuestieLoader:ImportModule("QuestieTooltips")
-local questDB = QuestieLoader:ImportModule("QuestieDB")
+local questData = addon.QuestData
 
 local textSettings = {}
 addon.QuestObjectNameplateText = textSettings
@@ -402,7 +402,7 @@ local function UpdateLabel()
     local known, matched, title, record, count, total = MatchObjective(objectID)
     if not matched and (known or ReadValue(questLog.UnitIsRelatedToActiveQuest, unit) ~= true) then return end
     local name = PublicText(ReadValue(UnitName, unit))
-        or (objectID and addon.IsQuestieReady() and PublicText(ReadValue(questDB.QueryObjectSingle, objectID, "name")))
+        or (objectID and addon.IsQuestieReady() and PublicText(ReadValue(questData.Object, objectID, "name")))
     if not name then return end
 
     local saved = GetSavedTextSettings()
