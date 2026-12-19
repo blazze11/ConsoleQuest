@@ -258,6 +258,58 @@ local function PanTargetText(targets)
     return table.concat(names, "\n")
 end
 
+-- A fixed-width spacer keeps wrapped lines and nested quests aligned across fonts.
+local function PanIndent(width)
+    return "|TInterface\\Minimap\\UI-bonusobjectiveblob-inside.blp:1:" .. width .. "|t"
+end
+
+local inset, targetInset, progressInset = PanIndent(10), PanIndent(14), PanIndent(21)
+local iconGap, linkInset = PanIndent(4), PanIndent(10 + 16 + 4)
+
+local function IndentLines(prefix, text)
+    return prefix .. text:gsub("\n", "\n" .. prefix)
+end
+
+-- Native word wrap drops the indent after the first line. Measure only when
+-- rebuilding an expanded tooltip, using the same body font as GameTooltip.
+local panMeasure
+local function PanWidth(text)
+    if not panMeasure then
+        panMeasure = UIParent:CreateFontString(nil, "ARTWORK", "GameTooltipText")
+        panMeasure:SetWordWrap(false)
+        panMeasure:Hide()
+    end
+    panMeasure:SetText(text)
+    return panMeasure:GetUnboundedStringWidth()
+end
+
+local function PanBodyWidth(tooltip)
+    local screen = UIParent:GetWidth() * UIParent:GetEffectiveScale() / tooltip:GetEffectiveScale()
+    return math.min(400, screen - 50)
+end
+
+local function AddPanDescription(tooltip, text)
+    local width = PanBodyWidth(tooltip)
+    for paragraph in text:gmatch("[^\r\n]+") do
+        local line, size = paragraph, PanWidth(paragraph)
+        -- Leave inline markup and unbroken words intact for the client's wrapper.
+        if size > width and not paragraph:find("|", 1, true) then
+            line = ""
+            for word in paragraph:gmatch("%S+") do
+                local candidate = line == "" and word or (line .. " " .. word)
+                local length = PanWidth(candidate)
+                if line ~= "" and length > width then
+                    tooltip:AddLine(inset .. line, 0.9, 0.9, 0.9, size > width)
+                    line, size = word, PanWidth(word)
+                else
+                    line, size = candidate, length
+                end
+            end
+        end
+        tooltip:AddLine(inset .. line, 0.9, 0.9, 0.9, size > width)
+    end
+end
+
 local function PanObjectiveText(entry, expanded, useWaypoint)
     local id, log = entry.id, C_QuestLog
     if useWaypoint and log.GetNextWaypointText then
@@ -283,15 +335,17 @@ local function PanObjectiveText(entry, expanded, useWaypoint)
                 color = questLib:GetRGBForObjective({Collected = done, Needed = total})
             end
             local names = entry.names[index]
-            if names then lines[#lines + 1] = "|cffdddddd" .. names .. "|r" end
-            lines[#lines + 1] = color .. (QUEST_DASH or "- ") .. row.text .. "|r"
+            if names then lines[#lines + 1] = "|cffdddddd" .. IndentLines(targetInset, names) .. "|r" end
+            local text = expanded and IndentLines(names and progressInset or targetInset, row.text)
+                or (QUEST_DASH or "- ") .. row.text
+            lines[#lines + 1] = color .. text .. "|r"
             seen[row.text] = true
         end
     end
     if #lines > 0 then return table.concat(lines, "\n") end
 end
 
-local function AddPanPartyRows(tooltip, entry)
+local function AddPanPartyRows(tooltip, entry, expanded)
     local progress, indices = entry.party, entry.indices
     local remaining = math.max(3, math.floor(UIParent:GetHeight() * UIParent:GetEffectiveScale()
         / tooltip:GetEffectiveScale() / 18) - 12)
@@ -303,10 +357,11 @@ local function AddPanPartyRows(tooltip, entry)
                 break
             end
             local names = entry.names[group.index]
-            if names then tooltip:AddLine(names, 0.87, 0.87, 0.87, true) end
-            if group.title then AddColoredLine(tooltip, group.title, colors.questTitle) end
+            if names then tooltip:AddLine(IndentLines(targetInset, names), 0.87, 0.87, 0.87, true) end
+            local prefix = expanded and (names and progressInset or targetInset) or ""
+            if group.title then AddColoredLine(tooltip, prefix .. group.title, colors.questTitle) end
             for _, row in ipairs(group) do
-                tooltip:AddDoubleLine("   " .. row.name, row.value or "", 1, 1, 1, 1, 1, 1)
+                tooltip:AddDoubleLine(prefix .. "   " .. row.name, row.value or "", 1, 1, 1, 1, 1, 1)
             end
             remaining = remaining - needed
         end
@@ -326,14 +381,15 @@ local function PanTitle(entry, questie, profile)
     return title or PublicText(entry.name) or name
 end
 
-local function AddPanTitle(tooltip, title, xp, money, status)
+local function AddPanTitle(tooltip, title, xp, money, status, prefix)
     local reward = {}
     if xp then
         local color = title:match("^" .. colorCode) or colorCodes.ready
-        reward[#reward + 1] = color .. xp .. "|r"
+        reward[#reward + 1] = color .. "(" .. xp .. ")|r"
     end
-    if money then reward[#reward + 1] = money end
+    if money then reward[#reward + 1] = "|cffffffff(" .. money .. ")|r" end
     if status then reward[#reward + 1] = "(" .. status .. ")" end
+    if prefix then title = prefix .. title end
     if #reward == 0 then
         AddColoredLine(tooltip, title, colors.heading)
     else
@@ -342,40 +398,57 @@ local function AddPanTitle(tooltip, title, xp, money, status)
 end
 
 local panIcons = {
-    reputation = "|TInterface\\AddOns\\Questie\\Icons\\reputation.blp:14:14|t ",
-    chain = "|TInterface\\AddOns\\Questie\\Icons\\nextquest.blp:16:16|t ",
-    breadcrumb = "|TInterface\\AddOns\\Questie\\Icons\\breadcrumbtooltip.png:16:16|t ",
+    reputation = "|TInterface\\AddOns\\Questie\\Icons\\reputation.blp:16:16|t" .. iconGap,
+    chain = "|TInterface\\AddOns\\Questie\\Icons\\nextquest.blp:16:16|t" .. iconGap,
+    breadcrumb = "|TInterface\\AddOns\\Questie\\Icons\\breadcrumbtooltip.png:16:16|t" .. iconGap,
 }
 
-local function AddPanLinks(tooltip, label, ids, profile)
-    if #ids == 0 then return end
-    tooltip:AddLine("  " .. label, 0.86, 0.86, 0.86)
-    for _, id in ipairs(ids) do
-        local title = GetTooltipQuestTitle(id, profile, false)
-        AddPanTitle(tooltip, title, addon.GetQuestRewardXPText(id), addon.GetPanMoneyText(id))
+local function AddPanReputation(tooltip, id)
+    local text, rewards = addon.GetPanReputationText(id)
+    if not text then return end
+    local prefix = inset .. panIcons.reputation
+    local width = PanBodyWidth(tooltip) - 20
+    if PanWidth(text) <= width then
+        tooltip:AddLine(prefix .. text, 0.58, 0.75, 1)
+        return
+    end
+    -- Keep each amount with its faction if the combined rewards won't fit.
+    for _, reward in ipairs(rewards) do
+        tooltip:AddLine(prefix .. reward, 0.58, 0.75, 1, PanWidth(reward) > width)
+        prefix = linkInset
     end
 end
 
-local function AddPanSummary(tooltip, entry, profile)
+local function AddPanLinks(tooltip, label, ids, profile)
+    if #ids == 0 then return end
+    tooltip:AddLine(inset .. label .. ":", 0.86, 0.86, 0.86)
+    for _, id in ipairs(ids) do
+        local title = GetTooltipQuestTitle(id, profile, false)
+        AddPanTitle(tooltip, title, addon.GetQuestRewardXPText(id), addon.GetPanMoneyText(id), nil, linkInset)
+    end
+end
+
+local function AddPanSummary(tooltip, entry, profile, detail)
     local id = entry.id
     local instance = addon.GetPanInstanceName(id)
-    if instance then tooltip:AddLine("  Instance: " .. instance, 0.7, 0.7, 0.7) end
+    if instance then tooltip:AddLine(inset .. "Instance: " .. instance, 0.7, 0.7, 0.7) end
     if entry.offer or entry.turnIn or entry.native then
         local text = addon.QuestData.Quest(id, "objectivesText")
         if PublicText(text) then text = {text} end
         if IsPublicTable(text) then
             for _, line in ipairs(text) do
-                if PublicText(line) then tooltip:AddLine("  " .. line, 0.86, 0.86, 0.86, true) end
+                if PublicText(line) then AddPanDescription(tooltip, line) end
             end
         end
         local minimum = addon.QuestData.Quest(id, "requiredLevel")
-        if type(minimum) == "number" and minimum > 1 then
-            AddColoredLine(tooltip, "  Requires level " .. minimum, colors.muted)
+        local level = UnitLevel and PublicNumber(UnitLevel("player"))
+        if type(minimum) == "number" and minimum > 1 and (not level or level < minimum) then
+            local label = "Requires level " .. minimum
+            if not detail or detail.status ~= label then AddColoredLine(tooltip, inset .. label, colors.muted) end
         end
     end
     if entry.offer or entry.turnIn then
-        local rep = addon.GetPanReputationText(id)
-        if rep then tooltip:AddLine("  " .. panIcons.reputation .. rep, 128/255, 128/255, 1, true) end
+        AddPanReputation(tooltip, id)
         if profile.enableTooltipsBreadcrumbQuests then
             AddPanLinks(tooltip, panIcons.breadcrumb .. "Breadcrumb Quests", addon.GetPanBreadcrumbs(id), profile)
         end
@@ -460,14 +533,16 @@ function addon.ShowPanQuestTooltip(hover)
         if entry.offer and detail and detail.state == "locked" then status = nil end
         if not entry.offer and not status and entries[1].giver and not giver then status = "Active" end
         AddPanTitle(tooltip, title, entry.xp, entry.money, status)
-        if PublicText(entry.targetText) then tooltip:AddLine(entry.targetText, 0.87, 0.87, 0.87, true) end
+        if PublicText(entry.targetText) then tooltip:AddLine(IndentLines(targetInset, entry.targetText), 0.87, 0.87, 0.87, true) end
         if entry.complete and not entry.turnIn then
-            AddColoredLine(tooltip, QUEST_WATCH_QUEST_READY or "Ready for turn-in", colors.ready)
+            AddColoredLine(tooltip, (expanded and targetInset or "") .. (QUEST_WATCH_QUEST_READY or "Ready for turn-in"), colors.ready)
+        elseif expanded and entry.objectives and entry.objectives == entry.description then
+            AddPanDescription(tooltip, entry.description)
         elseif entry.objectives then
             AddColoredLine(tooltip, entry.objectives, colors.questTitle)
         end
-        if entry.party then AddPanPartyRows(tooltip, entry) end
-        if expanded and profile then AddPanSummary(tooltip, entry, profile) end
+        if entry.party then AddPanPartyRows(tooltip, entry, expanded) end
+        if expanded and profile then AddPanSummary(tooltip, entry, profile, detail) end
     end
     if #ids == 1 then
         local detail = details[ids[1]]

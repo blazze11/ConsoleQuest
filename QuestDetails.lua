@@ -1795,7 +1795,7 @@ function addon.GetPanReputationText(id)
     for _, reward in ipairs(totals.reputation) do
         lines[#lines + 1] = reward.sign .. reward.whole .. reward.fraction .. " " .. reward.name
     end
-    return table.concat(lines, " / ")
+    return table.concat(lines, " / "), lines
 end
 
 function addon.GetPanMoneyText(id)
