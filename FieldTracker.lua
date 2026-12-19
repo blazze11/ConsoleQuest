@@ -441,7 +441,6 @@ local function OpenRowDetails(self)
     if not InCombatLockdown() and field.OnClickRow then field.OnClickRow(self.entry) end
 end
 
-local forever = QuestieLoader:ImportModule("Forever")
 local questieTooltips = QuestieLoader:ImportModule("QuestieTooltips")
 local l10n = QuestieLoader:ImportModule("l10n")
 
@@ -506,34 +505,98 @@ local function UpdatePartyRoster()
     end
 end
 
+-- Keep the existing Classic palette even if another addon changes the
+-- global class colors.
+local partyColors = {
+    DRUID = "|cFFFF7D0A", HUNTER = "|cFFABD473", MAGE = "|cFF69CCF0",
+    PALADIN = "|cFFF58CBA", PRIEST = "|cFFFFFFFF", ROGUE = "|cFFFFF569",
+    SHAMAN = "|cFF0070DE", WARLOCK = "|cFF9482C9", WARRIOR = "|cFFC79C6E",
+}
+
+local function IsSecret(value)
+    return issecretvalue and issecretvalue(value)
+end
+
+local function PublicTable(value)
+    return not IsSecret(value) and type(value) == "table" and not (issecrettable and issecrettable(value))
+end
+
+local function PartyFields(row)
+    if not PublicTable(row) or IsSecret(row.args) then return end
+    if row.args and TooltipUtil and TooltipUtil.SurfaceArgs then
+        if not PublicTable(row.args) then return end
+        -- SurfaceArgs writes named fields. Leave the client's row untouched.
+        local copy = {}
+        for key, value in pairs(row) do copy[key] = value end
+        TooltipUtil.SurfaceArgs(copy)
+        return copy
+    end
+    return row
+end
+
+-- Each QuestPlayer line owns the objective lines up to the next player.
+-- Keep the GUID with that record so stale roster slots cannot inherit it.
+local function ReadPartyMembers(id)
+    local types = Enum and Enum.TooltipDataLineType
+    if not (types and types.QuestPlayer and types.QuestObjective and QUEST_PROGRESS_TOOLTIP_QUEST_ON_QUEST) then return end
+    local data = PartyFields(C_TooltipInfo.GetQuestPartyProgress(id, true, false))
+    if not data or not PublicTable(data.lines) then return end
+    local player = UnitGUID("player")
+    if IsSecret(player) or type(player) ~= "string" then return end
+    local members, member = {}
+    for _, raw in ipairs(data.lines) do
+        local line = PartyFields(raw)
+        if not line or IsSecret(line.type) or type(line.type) ~= "number" then return end
+        if line.type == types.QuestPlayer then
+            local name, guid = line.leftText, line.guid
+            if IsSecret(name) or type(name) ~= "string" then return end
+            if IsSecret(guid) or type(guid) ~= "string" then guid = nil end
+            local color = ""
+            if guid and GetPlayerInfoByGUID then
+                local ok, _, class = pcall(GetPlayerInfoByGUID, guid)
+                if ok and not IsSecret(class) and type(class) == "string" then
+                    color = partyColors[class:upper()] or "|cffff0000"
+                end
+            end
+            member = {guid = guid, name = name, classColor = color, isPlayer = guid == player,
+                complete = false, objectives = {}}
+            members[#members + 1] = member
+        elseif line.type == types.QuestObjective and member then
+            local text, done, total = line.leftText, line.numFulfilled, line.numRequired
+            if IsSecret(text) or IsSecret(done) or IsSecret(total) or IsSecret(line.completed)
+                or type(text) ~= "string" then return end
+            local counted = type(done) == "number" and type(total) == "number" and total > 0
+            if text == QUEST_PROGRESS_TOOLTIP_QUEST_ON_QUEST or (line.completed and not counted) then
+                member.complete = true
+            else
+                member.objectives[#member.objectives + 1] = {
+                    text = text, fulfilled = counted and done or nil, required = counted and total or nil,
+                }
+            end
+        end
+    end
+    if #members > 0 then return members end
+end
+
 local function VisiblePartyMembers(id)
     if not partyRoster or rosterIncomplete then UpdatePartyRoster() end
     local now = GetTime()
     if not firstReady or firstReady > now then return end
-    local data = C_TooltipInfo.GetQuestPartyProgress(id, true, false)
-    local members = forever.GetQuestPartyMembers and forever.GetQuestPartyMembers(data)
-    if not members then return nil, true end -- Restricted data needs the native tooltip.
-
-    -- Questie returns one member per QuestPlayer line, without the GUID. Use
-    -- the original line to reject stale entries even when party slots change.
-    local visible, index, hasCompanion, restricted = {}, 0, false, false
-    for _, line in ipairs(data.lines) do
-        if line.type == Enum.TooltipDataLineType.QuestPlayer then
-            index = index + 1
-            local member, guid = members[index], line.guid
-            if not member then return nil, true end
-            if member.isPlayer then
-                member.order = 0
+    local ok, members = pcall(ReadPartyMembers, id)
+    if not ok or not members then return nil, true end
+    local visible, hasCompanion, restricted = {}, false, false
+    for _, member in ipairs(members) do
+        if member.isPlayer then
+            member.order = 0
+            visible[#visible + 1] = member
+        elseif not member.guid then
+            restricted = true
+        else
+            local entry = partyRoster[member.guid]
+            if entry and entry.ready <= now and (member.complete or #member.objectives > 0) then
+                member.order = entry.order
                 visible[#visible + 1] = member
-            elseif (issecretvalue and issecretvalue(guid)) or type(guid) ~= "string" then
-                restricted = true
-            else
-                local entry = partyRoster[guid]
-                if entry and entry.ready <= now and (member.complete or #member.objectives > 0) then
-                    member.order = entry.order
-                    visible[#visible + 1] = member
-                    hasCompanion = true
-                end
+                hasCompanion = true
             end
         end
     end
@@ -650,7 +713,7 @@ function field:GetPartyProgress(id, allowUntracked, nativeRows, journalRows)
     for _, member in ipairs(members) do
         local name = member.classColor .. member.name .. "|r"
         if member.complete or (member.isPlayer and quest and (quest:IsComplete() == 1 or quest.isComplete)) then
-            statuses[#statuses + 1] = {name = name, value = Questie:Colorize(l10n("Quest Complete!"), "28FF28")}
+            statuses[#statuses + 1] = {name = name, value = "|cFF28FF28" .. l10n("Quest Complete!") .. "|r"}
         else
             local objectives = member.objectives
             local companionIndices
