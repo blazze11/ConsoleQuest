@@ -1,8 +1,7 @@
 local _, addon = ...
 local zones = QuestieLoader:ImportModule("ZoneDB")
-local db = QuestieLoader:ImportModule("QuestieDB")
 local data = addon.QuestData
-local byMap, builtRevision
+local byMap, builtRevision, builtReady, retryAt
 
 local function AddMap(maps, id)
     if not (issecretvalue and issecretvalue(id)) and type(id) == "number" and id > 0 then
@@ -18,11 +17,15 @@ end
 
 local function AddSpawns(maps, spawns)
     if not IsTable(spawns) then return end
-    local found
+    local found, partial
     for area, points in pairs(spawns) do
-        if IsTable(points) and next(points) and AddMap(maps, zones:GetUiMapIdByAreaId(area)) then found = true end
+        if (issecretvalue and issecretvalue(area)) or not IsTable(points) then
+            partial = true
+        elseif next(points) and AddMap(maps, zones:GetUiMapIdByAreaId(area)) then
+            found = true
+        end
     end
-    return found
+    return found, partial
 end
 
 local function ReadTable(reader, id, key)
@@ -62,19 +65,42 @@ local function AddObjectives(maps, objectives, questId)
     end
 end
 
-local function AddFinishers(maps, finisher)
-    for _, id in pairs(finisher.NPC or {}) do
-        local npc = db:GetNPC(id)
-        if npc and npc.friendly ~= false then AddSpawns(maps, npc.spawns) end
-    end
-    for _, id in pairs(finisher.GameObject or {}) do
-        local object = db:GetObject(id)
-        if object then AddSpawns(maps, object.spawns) end
-    end
+-- A successful nil faction is allowed on both sides. A failed or restricted
+-- read is different: skip this NPC until eligibility can be confirmed.
+local function FriendlyFinisher(id)
+    local ok, flag = pcall(data.Npc, id, "friendlyToFaction")
+    if not ok or (issecretvalue and issecretvalue(flag)) then return end
+    if flag == nil or flag == "AH" then return true end
+    if type(flag) ~= "string" then return end
+    if flag ~= "A" and flag ~= "H" then return false end
+    local known, side = pcall(UnitFactionGroup, "player")
+    if not known or (issecretvalue and issecretvalue(side)) or (side ~= "Horde" and side ~= "Alliance") then return end
+    return (flag == "A") == (side == "Alliance")
 end
 
-local function BuildCounts(quests)
-    local counts = {}
+local function AddFinisherSpawns(maps, reader, id)
+    local ok, spawns = pcall(reader, id, "spawns")
+    if not ok or (issecretvalue and issecretvalue(spawns)) then return false end
+    if spawns == nil then return true end
+    if not IsTable(spawns) then return false end
+    local _, partial = AddSpawns(maps, spawns)
+    return not partial
+end
+
+local function AddFinishers(maps, finisher)
+    local complete = true
+    for _, id in pairs(finisher.NPC or {}) do
+        local friendly = FriendlyFinisher(id)
+        if friendly == nil or (friendly and not AddFinisherSpawns(maps, data.Npc, id)) then complete = false end
+    end
+    for _, id in pairs(finisher.GameObject or {}) do
+        if not AddFinisherSpawns(maps, data.Object, id) then complete = false end
+    end
+    return complete
+end
+
+local function BuildCounts(quests, dataReady)
+    local counts, complete = {}, true
     for id, quest in pairs(quests) do
         local state = quest:IsComplete()
         if state ~= -1 then
@@ -82,7 +108,7 @@ local function BuildCounts(quests)
             local ready = state == 1 or quest.isComplete or (not (issecretvalue and issecretvalue(native)) and native == true)
             local maps = {}
             if ready then
-                AddFinishers(maps, quest.Finisher or {})
+                if dataReady and not AddFinishers(maps, quest.Finisher or {}) then complete = false end
             else
                 AddObjectives(maps, quest.Objectives)
                 AddObjectives(maps, quest.SpecialObjectives, id)
@@ -111,14 +137,20 @@ local function BuildCounts(quests)
         if ready > 0 then parts[#parts + 1] = ready .. " ready to turn in" end
         lines[mapID] = table.concat(parts, " · ")
     end
-    return lines
+    return lines, complete
 end
 
 function addon.GetZoneQuestText(mapID)
     if (issecretvalue and issecretvalue(mapID)) or type(mapID) ~= "number" or not addon.IsQuestieReady() then return end
     local quests, revision = addon.GetTrackerQuestSnapshot()
-    if not byMap or builtRevision ~= revision then
-        byMap, builtRevision = BuildCounts(quests), revision
+    local ready = data and (not data.IsReady or data.IsReady())
+    if not byMap or builtRevision ~= revision or builtReady ~= ready
+        or (retryAt and (not GetTime or GetTime() >= retryAt)) then
+        local lines, complete = BuildCounts(quests, ready)
+        byMap, builtRevision, builtReady = lines, revision, ready
+        -- Pan can request the same summary every frame. Retry partial reads
+        -- only while the map is in use, without a recurring timer.
+        retryAt = not complete and (GetTime and GetTime() + 1 or 0) or nil
     end
     return byMap[mapID]
 end

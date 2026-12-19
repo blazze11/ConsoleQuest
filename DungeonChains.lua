@@ -1,5 +1,4 @@
 local _, addon = ...
-local questDB = QuestieLoader:ImportModule("QuestieDB")
 local questData = addon.QuestData
 local trackerData = QuestieLoader:ImportModule("TrackerData")
 local distanceUtils = QuestieLoader:ImportModule("DistanceUtils")
@@ -1308,6 +1307,54 @@ local dungeonShortNames = {
     [796] = "SM", [1583] = "BRS", [2017] = "Strat", [2557] = "DM",
 }
 
+-- Use the numeric dungeon tag (81) in every locale. An empty result while
+-- loading is not proof of an untagged quest.
+local function ReadDungeonTag(id)
+    local query = C_QuestLog and C_QuestLog.GetQuestTagInfo
+    local ok, tag = pcall(query or GetQuestTagInfo, id)
+    if not ok or IsSecret(tag) then return end
+    if query and tag ~= nil then
+        if not IsReadableTable(tag) then return end
+        tag = tag.tagID
+        if IsSecret(tag) then return end
+    end
+    if type(tag) == "number" then return tag == 81 end
+    if Read(HaveQuestData or (C_QuestLog and C_QuestLog.HaveQuestData), id) == true then return false end
+end
+
+local pendingTags
+local function RetryDungeonTags()
+    local pending = pendingTags
+    pendingTags = nil
+    local changed
+    for id in pairs(pending) do
+        if ReadDungeonTag(id) then changed = true end
+    end
+    if changed then
+        if addon.RefreshPanQuestProgress then addon.RefreshPanQuestProgress() end
+        if addon.RefreshCursorQuestTooltip then addon.RefreshCursorQuestTooltip() end
+        if addon.RefreshNPCTooltip then addon.RefreshNPCTooltip() end
+    end
+end
+
+local function IsDungeonQuest(id)
+    local tag = questInfo[id] and questInfo[id].tag
+    if tag then return tag == "Dungeon" end
+    if not ((C_QuestLog and C_QuestLog.GetQuestTagInfo) or GetQuestTagInfo) then return false end
+    local dungeon = ReadDungeonTag(id)
+    -- One retry for the whole tooltip cluster. Subsequent hovers always
+    -- read the live tag, including after a restricted result.
+    if dungeon == nil and C_Timer and C_Timer.After then
+        if pendingTags then
+            pendingTags[id] = true
+        else
+            pendingTags = {[id] = true}
+            C_Timer.After(1, RetryDungeonTags)
+        end
+    end
+    return dungeon
+end
+
 local function GetStandaloneDungeonName(id, route, entry)
     local override = questOverrides[id]
     if override and override.outsideDungeon then return end
@@ -1317,8 +1364,7 @@ local function GetStandaloneDungeonName(id, route, entry)
     local _, areas = addon.GetDungeonCatalogue()
     local dungeon = areas[questData.Quest(id, "zoneOrSort")]
     if not dungeon then return end
-    local tag = questInfo[id] and questInfo[id].tag
-    if tag == "Dungeon" or (not tag and questDB.IsDungeonQuest and questDB.IsDungeonQuest(id)) then
+    if IsDungeonQuest(id) then
         return dungeonShortNames[dungeon.id] or dungeon.name
     end
 end
