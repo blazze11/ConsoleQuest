@@ -1460,7 +1460,7 @@ local function DrawRow(row, entry, width, size, bodySize, focusId)
             row.statusIcon = icon
         end
         addon.SetJournalIconTexture(row.statusIcon, addon.GetJournalIcon(entry.weekly and "weekly" or entry.state))
-        row.statusIcon:SetPoint("CENTER", row, "TOPLEFT", inset + 8, -titleTop - math.max(16, size) / 2)
+        row.statusIcon:SetPoint("CENTER", row, "TOPLEFT", inset + 8, -titleTop - math.max(16, size) / 2 + 3)
         row.statusIcon:Show()
         inset = inset + 20
     elseif row.statusIcon then
