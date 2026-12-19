@@ -831,17 +831,36 @@ local function GetQuestProgress(objectives)
     return #objectives > 0 and count / #objectives or 0
 end
 
+local function IsTimerTable(value)
+    return not (issecretvalue and issecretvalue(value)) and type(value) == "table"
+        and not (issecrettable and issecrettable(value))
+end
+
+local function ReadQuestTimers()
+    if not questLog.GetQuestTimers then return end
+    local ok, timers = pcall(questLog.GetQuestTimers)
+    if not ok or not IsTimerTable(timers) then return end
+    local timed = {}
+    for _, timer in ipairs(timers) do
+        if IsTimerTable(timer) then
+            local id, seconds = timer.questID, timer.questTimer
+            if not (issecretvalue and issecretvalue(id)) and type(id) == "number" and id > 0 then
+                -- A known timed quest stays expanded even when its duration is unavailable.
+                timed[id] = true
+                if not (issecretvalue and issecretvalue(seconds)) and type(seconds) == "number"
+                    and seconds > 0 and seconds < math.huge then
+                    timed[id] = GetTime() + seconds
+                end
+            end
+        end
+    end
+    return timed
+end
+
 local function BuildQuests(sort)
     local watched = {}
     local autoCollapse = QuestieControllerDetailsSettings.autoCollapseCompletedQuests ~= false
-    local timedQuests
-    if autoCollapse and questLog.GetQuestTimers then
-        timedQuests = {}
-        for _, timer in ipairs(questLog.GetQuestTimers() or {}) do
-            local id = timer.questID
-            if type(id) == "number" and not (issecretvalue and issecretvalue(id)) then timedQuests[id] = true end
-        end
-    end
+    local timedQuests = ReadQuestTimers()
     local quests, _, labels = addon.GetTrackerQuestSnapshot(true)
     for id, quest in pairs(quests) do
         if field:IsWatched(id) then
@@ -861,6 +880,7 @@ local function BuildQuests(sort)
                 weekly = weeklyQuests[id] ~= nil,
             }
             if completion ~= -1 then
+                if not entry.isCollapsed and type(timed) == "number" then entry.timerEnd = timed end
                 entry.itemID, entry.itemLink, entry.itemTexture, entry.itemCharges = questItems.GetQuestItem(id, ready)
             end
             if sort == "byComplete" then
@@ -1263,6 +1283,72 @@ local function DrawChainSteps(row, entry, width, headingHeight, font, size, flag
     return index > 0 and height + 2 or headingHeight
 end
 
+-- The countdown is presentation only. It never participates in objective
+-- counts, progress sorting, party progress or quest completion.
+local timerRows, timerTicker = {}
+
+local function SetQuestTimerText(row, now)
+    local seconds = math.max(0, math.ceil(row.entry.timerEnd - now))
+    if seconds ~= row.timerSeconds then
+        row.timerSeconds = seconds
+        local clock = ("%02d:%02d"):format(math.floor(seconds / 60), seconds % 60)
+        row.questTimer:SetText(row.timerPrefix .. clock)
+        row.questTimer:SetTextColor(unpack(seconds <= 30 and colors.warning or colors.active))
+    end
+    return seconds > 0
+end
+
+local function DrawQuestTimer(row, inset, width, height, font, size, flags, itemReserve, itemBottom)
+    if not row.entry.timerEnd then
+        if row.questTimer then row.questTimer:Hide() end
+        return height
+    end
+    if not row.questTimer then
+        row.questTimer = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        row.questTimer:SetJustifyH("LEFT")
+        row.questTimer:SetWordWrap(false)
+    end
+    local label = row.questTimer
+    label:SetFont(font, size, flags)
+    label:SetPoint("TOPLEFT", row, "TOPLEFT", inset + 18, -height)
+    local available = math.max(1, width - 18 - (height < itemBottom and itemReserve or 0))
+    label:SetWidth(available)
+    -- Reserve the digits first, even at maximum font size beside a quest item.
+    label:SetText("Time left 88:88")
+    row.timerPrefix = label:GetUnboundedStringWidth() <= available and "Time left " or ""
+    row.timerSeconds = nil
+    SetQuestTimerText(row, GetTime())
+    label:Show()
+    timerRows[row] = true
+    return height + math.max(size, math.ceil(label:GetStringHeight())) + 2
+end
+
+local function UpdateQuestTimers()
+    if not next(timerRows) or not frame:IsVisible() then return false end
+    local now, active = GetTime(), false
+    local top, bottom = scroll:GetTop(), scroll:GetBottom()
+    for row in pairs(timerRows) do
+        local y, base = row.questTimer:GetTop(), row.questTimer:GetBottom()
+        if not (top and bottom and y and base) or (y > bottom and base < top) then
+            if SetQuestTimerText(row, now) then active = true end
+        end
+    end
+    return active
+end
+
+local function SyncQuestTimers()
+    if UpdateQuestTimers() then
+        if not timerTicker then timerTicker = C_Timer.NewTicker(1, SyncQuestTimers) end
+    elseif timerTicker then
+        timerTicker:Cancel()
+        timerTicker = nil
+    end
+end
+
+frame:HookScript("OnHide", SyncQuestTimers)
+frame:HookScript("OnShow", SyncQuestTimers)
+scroll:HookScript("OnVerticalScroll", SyncQuestTimers)
+
 local function DrawQuestObjectives(row, objectives, inset, width, height, font, size, flags, itemReserve, itemBottom)
     local lines = row.objectiveLines
     if not lines then
@@ -1389,6 +1475,7 @@ local function DrawRow(row, entry, width, size, bodySize, focusId)
             height = height + math.ceil(row.body:GetStringHeight()) + (isBanner and 5 or 2)
         end
     end
+    height = DrawQuestTimer(row, inset, textWidth, height, font, bodySize, flags, itemReserve, itemBottom)
     height = DrawQuestObjectives(row, entry.objectives, inset, textWidth, height, font, bodySize, flags,
         itemReserve, itemBottom)
     height = DrawChainSteps(row, entry, width, height, font, bodySize, flags)
@@ -1606,6 +1693,7 @@ local function SameVisibleEntries(previous)
     if #previous ~= #entries then return false end
     for i, entry in ipairs(entries) do
         if entry.key ~= "field:run:stats" and entry.body ~= previous[i].body then return false end
+        if (entry.timerEnd ~= nil) ~= (previous[i].timerEnd ~= nil) then return false end
         if not SameObjectives(entry.objectives, previous[i].objectives) then return false end
         if not SameStepObjectives(entry.stepObjectives, previous[i].stepObjectives) then return false end
         for _, key in ipairs(visibleFields) do
@@ -1651,12 +1739,14 @@ function field:Refresh()
             if entry.key == "field:run:stats" then field:UpdateRunStats(entry.body) end
         end
         AnchorFrame()
+        SyncQuestTimers()
         return
     end
     lastRender = {width = width, maxHeight = maxHeight, scale = scale,
         headerSize = headerSize, categorySize = categorySize, questNameSize = questNameSize, objectiveSize = objectiveSize,
         focusId = focusId, backgroundOpacity = backgroundOpacity, borderOpacity = borderOpacity, combat = combat}
     wipe(rowsByKey)
+    wipe(timerRows)
     questItems:ResetIcons()
     runText = nil
     frame:SetBackdropColor(0.065, 0.047, 0.03, backgroundOpacity)
@@ -1698,6 +1788,7 @@ function field:Refresh()
     frame:SetHeight(headerHeight + visibleHeight + 10)
     AnchorFrame()
     frame:Show()
+    SyncQuestTimers()
     UpdateBossPortraits()
     questItems:SyncButtons()
 end
