@@ -261,19 +261,42 @@ end
 
 -- Tooltip choices are menu callbacks, shared by the journal and map menus.
 local tooltipDefaults = {}
+local function TooltipMode(label, key)
+    local options = {"Questie", "On", "Off"}
+    local function Index()
+        local value = GetJournalSettings()[key]
+        return value == nil and 1 or value and 2 or 3
+    end
+    local function Select(index)
+        if InCombatLockdown() or not options[index] then return end
+        local settings = GetJournalSettings()
+        if index == 1 then settings[key] = nil else settings[key] = index == 2 end
+        if addon.RefreshPanTooltipSettings then addon.RefreshPanTooltipSettings() end
+    end
+    return {label, key = key, icon = "tools", action = "Next mode", modes = options, selectMode = Select,
+        value = function() return options[Index()] end,
+        adjust = function(direction) Select((Index() - 1 + direction) % #options + 1) end}
+end
+
 local function TooltipCategory(title, choices)
+    local keys = {}
     for _, choice in ipairs(choices) do
         local key = choice[3]
-        tooltipDefaults[key] = choice.default ~= false
-        choice.icon = choice.icon or "note"
-        choice[2] = function(settings) settings[key] = not GetSettingValue(key) end
-    end
-    local function Reset(settings)
-        for _, choice in ipairs(choices) do
-            if choice[3] then settings[choice[3]] = nil end
+        keys[#keys + 1] = key or choice.key
+        if key then
+            tooltipDefaults[key] = choice.default ~= false
+            choice.icon = choice.icon or "note"
+            choice[2] = function(settings)
+                settings[key] = not GetSettingValue(key)
+                if addon.RefreshPanTooltipSettings then addon.RefreshPanTooltipSettings() end
+            end
         end
     end
-    return {title = title, icon = "note", choices = choices, reset = Reset}
+    local function Reset(settings)
+        for _, key in ipairs(keys) do settings[key] = nil end
+        if addon.RefreshPanTooltipSettings then addon.RefreshPanTooltipSettings() end
+    end
+    return {title = title, icon = "note", choices = choices, reset = Reset, layout = #choices > 9 and "compact" or nil}
 end
 
 local function FieldSettingChoice(title, key, group, previewBackdrop)
@@ -345,6 +368,21 @@ local categories = {
         {"Quest offers", nil, "npcOffers", group = "Add details to"},
         {"Turn-ins", nil, "npcTurnIns"},
         {"Active objectives", nil, "npcObjectives"},
+    }),
+    TooltipCategory("Map Tooltips", {
+        {"Chain and dungeon tags", nil, "mapQuestTags", group = "Cursor and pan"},
+        {"Journal notes and requirements", nil, "mapQuestNotes"},
+        {"Group nearby pins", nil, "panGroupPins", group = "Pan mode"},
+        {"Quest giver names", nil, "panGivers"},
+        {"Objective progress", nil, "panProgress"},
+        TooltipMode("Party progress", "panParty"),
+        {"Quest descriptions", nil, "panDescriptions", group = "Expanded tooltip"},
+        {"Targets and levels", nil, "panTargets"},
+        {"Quest XP", nil, "panXP", icon = "watch"},
+        {"Money", nil, "panMoney"},
+        {"Reputation", nil, "panReputation"},
+        TooltipMode("Next in chain", "panFollowUps"),
+        TooltipMode("Breadcrumb quests", "panBreadcrumbs"),
     }),
     {title = "Quest Object Nameplates", reset = "resetnameplates", icon = "focus", choices = nameplateChoices},
     {title = "XP Tracker", reset = "resetxp", icon = "watch", choices = xpOptions},
@@ -873,7 +911,7 @@ do
     local categoryChoices = {}
     for _, category in ipairs(categories) do
         AddCategoryReset(category)
-        category.menu = CreateSettingsMenu(category.title, category.choices, ChooseSetting, BackToSettings, "Back")
+        category.menu = CreateSettingsMenu(category.title, category.choices, ChooseSetting, BackToSettings, "Back", category.layout)
         category.menu.GetValue = function(_, key) return GetSettingValue(key) end
         categoryChoices[#categoryChoices + 1] = SettingsPageChoice(category)
     end

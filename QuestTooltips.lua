@@ -174,20 +174,20 @@ local function AddColoredLine(tooltip, text, color)
 end
 
 -- Only a single-quest tooltip has an unambiguous place for extra requirements.
-local function AddSingleQuestDetails(tooltip, quest, hasTitle, added)
-    if not quest then return added end
+local function AddSingleQuestDetails(tooltip, quest, hasTitle, showTag)
+    if not quest then return end
     local journal = not (hasTitle and quest.journal == quest.name) and quest.journal
     local chainName = quest.chainName ~= quest.name and quest.chainName ~= quest.journal and quest.chainName
     local color = colors[quest.state]
     -- GetQuestStatus already reports a class lock for the current character.
     if not (journal or chainName or quest.optional or (quest.journal and color) or quest.missing or quest.requirement
-        or quest.state == "locked") then return added end
+        or quest.state == "locked") then return end
     tooltip:AddLine(" ")
     if journal then
         local label = journal
         if quest.optional then
             label = label .. "  ·  Optional step"
-        elseif quest.tag and not added then
+        elseif showTag and quest.tag then
             label = label .. "  ·  " .. quest.tag
         end
         AddColoredLine(tooltip, label, colors.heading)
@@ -202,8 +202,13 @@ local function AddSingleQuestDetails(tooltip, quest, hasTitle, added)
 end
 
 function addon.AddQuestTooltipDetails(tooltip, ids)
-    local single = #ids == 1
+    local settings = QuestieControllerDetailsSettings or {}
+    local single = #ids == 1 and settings.mapQuestNotes ~= false
+    if not single and settings.mapQuestTags == false then return end
     local details = addon.GetQuestTooltipDetails(ids, single)
+    if settings.mapQuestTags == false then
+        return AddSingleQuestDetails(tooltip, details[ids[1]], true)
+    end
     local profile = Questie.db.profile
     local byTitle = {}
     for id, quest in pairs(details) do
@@ -221,7 +226,7 @@ function addon.AddQuestTooltipDetails(tooltip, ids)
     local rows = FindQuestTitleRows(tooltip, byTitle)
     local added = UpdateQuestTitles(rows, details)
 
-    return AddSingleQuestDetails(tooltip, single and details[ids[1]], #rows > 0, added)
+    return AddSingleQuestDetails(tooltip, single and details[ids[1]], #rows > 0, not added) or added
 end
 
 local function PublicText(value)
@@ -242,7 +247,7 @@ local function PanTarget(name, npc)
     return name .. " (" .. levels .. (read(npc, "rank") == 1 and "+" or "") .. ")"
 end
 
-local function PanEntries(hover)
+local function PanEntries(hover, showParty)
     local entries, groups, inLog = {}, {}, {}
     local function Add(id, name, giver, offer, turnIn)
         local group = giver or ""
@@ -266,7 +271,7 @@ local function PanEntries(hover)
         local objective = data.ObjectiveData
         local remote = objective and objective.IsPartyObjective
         if not (offer or turnIn) and inLog[id] == nil then inLog[id] = addon.IsQuestInLog(id) end
-        if i == 1 or offer or turnIn or remote or inLog[id] then
+        if i == 1 or offer or turnIn or (remote and showParty) or inLog[id] then
             local giver = (offer or turnIn) and target or nil
             local entry = Add(id, data.QuestData.name, giver, offer, turnIn)
             if not (offer or turnIn) then
@@ -279,7 +284,7 @@ local function PanEntries(hover)
                 end
                 if index and index > 0 then entry.indices[index] = true else index = nil end
                 -- Extra objectives have no corresponding native counter.
-                if objective and (not index or index > 64 or remote) then
+                if objective and (not remote or showParty) and (not index or index > 64 or remote) then
                     entry.description = PublicText(objective.Description) or entry.description
                 end
                 if target then
@@ -467,28 +472,41 @@ local function AddPanReputation(tooltip, id)
     end
 end
 
-local function AddPanLinks(tooltip, label, ids, profile)
+local function PanRewards(id, settings)
+    local xp, money
+    if settings.panXP ~= false then xp = addon.GetQuestRewardXPText(id) end
+    if settings.panMoney ~= false then money = addon.GetPanMoneyText(id) end
+    return xp, money
+end
+
+local function AddPanLinks(tooltip, label, ids, profile, settings)
     if #ids == 0 then return end
     tooltip:AddLine(inset .. label .. ":", 0.86, 0.86, 0.86)
     for _, id in ipairs(ids) do
         local title = GetTooltipQuestTitle(id, profile, false)
-        AddPanTitle(tooltip, title, addon.GetQuestRewardXPText(id), addon.GetPanMoneyText(id), nil, linkInset)
+        local xp, money = PanRewards(id, settings)
+        AddPanTitle(tooltip, title, xp, money, nil, linkInset)
     end
 end
 
-local function AddPanSummary(tooltip, entry, profile, detail)
+local function UsePanOption(value, questieDefault)
+    if value == nil then return questieDefault end
+    return value
+end
+
+local function AddPanSummary(tooltip, entry, profile, detail, settings)
     local id = entry.id
-    local instance = addon.GetPanInstanceName(id)
+    local instance = settings.mapQuestNotes ~= false and addon.GetPanInstanceName(id)
     if instance then tooltip:AddLine(inset .. "Instance: " .. instance, 0.7, 0.7, 0.7) end
     if entry.offer or entry.turnIn or entry.native then
-        local text = addon.QuestData.Quest(id, "objectivesText")
+        local text = settings.panDescriptions ~= false and addon.QuestData.Quest(id, "objectivesText")
         if PublicText(text) then text = {text} end
         if IsPublicTable(text) then
             for _, line in ipairs(text) do
                 if PublicText(line) then AddPanDescription(tooltip, line) end
             end
         end
-        local minimum = addon.QuestData.Quest(id, "requiredLevel")
+        local minimum = settings.mapQuestNotes ~= false and addon.QuestData.Quest(id, "requiredLevel")
         local level = UnitLevel and PublicNumber(UnitLevel("player"))
         if type(minimum) == "number" and minimum > 1 and (not level or level < minimum) then
             local label = "Requires level " .. minimum
@@ -496,30 +514,31 @@ local function AddPanSummary(tooltip, entry, profile, detail)
         end
     end
     if entry.offer or entry.turnIn then
-        AddPanReputation(tooltip, id)
-        if profile.enableTooltipsBreadcrumbQuests then
-            AddPanLinks(tooltip, panIcons.breadcrumb .. "Breadcrumb Quests", addon.GetPanBreadcrumbs(id), profile)
+        if settings.panReputation ~= false then AddPanReputation(tooltip, id) end
+        if UsePanOption(settings.panBreadcrumbs, profile.enableTooltipsBreadcrumbQuests) then
+            AddPanLinks(tooltip, panIcons.breadcrumb .. "Breadcrumb Quests", addon.GetPanBreadcrumbs(id), profile, settings)
         end
     end
-    if profile.enableTooltipsNextInChain and (entry.offer or entry.turnIn
-        or profile.enableTooltipsNextInChainOnActiveQuests) then
-        AddPanLinks(tooltip, panIcons.chain .. "Next in chain", addon.GetPanFollowUps(id), profile)
+    local followUps = profile.enableTooltipsNextInChain and (entry.offer or entry.turnIn
+        or profile.enableTooltipsNextInChainOnActiveQuests)
+    if UsePanOption(settings.panFollowUps, followUps) then
+        AddPanLinks(tooltip, panIcons.chain .. "Next in chain", addon.GetPanFollowUps(id), profile, settings)
     end
 end
 
 -- Poll only visible progress. Keep the more expensive chain and reputation
 -- work out of the half-second refresh when the displayed data is unchanged.
-local function ReadPanEntry(entry, expanded, questie, profile)
+local function ReadPanEntry(entry, expanded, questie, profile, settings, showParty)
     local id = entry.id
     local active = addon.IsQuestInLog(id)
     local complete = active and C_QuestLog.IsComplete and C_QuestLog.IsComplete(id)
     entry.complete = entry.turnIn or (not IsSecret(complete) and complete == true)
-    entry.party = (active or entry.remote) and profile and profile.showPartyQuestObjectives ~= false
+    entry.party = (active or entry.remote) and showParty
         and addon.FieldTracker:GetPartyProgress(id, true)
     -- Keep each creature list beside the matching objective in multi-target quests.
     entry.names = {}
     local targets = {}
-    if expanded then
+    if expanded and settings.panTargets ~= false then
         for index, values in pairs(entry.targets) do
             local names = PanTargetText(values)
             entry.names[index] = names
@@ -527,12 +546,13 @@ local function ReadPanEntry(entry, expanded, questie, profile)
         end
         table.sort(targets)
     end
-    entry.objectives = active and not entry.complete and not (entry.party and entry.party.hasPlayerObjectives)
-        and PanObjectiveText(entry, expanded, not questie and not expanded)
-    if not entry.objectives and not entry.party and not entry.complete then entry.objectives = entry.description end
+    if settings.panProgress ~= false and not entry.complete then
+        entry.objectives = active and not (entry.party and entry.party.hasPlayerObjectives)
+            and PanObjectiveText(entry, expanded, not questie and not expanded)
+        if not entry.objectives and not entry.party then entry.objectives = entry.description end
+    end
     if expanded and profile then
-        entry.xp = addon.GetQuestRewardXPText(id)
-        entry.money = addon.GetPanMoneyText(id)
+        entry.xp, entry.money = PanRewards(id, settings)
     end
     entry.targetText = entry.names[0]
     if expanded and not entry.party and (not entry.objectives or entry.objectives == entry.description) then
@@ -554,21 +574,27 @@ end
 function addon.ShowPanQuestTooltip(hover)
     local tooltip, expanded = hover.tooltip, hover.mode == "expanded"
     local profile = addon.IsQuestieReady() and Questie.db and Questie.db.profile
-    local entries, ids, keys = PanEntries(hover), {}, {profile and "ready" or "waiting"}
+    local settings = QuestieControllerDetailsSettings or {}
+    local showParty = profile and settings.panProgress ~= false
+        and UsePanOption(settings.panParty, profile.showPartyQuestObjectives ~= false)
+    local entries, ids, keys = PanEntries(hover, showParty), {}, {profile and "ready" or "waiting"}
     for _, entry in ipairs(entries) do
         ids[#ids + 1] = entry.id
-        keys[#keys + 1] = ReadPanEntry(entry, expanded, hover.questie, profile)
+        keys[#keys + 1] = ReadPanEntry(entry, expanded, hover.questie, profile, settings, showParty)
     end
     local key = table.concat(keys, "\n")
     if key == hover.key and tooltip:IsShown() then return end
     hover.key = key
     if not tooltip:IsShown() then tooltip:SetOwner(hover.node, "ANCHOR_RIGHT", 8, 0) end
     tooltip:ClearLines()
-    local details = profile and addon.GetQuestTooltipDetails(ids, #ids == 1) or {}
+    local details = profile and (#ids == 1 or settings.mapQuestTags ~= false)
+        and addon.GetQuestTooltipDetails(ids, #ids == 1) or {}
     local giver
     for i, entry in ipairs(entries) do
         if i > 1 and (expanded or giver ~= entry.giver) then tooltip:AddLine(" ") end
-        if entry.giver and entry.giver ~= giver then tooltip:AddLine(entry.giver, 0.2, 1, 0.2) end
+        if settings.panGivers ~= false and entry.giver and entry.giver ~= giver then
+            tooltip:AddLine(entry.giver, 0.2, 1, 0.2)
+        end
         giver = entry.giver
         local title = PanTitle(entry, hover.questie, profile)
         if not title then
@@ -576,7 +602,7 @@ function addon.ShowPanQuestTooltip(hover)
             title = "Quest #" .. entry.id
         end
         local detail = details[entry.id]
-        if detail and detail.tag then title = FormatTaggedTitle(title, detail.tag) end
+        if settings.mapQuestTags ~= false and detail and detail.tag then title = FormatTaggedTitle(title, detail.tag) end
         local status = entry.turnIn and "Complete" or entry.offer and "Available"
         if entry.offer and detail and detail.state == "locked" then status = nil end
         if not entry.offer and not status and entries[1].giver and not giver then status = "Active" end
@@ -590,11 +616,10 @@ function addon.ShowPanQuestTooltip(hover)
             AddColoredLine(tooltip, entry.objectives, colors.questTitle)
         end
         if entry.party then AddPanPartyRows(tooltip, entry, expanded) end
-        if expanded and profile then AddPanSummary(tooltip, entry, profile, detail) end
+        if expanded and profile then AddPanSummary(tooltip, entry, profile, detail, settings) end
     end
-    if #ids == 1 then
-        local detail = details[ids[1]]
-        AddSingleQuestDetails(tooltip, detail, true, detail and detail.tag)
+    if #ids == 1 and settings.mapQuestNotes ~= false then
+        AddSingleQuestDetails(tooltip, details[ids[1]], true)
     end
     tooltip:Show()
 end

@@ -1453,6 +1453,11 @@ end
 local function UpdatePanPins(hover, now)
     local pin = hover.pin
     if not hover.questie then return end
+    local settings = QuestieControllerDetailsSettings
+    if settings and settings.panGroupPins == false then
+        hover.pins, hover.nearby = {pin.data}, nil
+        return
+    end
     local mapID = map:GetMapID()
     local info = IsMapValue(mapID, "number") and C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(mapID)
     local kind = info and info.mapType
@@ -1540,6 +1545,12 @@ local function RefreshPanHover(now)
         hover.refreshAt = now + 0.5
         UpdatePanPins(hover, now)
         addon.ShowPanQuestTooltip(hover)
+    end
+end
+
+function addon.RefreshPanTooltipSettings()
+    if panHover and panHover.tooltip then
+        panHover.key, panHover.refreshAt = nil, 0
     end
 end
 
