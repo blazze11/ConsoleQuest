@@ -557,8 +557,8 @@ local function AddPanSummary(tooltip, entry, profile, detail, settings)
     end
 end
 
--- Poll only visible progress. Keep the more expensive chain and reputation
--- work out of the half-second refresh when the displayed data is unchanged.
+-- Avoid rebuilding chain and reputation lines when a quest event
+-- leaves the visible progress unchanged.
 local function ReadPanEntry(entry, expanded, questie, profile, settings, showParty)
     local id = entry.id
     local active = addon.IsQuestInLog(id)

@@ -1,7 +1,5 @@
 local _, addon = ...
 
-if not (ConsolePort and ConsolePort.GetCursorNode and ConsolePort.IsCursorNode) then return end
-
 local function CanRefreshFocusedTooltip()
     return not InCombatLockdown() and not (addon.IsMapPanning and addon.IsMapPanning())
 end
@@ -22,11 +20,28 @@ local function RefreshFocusedTooltip()
     tooltip:Show()
 end
 
+local function ProgressChanged()
+    if addon.RefreshPanQuestProgress then addon.RefreshPanQuestProgress() end
+end
+
 local listener = addon.CreateFrame("Frame", "MapTooltipEvents")
-listener:RegisterEvent("MODIFIER_STATE_CHANGED")
-listener:SetScript("OnEvent", function(_, _, key)
-    if (key == "LSHIFT" or key == "RSHIFT") and CanRefreshFocusedTooltip() then
+if ConsolePort and ConsolePort.GetCursorNode and ConsolePort.IsCursorNode then
+    listener:RegisterEvent("MODIFIER_STATE_CHANGED")
+end
+for _, event in ipairs({"QUEST_WATCH_UPDATE", "QUEST_LOG_UPDATE", "UNIT_QUEST_LOG_CHANGED",
+    "GROUP_ROSTER_UPDATE", "GROUP_LEFT", "QUEST_DATA_LOAD_RESULT", "SUPER_TRACKING_CHANGED",
+    "PLAYER_LEVEL_UP", "UPDATE_FACTION"}) do
+    listener:RegisterEvent(event)
+end
+listener:SetScript("OnEvent", function(_, event, key)
+    if event ~= "MODIFIER_STATE_CHANGED" then
+        ProgressChanged()
+    elseif (key == "LSHIFT" or key == "RSHIFT") and CanRefreshFocusedTooltip() then
         -- Let the client and Questie's mouse-hover handler process the event first.
         C_Timer.After(0, RefreshFocusedTooltip)
     end
 end)
+
+local api = Questie.API
+if api and api.RegisterForQuestUpdates then api.RegisterForQuestUpdates(ProgressChanged) end
+if api and api.RegisterOnReady then api.RegisterOnReady(ProgressChanged) end

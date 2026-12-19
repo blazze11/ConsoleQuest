@@ -1455,7 +1455,7 @@ local function UpdatePanPins(hover, now)
     if not hover.questie then return end
     local settings = QuestieControllerDetailsSettings
     if settings and settings.panGroupPins == false then
-        hover.pins, hover.nearby = {pin.data}, nil
+        hover.pins, hover.nearby, hover.scanAt = {pin.data}, nil, nil
         return
     end
     local mapID = map:GetMapID()
@@ -1488,7 +1488,12 @@ local function UpdatePanPins(hover, now)
             end
         end
     end
+    local old = hover.pins
     hover.pins = pins
+    if not old or #old ~= #pins then return true end
+    for i, data in ipairs(pins) do
+        if old[i] ~= data then return true end
+    end
 end
 
 local function SetPanHover(node, mode)
@@ -1520,9 +1525,7 @@ local function SetPanHover(node, mode)
             hover.target = pin.data.line
         end
         hover.tooltip = questie and panQuestieTooltip or panLogTooltip
-        local now = GetTime()
-        hover.refreshAt = now + 0.5
-        UpdatePanPins(hover, now)
+        UpdatePanPins(hover, GetTime())
         addon.ShowPanQuestTooltip(hover)
     elseif cursor and cursor.OnEnterNode then
         cursor:OnEnterNode(node)
@@ -1541,16 +1544,24 @@ local function RefreshPanHover(now)
     elseif GetPinQuest(hover.node) ~= hover.id then
         -- A pooled button can be reassigned without replacing its data table.
         SetPanHover(nil)
-    elseif now >= hover.refreshAt then
-        hover.refreshAt = now + 0.5
-        UpdatePanPins(hover, now)
-        addon.ShowPanQuestTooltip(hover)
+    elseif hover.dirty or (hover.scanAt and now >= hover.scanAt) then
+        -- Questie can add nearby pins silently. A membership check alone
+        -- should not re-read progress, party data or rewards.
+        local changed = UpdatePanPins(hover, now)
+        if hover.dirty or changed then
+            hover.dirty = nil
+            addon.ShowPanQuestTooltip(hover)
+        end
     end
+end
+
+function addon.RefreshPanQuestProgress()
+    if panHover and panHover.tooltip then panHover.dirty = true end
 end
 
 function addon.RefreshPanTooltipSettings()
     if panHover and panHover.tooltip then
-        panHover.key, panHover.refreshAt = nil, 0
+        panHover.key, panHover.dirty = nil, true
     end
 end
 

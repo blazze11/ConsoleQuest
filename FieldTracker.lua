@@ -415,7 +415,7 @@ local partyJoinDelay = 10
 local partyRoster, firstReady, rosterIncomplete
 local joinOrder = 0
 local function UpdatePartyRoster()
-    local roster, earliest = {}, nil
+    local roster, earliest, joined = {}, nil, false
     rosterIncomplete = false
     if IsInGroup() then
         local raid = IsInRaid()
@@ -433,6 +433,7 @@ local function UpdatePartyRoster()
                 local entry = partyRoster and partyRoster[guid]
                 if not entry then
                     joinOrder = joinOrder + 1
+                    if partyRoster then joined = true end
                     -- Members already present at login or reload are ready immediately.
                     entry = {order = joinOrder, ready = partyRoster and now + partyJoinDelay or now}
                 end
@@ -442,6 +443,10 @@ local function UpdatePartyRoster()
         end
     end
     partyRoster, firstReady = roster, earliest
+    -- The end of our join delay does not emit another roster event.
+    if joined and addon.RefreshPanQuestProgress then
+        C_Timer.After(partyJoinDelay, addon.RefreshPanQuestProgress)
+    end
 end
 
 local function VisiblePartyMembers(id)
