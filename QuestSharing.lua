@@ -50,6 +50,14 @@ function addon.CanStartQuestShare(id)
     return not activeBatch and addon.CanShareQuest(id) and next(GetShareRecipients()) ~= nil
 end
 
+local function SelectedQuest()
+    if not (C_QuestLog and C_QuestLog.GetSelectedQuest and C_QuestLog.SetSelectedQuest) then return end
+    local ok, id = pcall(C_QuestLog.GetSelectedQuest)
+    if not ok or (issecretvalue and issecretvalue(id)) then return end
+    if id == nil then return 0 end
+    if type(id) == "number" then return id end
+end
+
 local function ShareNextQuest(batch)
     if activeBatch ~= batch then return end
     if InCombatLockdown() or not IsInGroup() then
@@ -74,8 +82,19 @@ local function ShareNextQuest(batch)
     end
     local request = {pending = pending}
     batch.request = request
+    -- Questie temporarily selects the offered quest. A failed push can
+    -- interrupt its restore step, and no response will advance our queue.
+    local previous = SelectedQuest()
+    local ok, result = pcall(trackerUtils.ShareQuest, id)
+    if not ok or result == false then
+        if previous and previous ~= id and not InCombatLockdown() and SelectedQuest() == id then
+            pcall(C_QuestLog.SetSelectedQuest, previous)
+        end
+        if activeBatch == batch then addon.CancelQuestSharing("Could not share the quest. Try again.") end
+        return
+    end
+    if activeBatch ~= batch then return end
     batch.sent = batch.sent + 1
-    trackerUtils.ShareQuest(id)
     -- Stop on a missing response so the next quest cannot overwrite an outstanding offer.
     C_Timer.After(65, function()
         if activeBatch == batch and batch.request == request then
