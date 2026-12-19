@@ -25,7 +25,7 @@ function addon.GetDungeonTrackingInfo(dungeon)
     local active = trackingSession and (trackingSession.area == dungeon.id
         or (dungeon.parent and trackingSession.area == dungeon.parent.id))
     local eligible, tracked, quests = 0, 0, {}
-    local ids = addon.GetJournalQuestLogIDs()
+    local ids = addon.GetJournalQuestLogIDs(true)
     if not ids then return end
     for id in pairs(addon.GetDungeonObjectiveIDs(dungeon)) do
         if ids[id] then
@@ -119,7 +119,7 @@ local function UpdateDungeonTracking()
     if not (scope or trackingSession) then return end
 
     local previousSession = trackingSession
-    local accepted = addon.GetJournalQuestLogIDs()
+    local accepted = addon.GetJournalQuestLogIDs(true)
     if scope and not accepted then return end
     local found = false
     for id in pairs(objectives or {}) do

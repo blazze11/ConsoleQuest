@@ -51,7 +51,7 @@ local function ReadQuestIDs(labels, levelUp)
     while true do
         local row = log.GetInfo(index)
         if IsSecret(row) then return end
-        if not row then break end
+        if row == nil then break end
         if not IsReadableTable(row) or IsSecret(row.isHeader) then return end
         if row.isHeader then
             if labels then header = ReadTitle(row.title) end
@@ -64,10 +64,10 @@ local function ReadQuestIDs(labels, levelUp)
                 if labels then
                     labels[id] = {name = ReadTitle(row.title), level = ReadLevel(row.level, levelUp), header = header}
                 end
-            elseif labels then
+            else
                 -- A repeated ID during a log rebuild has no unambiguous heading.
                 duplicate = true
-                labels[id] = nil
+                if labels then labels[id] = nil end
             end
         end
         index = index + 1
@@ -75,10 +75,10 @@ local function ReadQuestIDs(labels, levelUp)
     if log.GetNumQuestLogEntries then
         local visible, total = log.GetNumQuestLogEntries()
         if IsSecret(total) or (type(total) == "number" and count < total) then return end
-        if labels then
-            return ids, not duplicate and count == total and not IsSecret(visible)
-                and type(visible) == "number" and visible >= 0 and visible < index
-        end
+        -- Headers count as visible entries too. Matching the quest total
+        -- alone cannot prove we reached the end of a rebuilding log.
+        return ids, not duplicate and count == total and not IsSecret(visible)
+            and type(visible) == "number" and visible >= 0 and visible % 1 == 0 and visible < index
     end
     return ids
 end
@@ -156,11 +156,12 @@ function addon.UpdateQuestLogLabelState(label)
     return state
 end
 
--- Nil means unavailable. Only a successful empty read can retire saved state.
-function addon.GetJournalQuestLogIDs()
+-- A saved filter needs proof that no quest is missing. Read-only callers
+-- can still use the visible IDs when the client cannot report a total.
+function addon.GetJournalQuestLogIDs(requireComplete)
     if log.GetInfo then
-        local ok, ids = pcall(ReadQuestIDs)
-        if ok then return ids end
+        local ok, ids, complete = pcall(ReadQuestIDs)
+        if ok and (complete or not requireComplete) then return ids end
     end
 end
 
