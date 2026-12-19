@@ -36,6 +36,11 @@ data.Npc = Reader("Npc")
 data.Item = Reader("Item")
 data.Object = Reader("Object")
 
+-- Forever's race IDs are not bit positions. Use the active provider's encoding.
+function data.GetRaceMask(id)
+    if data.IsReady() and db.Enum and db.Enum.raceMaskById then return db.Enum.raceMaskById[id] end
+end
+
 function data.GetQuestIDs()
     if data.IsReady() then return db.Quest.GetAllIds(true) end
 end
