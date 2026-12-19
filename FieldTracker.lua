@@ -1311,29 +1311,41 @@ local function SetQuestTimerText(row, now)
     if seconds > 0 then return row.entry.timerEnd - seconds end
 end
 
+local iconColumnWidth = 18
 local function DrawQuestTimer(row, inset, width, height, font, size, flags, itemReserve, itemBottom)
     if not row.entry.timerEnd then
-        if row.questTimer then row.questTimer:Hide() end
+        if row.questTimer then
+            row.questTimer:Hide()
+            row.questTimerIcon:Hide()
+        end
         return height
     end
     if not row.questTimer then
+        local icon = row:CreateTexture(nil, "ARTWORK")
+        icon:SetSize(14, 14)
+        addon.SnapJournalTexture(icon)
+        addon.SetJournalIconTexture(icon, addon.GetJournalIcon("watch"))
+        row.questTimerIcon = icon
         row.questTimer = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
         row.questTimer:SetJustifyH("LEFT")
         row.questTimer:SetWordWrap(false)
     end
+    local lineHeight = math.max(size, 12)
+    row.questTimerIcon:SetPoint("CENTER", row, "TOPLEFT", inset + iconColumnWidth / 2, -height - lineHeight / 2)
+    row.questTimerIcon:Show()
     local label = row.questTimer
     label:SetFont(font, size, flags)
-    label:SetPoint("TOPLEFT", row, "TOPLEFT", inset + 18, -height)
-    local available = math.max(1, width - 18 - (height < itemBottom and itemReserve or 0))
+    label:SetPoint("TOPLEFT", row, "TOPLEFT", inset + iconColumnWidth, -height)
+    local available = math.max(1, width - iconColumnWidth - (height < itemBottom and itemReserve or 0))
     label:SetWidth(available)
     -- Reserve the digits first, even at maximum font size beside a quest item.
-    label:SetText("Time left 88:88")
-    row.timerPrefix = label:GetUnboundedStringWidth() <= available and "Time left " or ""
+    label:SetText("Time left: 88:88")
+    row.timerPrefix = label:GetUnboundedStringWidth() <= available and "Time left: " or ""
     row.timerSeconds = nil
     SetQuestTimerText(row, GetTime())
     label:Show()
     timerRows[row] = true
-    return height + math.max(size, math.ceil(label:GetStringHeight())) + 2
+    return height + math.max(lineHeight, math.ceil(label:GetStringHeight())) + 2
 end
 
 local function NextQuestTimerBoundary(now)
@@ -1376,7 +1388,6 @@ local function DrawQuestObjectives(row, objectives, inset, width, height, font, 
         lines = {}
         row.objectiveLines = lines
     end
-    local iconColumnWidth = 18
     for i, objective in ipairs(objectives or {}) do
         local line = lines[i]
         if not line then
