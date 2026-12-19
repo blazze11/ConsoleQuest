@@ -4,7 +4,6 @@ local colors, colorCodes = addon.JournalColors, addon.JournalColorCodes
 local questDB = QuestieLoader:ImportModule("QuestieDB")
 local questData = addon.QuestData
 local questLib = QuestieLoader:ImportModule("QuestieLib")
-local corrections = QuestieLoader:ImportModule("QuestieCorrections")
 local trackerData = QuestieLoader:ImportModule("TrackerData")
 local weeklyQuests = addon.foreverDungeonWeeklies or {}
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
@@ -70,7 +69,7 @@ function addon.GetFollowUps(questId)
     local list, seen = {}, {[questId] = true}
     local id = query(questId, "nextQuestInChain")
     while type(id) == "number" and id > 0 and not seen[id] do
-        if (corrections.hiddenQuests and corrections.hiddenQuests[id]) or not query(id, "name") then
+        if addon.IsQuestSuggestionHidden(id) or not query(id, "name") then
             break
         end
         seen[id] = true

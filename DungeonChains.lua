@@ -316,6 +316,20 @@ addon.IsDungeonQuestTurnedIn = IsTurnedIn
 
 local IsOnQuest = addon.IsQuestInLog
 
+-- Match the existing suggestion filters, including Questie's map-only flag.
+-- Never use these rules to filter the player's log or curated dungeon entries.
+function addon.IsQuestSuggestionHidden(id)
+    local info = questInfo[id]
+    local status = info and info.status
+    if status == "hidden" or status == "hideOnMap" or status == "unavailable" then return true end
+
+    -- Questie removes an event's default hide while it is active. Its live
+    -- table can also contain new exceptions added since the last snapshot.
+    local live = corrections and corrections.hiddenQuests
+    if live then return not not live[id] end
+    return status == "event" and not IsOnQuest(id)
+end
+
 local function GroupRequirementMet(id)
     if IsTurnedIn(math.abs(id)) then return true end
     -- Negative group IDs require that exact step, never an exclusive branch.
@@ -514,7 +528,7 @@ end
 -- A future step can be above the player's level or have unmet prerequisites.
 -- Only reject a branch the character cannot take.
 local function CanShowPanStep(id)
-    if not QuestName(id) or (corrections and corrections.hiddenQuests and corrections.hiddenQuests[id])
+    if not QuestName(id) or addon.IsQuestSuggestionHidden(id)
         or not CharacterMatches(id) then return false end
     local skill = questData.Quest(id, "requiredSkill")
     if skill and HasSkill(skill) == false then return false end
@@ -651,11 +665,10 @@ function addon.GetDungeonRoute(dungeon)
     local ids = addon.IsDungeonCharacterReady() and questData.GetQuestIDs()
     if ids and ids ~= indexedIDs then
         dungeonRoutes, indexedIDs = {}, ids
-        local hiddenQuests = corrections.hiddenQuests or {}
         for id in pairs(ids) do
             local area = questData.Quest(id, "zoneOrSort")
             local owner = areas[area]
-            if owner and not hiddenQuests[id] and CharacterMatches(id) then
+            if owner and not addon.IsQuestSuggestionHidden(id) and CharacterMatches(id) then
                 local route = dungeonRoutes[owner.id] or {name = owner.name, zoneQuests = true}
                 dungeonRoutes[owner.id] = route
                 route[#route + 1] = id
