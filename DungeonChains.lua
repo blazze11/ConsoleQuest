@@ -1213,21 +1213,23 @@ local function GetSinglePrerequisite(id)
     local required = any or all
     if not required or not next(required) then return end
     if #required == 1 and required[1] > 0 then return required[1] end
-    return false
+    return nil, required
 end
 
+-- Follow only reciprocal, unambiguous links. An external prerequisite still
+-- gates the first step, but need not belong to this chain (e.g. 358 → 405).
 local function GetLinearQuestChain(id, buildRoute)
     local seen = {[id] = true}
     local backwards = buildRoute and {id}
     local root, step = id, 1
-    local previous = GetSinglePrerequisite(root)
+    local previous, boundary = GetSinglePrerequisite(root)
     while previous do
-        if seen[previous] or not QuestName(previous) or questData.Quest(previous, "nextQuestInChain") ~= root then return end
+        if seen[previous] then return end
+        if not QuestName(previous) or questData.Quest(previous, "nextQuestInChain") ~= root then break end
         seen[previous], root, step = true, previous, step + 1
         if backwards then backwards[#backwards + 1] = previous end
-        previous = GetSinglePrerequisite(root)
+        previous, boundary = GetSinglePrerequisite(root)
     end
-    if previous == false then return end
     local route
     if backwards then
         route = {name = QuestName(root), area = "quest", grouped = true}
@@ -1235,24 +1237,33 @@ local function GetLinearQuestChain(id, buildRoute)
     end
     local last, count = id, step
     local following = questData.Quest(last, "nextQuestInChain")
-    while following and following > 0 do
-        if seen[following] or not QuestName(following) or GetSinglePrerequisite(following) ~= last then return end
+    while type(following) == "number" and following > 0 do
+        if seen[following] then return end
+        if not QuestName(following) or GetSinglePrerequisite(following) ~= last then break end
         seen[following], last, count = true, following, count + 1
         if route then route[#route + 1] = following end
         following = questData.Quest(last, "nextQuestInChain")
     end
     if count > 1 then
+        -- A boundary prerequisite may point to a step only seen on the way forward.
+        if previous and seen[previous] then return end
+        if boundary then
+            for _, prerequisite in ipairs(boundary) do
+                if seen[math.abs(prerequisite)] then return end
+            end
+        end
+        -- Tooltips and the journal must agree even if only one step is restricted.
+        for questID in pairs(seen) do
+            if not CharacterMatches(questID) then return end
+        end
         if route then route.entries = {last} end
         return QuestName(root), step, count, route
     end
 end
 
 function addon.GetLinearQuestRoute(id)
-    if not (QuestName(id) and CharacterMatches(id)) then return end
+    if not QuestName(id) then return end
     local _, _, _, route = GetLinearQuestChain(id, true)
-    for _, step in ipairs(route or {}) do
-        if not CharacterMatches(step) then return end
-    end
     return route
 end
 
