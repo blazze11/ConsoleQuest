@@ -1,7 +1,6 @@
 local addonName, addon = ...
 
 local colors, colorCodes = addon.JournalColors, addon.JournalColorCodes
-local questDB = QuestieLoader:ImportModule("QuestieDB")
 local questData = addon.QuestData
 local questLib = QuestieLoader:ImportModule("QuestieLib")
 local trackerData = QuestieLoader:ImportModule("TrackerData")
@@ -266,21 +265,21 @@ local function ObjectiveText(text)
 end
 
 local function RestoreMapObjectiveNames(id, lines, rows, textKey)
-    local quest = ReadAPIResult(questDB.GetQuest, id)
-    local targets = quest and quest.ObjectiveData
-    if not targets or #targets ~= #rows then return end
+    local targets = ReadAPIResult(questData.GetObjectiveTargets, id)
+    if not IsObjectiveTable(targets) or not IsObjectiveTable(rows) or #targets ~= #rows then return end
 
     local nameQuery = {monster = questData.Npc, item = questData.Item, object = questData.Object}
     local restored, readable = {}, 0
-    for i, row in ipairs(rows) do
-        if not IsObjectiveTable(row) then return end
-        local target = targets[i]
+    for i = 1, #targets do
+        local row, target = rows[i], targets[i]
+        if not IsObjectiveTable(row) or not IsObjectiveTable(target) then return end
         local objectiveType = row.Type
         if issecretvalue and issecretvalue(objectiveType) then return end
         objectiveType = objectiveType or row.type
-        if issecretvalue and issecretvalue(objectiveType) then return end
-        if issecretvalue and issecretvalue(row.NativeIndex) then return end
+        if issecretvalue and (issecretvalue(objectiveType) or issecretvalue(row.NativeIndex)
+            or issecretvalue(row.Id) or issecretvalue(row[textKey])) then return end
         if (row.NativeIndex and row.NativeIndex ~= i) or (objectiveType and objectiveType ~= target.Type) then return end
+        if row.Id and target.Id and row.Id ~= target.Id then return end
         local name = ReadAPIResult(nameQuery[target.Type], target.Id, "name") or target.Text
         if not HasObjectiveText(name) then return end
 
@@ -292,12 +291,11 @@ local function RestoreMapObjectiveNames(id, lines, rows, textKey)
             if not lines[readable] then return end
             restored[i] = lines[readable]
         else
-            local canReadText = not (issecretvalue and issecretvalue(text)) and type(text) == "string"
-            local progress = canReadText and PlainObjectiveText(text):match("^(%d+%s*/%s*%d+)")
+            local progress = type(text) == "string" and PlainObjectiveText(text):match("^(%d+%s*/%s*%d+)")
             restored[i] = progress and (progress .. " " .. name) or name
         end
     end
-    return restored
+    if readable == #lines then return restored end
 end
 
 local function JournalObjective(text, completed, _, native)
@@ -583,11 +581,7 @@ function addon.GetMapQuestPreview(id, waypoint, loadedObjectives)
     local level = (override and override.questLevel) or ReadAPIResult(questLib.GetEffectiveQuestLevel, id)
         or ReadAPIResult(questData.Quest, id, "questLevel")
     local minimum = addon.GetQuestMinimumLevel(id)
-    local questType = addon.GetLocalQuestTag and addon.GetLocalQuestTag(id)
-    if not questType then
-        local _, tag = ReadAPIResult(questDB.GetQuestTagInfo, id)
-        questType = tag
-    end
+    local questType = ReadAPIResult(addon.GetMapQuestTag, id)
     local facts = {}
     if zoneName and zoneName ~= "" then facts[#facts + 1] = zoneName end
     if weekly then facts[#facts + 1] = "Weekly" end

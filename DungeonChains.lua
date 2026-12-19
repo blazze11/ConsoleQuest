@@ -1311,15 +1311,9 @@ local dungeonShortNames = {
 -- Use the numeric dungeon tag (81) in every locale. An empty result while
 -- loading is not proof of an untagged quest.
 local function ReadDungeonTag(id)
-    local query = C_QuestLog and C_QuestLog.GetQuestTagInfo
-    local ok, tag = pcall(query or GetQuestTagInfo, id)
-    if not ok or IsSecret(tag) then return end
-    if query and tag ~= nil then
-        if not IsReadableTable(tag) then return end
-        tag = tag.tagID
-        if IsSecret(tag) then return end
-    end
-    if type(tag) == "number" then return tag == 81 end
+    local tag, _, readable = addon.ReadNativeQuestTag(id)
+    if not readable then return end
+    if tag then return tag == 81 end
     if Read(HaveQuestData or (C_QuestLog and C_QuestLog.HaveQuestData), id) == true then return false end
 end
 

@@ -82,6 +82,95 @@ local function ReadableTable(value)
         and not (issecrettable and issecrettable(value))
 end
 
+-- The public groups may be absent, but the rows inside each group are
+-- ordered. Skipping an unreadable or missing row would shift later names.
+local function ObjectiveList(rows)
+    if not ReadableTable(rows) then return false end
+    local count, size = 0, #rows
+    for index, row in pairs(rows) do
+        if type(index) ~= "number" or index < 1 or index > size or index % 1 ~= 0 or not ReadableTable(row) then
+            return false
+        end
+        count = count + 1
+    end
+    return count == size
+end
+
+local objectiveTypes = {"monster", "object", "item", "reputation", "killcredit", "spell"}
+local firstKeys = {object = "objectObjectiveFirst", item = "itemObjectiveFirst",
+    killcredit = "killCreditObjectiveFirst", spell = "spellObjectiveFirst", event = "eventObjectiveFirst"}
+
+local function ReadObjectiveTargets(id)
+    local groups = data.Quest(id, "objectives")
+    if not ReadableTable(groups) then return end
+    local targets = {}
+    local function Add(kind, target, text, key)
+        if issecretvalue and (issecretvalue(target) or issecretvalue(text)) then return end
+        if kind ~= "killcredit" and kind ~= "event"
+            and (type(target) ~= "number" or target <= 0 or target % 1 ~= 0) then return end
+        if text ~= nil and type(text) ~= "string" then return end
+        local position = #targets + 1
+        if key and position > 1 then
+            if not ReadableTable(db.ObjectiveFirst) then return end
+            local hints = db.ObjectiveFirst[key]
+            if not ReadableTable(hints) then return end
+            local first = hints[id]
+            if (issecretvalue and issecretvalue(first)) or (first ~= nil and type(first) ~= "boolean") then return end
+            -- Each corrected row is inserted at the front, even within a group.
+            if first then position = 1 end
+        end
+        table.insert(targets, position, {Type = kind, Id = target, Text = text})
+        return true
+    end
+
+    for index, kind in ipairs(objectiveTypes) do
+        local rows = groups[index]
+        if rows ~= nil then
+            if kind == "reputation" then
+                if not ReadableTable(rows) or not Add(kind, rows[1]) then return end
+            else
+                if not ObjectiveList(rows) then return end
+                for _, row in ipairs(rows) do
+                    if kind == "killcredit" then
+                        -- A credit group has multiple NPCs and no single target ID.
+                        if not Add(kind, nil, row[3], firstKeys[kind]) then return end
+                    elseif not Add(kind, row[1], row[2], firstKeys[kind]) then return end
+                end
+            end
+        end
+    end
+    local event = data.Quest(id, "triggerEnd")
+    if event ~= nil and (not ReadableTable(event) or not Add("event", nil, event[1], firstKeys.event)) then return end
+
+    -- Extras normally annotate existing rows. Only the next consecutive
+    -- index describes a missing row, and it always goes at the end.
+    local extras = data.Quest(id, "extraObjectives")
+    if extras == nil then return targets end
+    if not ObjectiveList(extras) then return end
+    for _, row in ipairs(extras) do
+        if (issecretvalue and issecretvalue(row[4])) or type(row[4]) ~= "number" then return end
+        if row[4] == #targets + 1 then
+            local refs = row[5]
+            if refs == nil then
+                if not Add("event", nil, row[3]) then return end
+            else
+                if not ObjectiveList(refs) or not refs[1] then return end
+                local kind = refs[1][1]
+                if (issecretvalue and issecretvalue(kind))
+                    or (kind ~= "object" and kind ~= "item" and kind ~= "monster") then return end
+                if not Add(kind, refs[1][2], row[3]) then return end
+            end
+        end
+    end
+    return targets
+end
+
+function data.GetObjectiveTargets(id)
+    if not data.IsReady() then return end
+    local ok, targets = pcall(ReadObjectiveTargets, id)
+    if ok then return targets end
+end
+
 local maps, dungeons, aliases, retryZonesAt
 local function ReadZones()
     -- "private" is the documented field inside the public support record.

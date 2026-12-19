@@ -58,6 +58,37 @@ local function ReadTitle(value)
     if not IsSecret(value) and type(value) == "string" and value ~= "" then return value end
 end
 
+local function NativeTag(id)
+    if C_QuestLog and C_QuestLog.GetQuestTagInfo then
+        local info = C_QuestLog.GetQuestTagInfo(id)
+        if IsSecret(info) or (info ~= nil and not IsReadableTable(info)) then return end
+        if info then return info.tagID, info.tagName, true end
+        return nil, nil, true
+    elseif GetQuestTagInfo then
+        local tag, name = GetQuestTagInfo(id)
+        return tag, name, true
+    end
+end
+
+-- A readable empty result can mean an ordinary quest. An unreadable ID
+-- must still allow the dungeon tooltip's grouped retry, even after loading.
+function addon.ReadNativeQuestTag(id)
+    local ok, tag, name, readable = pcall(NativeTag, id)
+    if not ok or not readable or IsSecret(tag) then return end
+    if tag ~= nil and type(tag) ~= "number" then return end
+    return tag, ReadTitle(name), true
+end
+
+function addon.GetMapQuestTag(id)
+    local tag = questInfo[id] and questInfo[id].tag
+    if tag then
+        if locale == "enUS" or locale == "enGB" then return tag end
+        return (addon.TranslateQuestTag and addon.TranslateQuestTag(tag)) or tag
+    end
+    local _, name = addon.ReadNativeQuestTag(id)
+    return name
+end
+
 local function ReadLevel(value, levelUp)
     if IsSecret(value) or type(value) ~= "number" then return end
     if value == -1 then

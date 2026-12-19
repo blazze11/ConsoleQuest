@@ -446,6 +446,13 @@ local questLib = QuestieLoader:ImportModule("QuestieLib")
 local questieTooltips = QuestieLoader:ImportModule("QuestieTooltips")
 local l10n = QuestieLoader:ImportModule("l10n")
 
+function addon.TranslateQuestTag(name)
+    if not l10n then return end
+    local ok, translated = pcall(l10n, name)
+    if ok and not (issecretvalue and issecretvalue(translated))
+        and type(translated) == "string" and translated ~= "" then return translated end
+end
+
 -- Keep Questie's translations for areas absent from the client's map data.
 function addon.TranslateZoneName(area, name)
     if not l10n then return name end
