@@ -1264,7 +1264,7 @@ local function DrawChainStep(line, step, number, status, objectives, width, font
     line.number:SetWidth(numberWidth)
     line.number:SetText(number and (number .. ".") or "")
     local lineHeight = math.max(iconSize, size, math.ceil(line.number:GetStringHeight()))
-    line.icon:SetPoint("CENTER", line, "TOPLEFT", 8, -lineHeight / 2)
+    line.icon:SetPoint("CENTER", line, "TOPLEFT", 8, -lineHeight / 2 + 3)
     line.number:SetTextColor(unpack(colors.muted))
     line.name:SetPoint("TOPLEFT", line, "TOPLEFT", nameLeft, 0)
     local titleColor = step.state == "completed" and colors.completed or colors.questTitle
