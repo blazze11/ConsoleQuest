@@ -131,8 +131,8 @@ local function AddSingleQuestDetails(tooltip, quest, hasTitle, added)
     local journal = not (hasTitle and quest.journal == quest.name) and quest.journal
     local chainName = quest.chainName ~= quest.name and quest.chainName ~= quest.journal and quest.chainName
     local color = colors[quest.state]
-    local requirements = addon.GetQuestClassRequirements(quest.classes, true)
-    if not (journal or chainName or quest.optional or (quest.journal and color) or requirements or quest.missing or quest.requirement
+    -- GetQuestStatus already reports a class lock for the current character.
+    if not (journal or chainName or quest.optional or (quest.journal and color) or quest.missing or quest.requirement
         or quest.state == "locked") then return added end
     tooltip:AddLine(" ")
     if journal then
@@ -148,7 +148,6 @@ local function AddSingleQuestDetails(tooltip, quest, hasTitle, added)
     end
     if chainName then AddColoredLine(tooltip, chainName, colors.secondary) end
     if color then AddColoredLine(tooltip, quest.status, color) end
-    if requirements then AddColoredLine(tooltip, requirements, colors.secondary) end
     if quest.missing then AddColoredLine(tooltip, quest.missing, colors.locked) end
     if quest.requirement then AddColoredLine(tooltip, quest.requirement, colors.secondary) end
     return true
@@ -458,7 +457,8 @@ function addon.ShowPanQuestTooltip(hover)
         local detail = details[entry.id]
         if detail and detail.tag then title = FormatTaggedTitle(title, detail.tag) end
         local status = entry.turnIn and "Complete" or entry.offer and "Available"
-        if not status and entries[1].giver and not giver then status = "Active" end
+        if entry.offer and detail and detail.state == "locked" then status = nil end
+        if not entry.offer and not status and entries[1].giver and not giver then status = "Active" end
         AddPanTitle(tooltip, title, entry.xp, entry.money, status)
         if PublicText(entry.targetText) then tooltip:AddLine(entry.targetText, 0.87, 0.87, 0.87, true) end
         if entry.complete and not entry.turnIn then

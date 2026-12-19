@@ -1200,9 +1200,9 @@ function addon.GetQuestTooltipDetails(ids, includeRequirements)
                 local override = questOverrides[id]
                 local minimum = addon.GetQuestMinimumLevel(id, route)
                 local races = questData.Quest(id, "requiredRaces")
-                detail.classes = RequiredClasses(id)
+                local classes = RequiredClasses(id)
                 local any, all = ReadPrerequisites(id, route)
-                detail.status, detail.state = GetQuestStatus(id, minimum, races, detail.classes, any, all, override)
+                detail.status, detail.state = GetQuestStatus(id, minimum, races, classes, any, all, override)
                 if detail.state == "locked" then
                     local missing = GetMissingPrerequisiteText(any, all)
                     if missing ~= detail.status then detail.missing = missing end
