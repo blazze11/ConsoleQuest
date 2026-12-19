@@ -278,7 +278,7 @@ local function TooltipMode(label, key)
         adjust = function(direction) Select((Index() - 1 + direction) % #options + 1) end}
 end
 
-local function TooltipCategory(title, choices)
+local function TooltipCategory(title, preview, choices)
     local keys = {}
     for _, choice in ipairs(choices) do
         local key = choice[3]
@@ -296,7 +296,8 @@ local function TooltipCategory(title, choices)
         for _, key in ipairs(keys) do settings[key] = nil end
         if addon.RefreshPanTooltipSettings then addon.RefreshPanTooltipSettings() end
     end
-    return {title = title, icon = "note", choices = choices, reset = Reset, layout = #choices > 9 and "compact" or nil}
+    return {title = title, icon = "note", choices = choices, reset = Reset, preview = preview,
+        layout = #choices > 9 and "compact" or nil}
 end
 
 local function FieldSettingChoice(title, key, group, previewBackdrop)
@@ -360,7 +361,7 @@ local categories = {
             value = function() return addon.AdjustWaypointProvider() end,
             adjust = function(direction) addon.AdjustWaypointProvider(direction) end},
     }},
-    TooltipCategory("NPC Tooltips", {
+    TooltipCategory("NPC Tooltips", addon.PreviewNPCTooltip, {
         {"Quest XP", nil, "npcQuestXP", icon = "watch"},
         {"Chain and dungeon tags", nil, "npcQuestTags"},
         {"Show in combat", nil, "npcInCombat", group = "Visibility"},
@@ -369,7 +370,7 @@ local categories = {
         {"Turn-ins", nil, "npcTurnIns"},
         {"Active objectives", nil, "npcObjectives"},
     }),
-    TooltipCategory("Map Tooltips", {
+    TooltipCategory("Map Tooltips", addon.PreviewMapTooltip, {
         {"Chain and dungeon tags", nil, "mapQuestTags", group = "Cursor and pan"},
         {"Journal notes and requirements", nil, "mapQuestNotes"},
         {"Group nearby pins", nil, "panGroupPins", group = "Pan mode"},
@@ -510,6 +511,42 @@ local function GetCurrentDungeonName()
 end
 
 do
+    local function PositionPreview(menu)
+        local tip = menu.preview
+        local left, right = menu:GetLeft(), menu:GetRight()
+        if not (tip and tip:IsShown() and left and right) then return end
+        local scale = UIParent:GetEffectiveScale() / menu:GetEffectiveScale()
+        local before, after = left - UIParent:GetLeft() * scale, UIParent:GetRight() * scale - right
+        local width, height = tip:GetSize()
+        if width <= 0 or height <= 0 then return end
+        local fit = math.min(1, (math.max(before, after) - 20) / width, (UIParent:GetHeight() * scale - 20) / height)
+        tip:SetScale(math.max(0.5, fit))
+        tip:ClearAllPoints()
+        if before > after then
+            tip:SetPoint("TOPRIGHT", menu, "TOPLEFT", -12, 0)
+        else
+            tip:SetPoint("TOPLEFT", menu, "TOPRIGHT", 12, 0)
+        end
+    end
+
+    local function DrawPreview(menu)
+        local choice = menu.previewChoice
+        if not choice or not menu:IsVisible() then return end
+        local tip = menu.preview
+        if not tip then
+            tip = addon.CreateFrame("GameTooltip", "SettingsPreview", menu, "GameTooltipTemplate")
+            tip:SetFrameStrata("TOOLTIP")
+            tip:SetClampedToScreen(true)
+            tip:EnableMouse(false)
+            menu.preview = tip
+        end
+        tip:SetOwner(menu, "ANCHOR_NONE")
+        tip:ClearLines()
+        menu.drawPreview(tip, choice[3] or choice.key, GetJournalSettings())
+        tip:Show()
+        PositionPreview(menu)
+    end
+
     local function CreatePanelMenu(title, choices, onChoose, close, backLabel, layout)
         local menuRole = "JournalMenu" .. title:gsub("[^%w]", "")
         local menu = addon.CreateFrame("Frame", menuRole, panel, "BackdropTemplate")
@@ -560,6 +597,10 @@ do
             local height = self.rowsBottom + noteHeight + 11 + hintHeight
             if self:IsShown() and panel:GetHeight() ~= height then
                 panel:SetHeight(height)
+            end
+            if self.drawPreview then
+                self.previewChoice = choice
+                DrawPreview(self)
             end
         end
 
@@ -913,6 +954,15 @@ do
         AddCategoryReset(category)
         category.menu = CreateSettingsMenu(category.title, category.choices, ChooseSetting, BackToSettings, "Back", category.layout)
         category.menu.GetValue = function(_, key) return GetSettingValue(key) end
+        if category.preview then
+            local menu = category.menu
+            menu.drawPreview, menu.PositionPreview = category.preview, PositionPreview
+            menu:HookScript("OnShow", DrawPreview)
+            menu:HookScript("OnHide", function(self)
+                self.previewChoice = nil
+                if self.preview then self.preview:Hide() end
+            end)
+        end
         categoryChoices[#categoryChoices + 1] = SettingsPageChoice(category)
     end
     categoryChoices[#categoryChoices + 1] = {
@@ -1106,6 +1156,7 @@ local function AnchorTrackerPanel()
     if not anchored or oldX ~= x or oldY ~= -topInset then
         panel:SetPoint("TOPLEFT", UIParent, "TOPLEFT", x, -topInset)
     end
+    if activeMenu and activeMenu.PositionPreview then activeMenu:PositionPreview() end
     if details:IsShown() then details:UpdatePosition() end
 end
 

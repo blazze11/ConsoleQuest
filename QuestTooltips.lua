@@ -153,6 +153,12 @@ local function FindQuestTitleRows(tooltip, byTitle, matchNPC)
     return rows, ids
 end
 
+local function AnnotatedTitle(title, tag, xp)
+    if tag then title = FormatTaggedTitle(title, tag) end
+    if xp then title = title .. "  " .. colorCodes.heading .. "· " .. xp .. "|r" end
+    return title
+end
+
 local function UpdateQuestTitles(rows, details, addXP)
     local added
     for _, row in ipairs(rows) do
@@ -160,9 +166,7 @@ local function UpdateQuestTitles(rows, details, addXP)
         local tag = detail and detail.tag
         local xp = addXP and addon.GetQuestRewardXPText(row.id)
         if tag or xp then
-            local title = tag and FormatTaggedTitle(row.title, tag) or row.title
-            local reward = xp and ("  " .. colorCodes.heading .. "· " .. xp .. "|r") or ""
-            row.font:SetText(row.prefix .. title .. reward)
+            row.font:SetText(row.prefix .. AnnotatedTitle(row.title, tag, xp))
             added = true
         end
     end
@@ -456,8 +460,7 @@ local panIcons = {
     breadcrumb = "|TInterface\\AddOns\\Questie\\Icons\\breadcrumbtooltip.png:16:16|t" .. iconGap,
 }
 
-local function AddPanReputation(tooltip, id)
-    local text, rewards = addon.GetPanReputationText(id)
+local function AddPanReputation(tooltip, text, rewards)
     if not text then return end
     local prefix = inset .. panIcons.reputation
     local width = PanBodyWidth(tooltip) - 20
@@ -479,9 +482,13 @@ local function PanRewards(id, settings)
     return xp, money
 end
 
+local function AddLinkHeading(tooltip, label)
+    tooltip:AddLine(inset .. label .. ":", 0.86, 0.86, 0.86)
+end
+
 local function AddPanLinks(tooltip, label, ids, profile, settings)
     if #ids == 0 then return end
-    tooltip:AddLine(inset .. label .. ":", 0.86, 0.86, 0.86)
+    AddLinkHeading(tooltip, label)
     for _, id in ipairs(ids) do
         local title = GetTooltipQuestTitle(id, profile, false)
         local xp, money = PanRewards(id, settings)
@@ -514,7 +521,7 @@ local function AddPanSummary(tooltip, entry, profile, detail, settings)
         end
     end
     if entry.offer or entry.turnIn then
-        if settings.panReputation ~= false then AddPanReputation(tooltip, id) end
+        if settings.panReputation ~= false then AddPanReputation(tooltip, addon.GetPanReputationText(id)) end
         if UsePanOption(settings.panBreadcrumbs, profile.enableTooltipsBreadcrumbQuests) then
             AddPanLinks(tooltip, panIcons.breadcrumb .. "Breadcrumb Quests", addon.GetPanBreadcrumbs(id), profile, settings)
         end
@@ -624,6 +631,107 @@ function addon.ShowPanQuestTooltip(hover)
     tooltip:Show()
 end
 
+local function NPCDetailsEnabled(settings, combat, instance)
+    return (settings.npcQuestXP ~= false or settings.npcQuestTags ~= false)
+        and (not combat or settings.npcInCombat ~= false)
+        and (not instance or settings.npcInInstances)
+end
+
+-- Settings examples use fixed data so they work without a target, map or party.
+-- Reuse the live row formatters, but never touch GameTooltip or the quest log.
+local function PreviewHeading(tooltip, context)
+    tooltip:AddDoubleLine("Preview", context, 1, 0.85, 0.61, 0.77, 0.72, 0.65)
+    tooltip:AddLine(" ")
+end
+
+local sampleOffer = "|cffff8040[7] Vanquish the Betrayers|r"
+local sampleTag = "[QC 1/2]"
+
+function addon.PreviewNPCTooltip(tooltip, key, settings)
+    local combat, instance = key == "npcInCombat", key == "npcInInstances"
+    local enabled = NPCDetailsEnabled(settings, combat, instance)
+    local function QuestLine(title, tag, xp, visible)
+        if not enabled or visible == false then return title end
+        return AnnotatedTitle(title, settings.npcQuestTags ~= false and tag, settings.npcQuestXP ~= false and xp)
+    end
+    PreviewHeading(tooltip, combat and "In combat" or instance and "In an instance" or "World NPC")
+    local noGiverDetails = settings.npcOffers == false and settings.npcTurnIns == false
+    local useObjective = key == "npcObjectives" or (key ~= "npcOffers" and key ~= "npcTurnIns"
+        and (noGiverDetails or ((combat or instance) and settings.npcObjectives ~= false)))
+    if useObjective then
+        tooltip:AddLine("Kul Tiras Sailor", 1, 0.35, 0.3)
+        tooltip:AddLine(QuestLine(sampleOffer, sampleTag, "625 XP", settings.npcObjectives))
+        tooltip:AddLine("   4/10 Kul Tiras Sailors slain", 0.9, 0.9, 0.9)
+    else
+        tooltip:AddLine("Gar'Thok", 0.2, 1, 0.2)
+        local icons = "|TInterface\\AddOns\\Questie\\Icons\\tooltip_"
+        tooltip:AddLine(icons .. "available.png:14:14|t" .. QuestLine(sampleOffer, sampleTag, "625 XP", settings.npcOffers))
+        local done = "|cffffff00[5] Report to Gar'Thok|r |cff40ff40(Complete)|r"
+        tooltip:AddLine(icons .. "complete.png:14:14|t" .. QuestLine(done, "[QC 2/2]", "450 XP", settings.npcTurnIns))
+    end
+    if settings.npcQuestXP == false and settings.npcQuestTags == false then
+        AddColoredLine(tooltip, "Enable quest XP or tags to see added details.", colors.muted)
+    elseif noGiverDetails and settings.npcObjectives == false then
+        AddColoredLine(tooltip, "Enable at least one quest type to see added details.", colors.muted)
+    end
+end
+
+local function PreviewMapOffer(tooltip, settings, profile)
+    if settings.panGivers ~= false then tooltip:AddLine("Gar'Thok", 0.2, 1, 0.2) end
+    local coins = GetCoinTextureString or (C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString)
+    local money = settings.panMoney ~= false and (coins and coins(175) or "1s 75c")
+    local xp = settings.panXP ~= false
+    local title = AnnotatedTitle(sampleOffer, settings.mapQuestTags ~= false and sampleTag)
+    AddPanTitle(tooltip, title, xp and "625 XP", money, "Available")
+    if settings.panDescriptions ~= false then
+        AddPanDescription(tooltip, "Defeat the Kul Tiras troops and return to Gar'Thok in Razor Hill.")
+    end
+    if settings.panReputation ~= false then
+        AddPanReputation(tooltip, "+100 Orgrimmar / +100 Darkspear Trolls", {"+100 Orgrimmar", "+100 Darkspear Trolls"})
+    end
+    if UsePanOption(settings.panBreadcrumbs, profile.enableTooltipsBreadcrumbQuests) then
+        AddLinkHeading(tooltip, panIcons.breadcrumb .. "Breadcrumb Quests")
+        AddPanTitle(tooltip, "|cffffff00[5] Report to Gar'Thok|r", xp and "450 XP", nil, nil, linkInset)
+    end
+    if UsePanOption(settings.panFollowUps, profile.enableTooltipsNextInChain) then
+        AddLinkHeading(tooltip, panIcons.chain .. "Next in chain")
+        AddPanTitle(tooltip, "|cffff4040[8] From The Wreckage....|r", xp and "700 XP", nil, nil, linkInset)
+    end
+end
+
+local function PreviewMapObjective(tooltip, settings, profile)
+    AddPanTitle(tooltip, "|cffffff00[4] Vile Familiars|r", settings.panXP ~= false and "360 XP", nil, "Active")
+    local target = settings.panTargets ~= false and "Vile Familiar (3-4)"
+    if settings.panProgress ~= false and UsePanOption(settings.panParty, profile.showPartyQuestObjectives ~= false) then
+        local party = {{index = 1, title = "Vile Familiar slain", {name = "You", value = "4/12"},
+            {name = "|cff69ccf0Tala|r", value = "7/12"}}}
+        AddPanPartyRows(tooltip, {party = party, names = {target}, indices = {}}, true)
+        return
+    end
+    if target then tooltip:AddLine(targetInset .. target, 0.87, 0.87, 0.87) end
+    if settings.panProgress ~= false then
+        AddColoredLine(tooltip, (target and progressInset or targetInset) .. "4/12 Vile Familiar slain", colors.questTitle)
+    end
+end
+
+function addon.PreviewMapTooltip(tooltip, key, settings)
+    local profile = Questie.db and Questie.db.profile or {}
+    local objective = key == "panParty" or key == "panTargets" or key == "panProgress"
+    -- Journal notes only appear on a single pin. Always show the relevant
+    -- example even when grouping is off or no party member is nearby.
+    local grouped = settings.panGroupPins ~= false and key ~= "mapQuestNotes"
+    PreviewHeading(tooltip, grouped and "Pan RT · Nearby pins" or "Pan RT · Single pin")
+    if grouped or not objective then PreviewMapOffer(tooltip, settings, profile) end
+    if grouped then tooltip:AddLine(" ") end
+    if grouped or objective then PreviewMapObjective(tooltip, settings, profile) end
+    if key == "panParty" and settings.panProgress == false then
+        AddColoredLine(tooltip, "Enable objective progress to see party counts.", colors.muted)
+    end
+    if not grouped and not objective and settings.mapQuestNotes ~= false then
+        AddSingleQuestDetails(tooltip, {journal = "Tiragarde Keep"}, true)
+    end
+end
+
 local function RegisterNPCQuestTooltips()
     local unitType = Enum and Enum.TooltipDataType and Enum.TooltipDataType.Unit
     if not (unitType and TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall
@@ -636,8 +744,7 @@ local function RegisterNPCQuestTooltips()
             or not addon.QuestData.IsReady() or not IsPublicTable(data) then return end
         local settings = QuestieControllerDetailsSettings or {}
         local xp, tags = settings.npcQuestXP ~= false, settings.npcQuestTags ~= false
-        if not (xp or tags) or (InCombatLockdown() and settings.npcInCombat == false)
-            or (IsInInstance() and not settings.npcInInstances) then return end
+        if not NPCDetailsEnabled(settings, InCombatLockdown(), IsInInstance()) then return end
         local profile = Questie.db and Questie.db.profile
         if not (profile and profile.enableTooltips) or GetNumGroupMembers() > 6 then return end
         local primary = tooltip:GetPrimaryTooltipData()
