@@ -8,7 +8,6 @@ local corrections = QuestieLoader:ImportModule("QuestieCorrections")
 local trackerData = QuestieLoader:ImportModule("TrackerData")
 local weeklyQuests = addon.foreverDungeonWeeklies or {}
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
-local xpData = QuestieLoader:ImportModule("QuestXP")
 local questReputation = QuestieLoader:ImportModule("QuestieReputation")
 local compat = QuestieLoader:ImportModule("QuestieCompat")
 local questLog = C_QuestLog or {}
@@ -386,6 +385,23 @@ local function RewardItemCount(api, id)
     return tonumber((ReadAPIResult(api, id))) or 0
 end
 
+local function RewardValue(value)
+    if not (issecretvalue and issecretvalue(value)) then return value end
+    return nil
+end
+
+local function RewardTable(value)
+    if type(RewardValue(value)) == "table" and not (issecrettable and issecrettable(value)) then return value end
+end
+
+local function RewardItemInfo(api, slot, id)
+    if not api then return end
+    local ok, name, icon, amount, quality, _, itemId = pcall(api, slot, id)
+    if ok then
+        return RewardValue(name), RewardValue(icon), RewardValue(amount), RewardValue(quality), RewardValue(itemId)
+    end
+end
+
 local function ItemRewards(kind, countAPI, infoAPI, id, slots)
     local items = {}
     local count = RewardItemCount(countAPI, id)
@@ -396,10 +412,18 @@ local function ItemRewards(kind, countAPI, infoAPI, id, slots)
         slots.count = count
     end
     for i = 1, count do
-        local name, icon, amount, quality, itemId = ReadAPIResult(infoAPI, i, id)
+        local name, icon, amount, quality, itemId = RewardItemInfo(infoAPI, i, id)
         itemId = type(itemId) == "number" and itemId > 0 and itemId or nil
         local item = slots and slots[i]
-        if item and itemId and itemId ~= item.itemId then item = nil end
+        if item and itemId then
+            -- A partial refresh can still resolve the name by ID. Merge the
+            -- other fields only when the slot still contains the same item.
+            if itemId == item.itemId then
+                icon, amount, quality = icon or item.icon, amount or item.amount, quality or item.quality
+            else
+                item = nil
+            end
+        end
         if (not name or name == "") and itemId then
             name = ReadAPIResult(C_Item and C_Item.GetItemNameByID, itemId)
             if not name or name == "" then
@@ -415,7 +439,7 @@ local function ItemRewards(kind, countAPI, infoAPI, id, slots)
             if type(amount) == "number" and amount > 1 then
                 name = name .. "   ×" .. amount
             end
-            item = {name = name, icon = icon, itemId = itemId, slot = i, kind = kind}
+            item = {name = name, icon = icon, itemId = itemId, slot = i, kind = kind, amount = amount, quality = quality}
             if slots then slots[i] = item end
         end
         if item then items[#items + 1] = item end
@@ -423,13 +447,62 @@ local function ItemRewards(kind, countAPI, infoAPI, id, slots)
     return items, #items < count
 end
 
+-- Temporary reward buffs are unavailable in Forever combat and instances.
+-- Share the aura scan across the forecasts and tooltips drawn in one frame.
+local auraTime, auraXP, auraRep
+local function RewardBuffs()
+    if not InCombatLockdown or not IsInInstance or InCombatLockdown() or IsInInstance()
+        or (C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret()) then return 0, 0 end
+    local now = GetTime and GetTime()
+    if now and now == auraTime then return auraXP, auraRep end
+    local xp, rep = 0, 0
+    for i = 1, 40 do
+        local spell, stacks
+        if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+            local aura = RewardTable(C_UnitAuras.GetAuraDataByIndex("player", i, "HELPFUL"))
+            if not aura then break end
+            spell, stacks = RewardValue(aura.spellId), RewardValue(aura.applications)
+        elseif UnitAura then
+            local _, _, count, _, _, _, _, _, _, id = UnitAura("player", i, "HELPFUL")
+            spell, stacks = RewardValue(id), RewardValue(count)
+        end
+        if not spell then break end
+        if spell == 46668 or spell == 95987 or spell == 24705 then
+            xp, rep = xp + 0.1, rep + 0.1
+        elseif spell == 377749 then
+            xp = xp + 0.5
+        elseif spell == 429959 and type(stacks) == "number" then
+            xp = xp + 0.01 * stacks
+        end
+    end
+    auraTime, auraXP, auraRep = now, xp, rep
+    return xp, rep
+end
+
+local function EstimatedQuestXP(id)
+    local level, base = ReadAPIResult(questData.GetQuestXP, id)
+    if type(level) ~= "number" or level <= 0 or type(RewardValue(base)) ~= "number" or base <= 0 then return end
+    local player = ReadAPIResult(UnitLevel, "player")
+    local maximum = ReadAPIResult(GetMaxPlayerLevel)
+    if type(player) ~= "number" or player <= 0 or type(maximum) ~= "number" or player >= maximum then return end
+
+    -- Forever's level penalty bottoms out at half XP. Round to the reward
+    -- bracket before applying buffs, including the integer midpoint for 25.
+    local tenths = math.max(5, math.min(10, 20 + 2 * (level - player)))
+    local scaled = base * tenths / 10
+    local step = scaled <= 100 and 5 or scaled <= 500 and 10 or scaled <= 1000 and 25 or 50
+    local rounded = step * math.floor((scaled + math.floor(step / 2)) / step)
+    return math.floor(rounded * (1 + (ReadAPIResult(RewardBuffs) or 0)))
+end
+
 function addon.GetQuestRewardXP(id, loaded)
+    loaded = RewardValue(loaded)
     if loaded == nil then loaded = ReadAPIResult(rewardDataAvailable, id) == true end
     local xp = ReadAPIResult(GetQuestLogRewardXP, id)
     local needsData = not loaded and (xp == nil or xp == 0)
     local estimated
-    if (needsData or xp == nil) and xpData.GetQuestLogRewardXP then
-        xp = ReadAPIResult(xpData.GetQuestLogRewardXP, xpData, id, false)
+    if needsData or xp == nil then
+        xp = EstimatedQuestXP(id)
         estimated = true
     end
     if type(xp) == "number" and xp > 0 then return xp, estimated, needsData end
@@ -449,10 +522,13 @@ local function Rewards(id, loaded, slots)
     local choices, missingChoices = ItemRewards("choice", GetNumQuestLogChoices, GetQuestLogChoiceInfo, id, slots and slots.choices)
     if slots then slots.missing = missingFixed or missingChoices end
     local currencyAPI = (C_QuestInfoSystem and C_QuestInfoSystem.GetQuestRewardCurrencies) or questLog.GetQuestRewardCurrencies
-    local currencies = ReadAPIResult(currencyAPI, id)
-    for _, currency in ipairs(type(currencies) == "table" and currencies or {}) do
-        if currency.name and currency.totalRewardAmount then
-            fixed[#fixed + 1] = {name = currency.name .. "   ×" .. currency.totalRewardAmount, icon = currency.texture}
+    local currencies = RewardTable(ReadAPIResult(currencyAPI, id))
+    for _, row in ipairs(currencies or {}) do
+        local currency = RewardTable(row)
+        local name = currency and RewardValue(currency.name)
+        local amount = currency and RewardValue(currency.totalRewardAmount)
+        if type(name) == "string" and name ~= "" and type(amount) == "number" then
+            fixed[#fixed + 1] = {name = name .. "   ×" .. amount, icon = RewardValue(currency.texture)}
         end
     end
     local xpText = addon.GetQuestRewardXPText(id, loaded)
@@ -1878,16 +1954,80 @@ local function UpdateQuestLogSummary(rowCount, readyCount)
     questLogSummary:SetText(total .. (count == 1 and " quest" or " quests") .. "  ·  " .. ready)
 end
 
+-- In Forever, Diplomat is a Legacy talent available to all races. Resolve
+-- its node once per configuration, but always read the current rank.
+local diplomatConfig, diplomatNode
+local function DiplomatRanks()
+    local traits = C_Traits
+    if not traits then return end
+    local config = ReadAPIResult(traits.GetConfigIDBySystemID, 45)
+    if not config then return end
+    if config == diplomatConfig then
+        local node = RewardTable(ReadAPIResult(traits.GetNodeInfo, config, diplomatNode))
+        if node then return RewardValue(node.currentRank) end
+    end
+    local info = RewardTable(ReadAPIResult(traits.GetConfigInfo, config))
+    for _, tree in ipairs(info and RewardTable(info.treeIDs) or {}) do
+        local nodes = RewardTable(ReadAPIResult(traits.GetTreeNodes, tree))
+        for _, nodeID in ipairs(nodes or {}) do
+            local node = RewardTable(ReadAPIResult(traits.GetNodeInfo, config, nodeID))
+            for _, entryID in ipairs(node and RewardTable(node.entryIDs) or {}) do
+                local entry = RewardTable(ReadAPIResult(traits.GetEntryInfo, config, entryID))
+                local definition = entry and RewardValue(entry.definitionID)
+                local spell = definition and RewardTable(ReadAPIResult(traits.GetDefinitionInfo, definition))
+                if spell and RewardValue(spell.spellID) == 1225485 then
+                    diplomatConfig, diplomatNode = config, nodeID
+                    return RewardValue(node.currentRank)
+                end
+            end
+        end
+    end
+end
+
+local function ReputationMultiplier()
+    local _, buff = ReadAPIResult(RewardBuffs)
+    local ranks = DiplomatRanks()
+    local multiplier = 1 + (buff or 0) + (type(ranks) == "number" and ranks * 0.02 or 0)
+    local known = (C_SpellBook and C_SpellBook.IsSpellKnown) or IsPlayerSpell
+    if ReadAPIResult(known, 78635) then return multiplier + 0.1 end
+    if ReadAPIResult(known, 78634) then return multiplier + 0.05 end
+    return multiplier
+end
+
+local function RewardFaction(id)
+    local friend = RewardTable(ReadAPIResult(C_GossipInfo and C_GossipInfo.GetFriendshipReputation, id))
+    local faction = RewardTable(ReadAPIResult(C_Reputation and C_Reputation.GetFactionDataByID, id))
+    local name, bonus
+    if faction then
+        name, bonus = RewardValue(faction.name), RewardValue(faction.hasBonusRepGain)
+    elseif GetFactionInfoByID then
+        local values = {pcall(GetFactionInfoByID, id)}
+        if values[1] then name, bonus = RewardValue(values[2]), RewardValue(values[16]) end
+    end
+    local friendName = friend and RewardValue(friend.name)
+    if type(friendName) == "string" and friendName ~= "" then name = friendName end
+    -- The client may not name undiscovered factions. Questie has localized
+    -- names for these that the public quest database does not supply.
+    if type(name) ~= "string" or name == "" then
+        name = ReadAPIResult(questReputation and questReputation.GetFactionName, id)
+    end
+    return type(name) == "string" and name ~= "" and name or ("Faction #" .. id), bonus == true
+end
+
 local function QuestRewardTotals(id, summary)
     local reputation, precision = {}, 0
-    -- Questie applies the character's reputation bonuses when they are available.
-    local rewards = ReadAPIResult(questReputation.GetReputationReward, id)
-        or ReadAPIResult(questData.Quest, id, "reputationReward")
+    local multiplier
+    local rewards = RewardTable(ReadAPIResult(questData.Quest, id, "reputationReward"))
     for _, pair in ipairs(rewards or {}) do
-        local factionId, amount = pair[1], pair[2]
+        local entry = RewardTable(pair)
+        local factionId, amount = entry and RewardValue(entry[1]), entry and RewardValue(entry[2])
         if type(factionId) == "number" and type(amount) == "number" and amount ~= 0 then
-            local name = ReadAPIResult(questReputation.GetFactionName, factionId)
-                or ReadAPIResult(compat.GetFactionInfoByID, factionId) or ("Faction #" .. factionId)
+            local name, bonus = RewardFaction(factionId)
+            if amount > 0 then
+                multiplier = multiplier or ReputationMultiplier()
+                amount = amount * multiplier
+            end
+            if bonus then amount = amount * 2 end
             local sign = amount > 0 and "+" or "-"
             -- Keep fractional rewards while removing floating-point noise from bonuses.
             local thousandths = math.floor(math.abs(amount) * 1000 + 0.5)

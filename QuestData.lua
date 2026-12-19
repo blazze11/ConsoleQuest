@@ -43,3 +43,13 @@ end
 function data.GetQuestIDsByName(name)
     if data.IsReady() and db.Quest.IdsByName then return db.Quest.IdsByName(name) end
 end
+
+-- The support table includes Forever's XP corrections. Keep the shared
+-- records private and let the display layer adjust them for the player.
+function data.GetQuestXP(id)
+    if not (data.IsReady() and db.Support and db.Support.Get) then return end
+    local support = db.Support.Get("QuestXP")
+    local rows = type(support) == "table" and support.db
+    local row = type(rows) == "table" and rows[id]
+    if type(row) == "table" then return row[1], row[2] end
+end
