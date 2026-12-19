@@ -1,5 +1,5 @@
 local _, addon = ...
-local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
+local log = C_QuestLog or {}
 
 local activeBatch
 local events = addon.CreateFrame("Frame", "QuestSharingEvents")
@@ -9,9 +9,65 @@ local function RefreshSharePrompt()
     if details:IsShown() and (details.questList == true or details:IsQuestPage()) then details:UpdateKeyHint() end
 end
 
+local function IsSecret(value)
+    return issecretvalue and issecretvalue(value)
+end
+
+local function SelectedQuest()
+    local ok, id = pcall(log.GetSelectedQuest)
+    if not ok or IsSecret(id) then return end
+    if id == nil then return 0 end
+    if type(id) == "number" and id >= 0 then return id end
+end
+
+local function HasLiveRow(id)
+    local index = log.GetLogIndexForQuestID(id)
+    if IsSecret(index) or type(index) ~= "number" or index <= 0 or index % 1 ~= 0 then return false end
+    local row = log.GetInfo(index)
+    return not IsSecret(row) and type(row) == "table" and not (issecrettable and issecrettable(row))
+        and not IsSecret(row.isHeader) and not row.isHeader and not IsSecret(row.questID) and row.questID == id
+end
+
+-- Only the legacy eligibility check and the push itself require selection.
+-- Recheck both the row and the selected ID after any selection callbacks.
+local function WithSelectedQuest(id, batch)
+    local previous = SelectedQuest()
+    if previous == nil then return false end
+    local ok, result = pcall(function()
+        if not HasLiveRow(id) or InCombatLockdown() then return false end
+        if previous ~= id then
+            local changed = log.SetSelectedQuest(id)
+            if IsSecret(changed) or changed == false then return false end
+        end
+        if SelectedQuest() ~= id then return false end
+        local eligible
+        if log.IsPushableQuest then
+            eligible = log.IsPushableQuest(id)
+        else
+            eligible = GetQuestLogPushable()
+        end
+        if IsSecret(eligible) or not eligible or (log.IsPushableQuest and eligible ~= true) then return false end
+        if not batch then return true end
+        if not HasLiveRow(id) or SelectedQuest() ~= id or activeBatch ~= batch
+            or InCombatLockdown() or not IsInGroup() then return false end
+        local sent = QuestLogPushQuest()
+        return not IsSecret(sent) and sent ~= false
+    end)
+    if previous ~= id and not InCombatLockdown() and SelectedQuest() == id then
+        pcall(log.SetSelectedQuest, previous)
+    end
+    return ok and result
+end
+
 function addon.CanShareQuest(id)
-    return id and addon.IsQuestInLog(id) and not InCombatLockdown()
-        and trackerUtils.CanShareQuest and trackerUtils.ShareQuest and trackerUtils.CanShareQuest(id)
+    if not (addon.IsQuestInLog(id) and not InCombatLockdown() and IsInGroup()
+        and log.GetSelectedQuest and log.SetSelectedQuest and log.GetInfo
+        and log.GetLogIndexForQuestID and QuestLogPushQuest) then return false end
+    if log.IsPushableQuest then
+        local ok, eligible = pcall(log.IsPushableQuest, id)
+        return ok and not IsSecret(eligible) and eligible == true
+    end
+    return GetQuestLogPushable and WithSelectedQuest(id)
 end
 
 function addon.GetDungeonShareQuests(route)
@@ -50,14 +106,6 @@ function addon.CanStartQuestShare(id)
     return not activeBatch and addon.CanShareQuest(id) and next(GetShareRecipients()) ~= nil
 end
 
-local function SelectedQuest()
-    if not (C_QuestLog and C_QuestLog.GetSelectedQuest and C_QuestLog.SetSelectedQuest) then return end
-    local ok, id = pcall(C_QuestLog.GetSelectedQuest)
-    if not ok or (issecretvalue and issecretvalue(id)) then return end
-    if id == nil then return 0 end
-    if type(id) == "number" then return id end
-end
-
 local function ShareNextQuest(batch)
     if activeBatch ~= batch then return end
     if InCombatLockdown() or not IsInGroup() then
@@ -82,14 +130,7 @@ local function ShareNextQuest(batch)
     end
     local request = {pending = pending}
     batch.request = request
-    -- Questie temporarily selects the offered quest. A failed push can
-    -- interrupt its restore step, and no response will advance our queue.
-    local previous = SelectedQuest()
-    local ok, result = pcall(trackerUtils.ShareQuest, id)
-    if not ok or result == false then
-        if previous and previous ~= id and not InCombatLockdown() and SelectedQuest() == id then
-            pcall(C_QuestLog.SetSelectedQuest, previous)
-        end
+    if not WithSelectedQuest(id, batch) then
         if activeBatch == batch then addon.CancelQuestSharing("Could not share the quest. Try again.") end
         return
     end
