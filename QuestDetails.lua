@@ -332,6 +332,26 @@ local function PublicObjectiveCount(value)
     if type(value) == "number" and not (issecretvalue and issecretvalue(value)) then return value end
 end
 
+-- Supply only real objective rows to the party view, never the quest story
+-- or generic delivery instructions. The formatter creates fresh records
+-- because Questie's party color helper writes to its arguments.
+local function JournalPartyObjective(text, _, cached, native)
+    local done, required
+    if native then
+        done, required = PublicObjectiveCount(native.numFulfilled), PublicObjectiveCount(native.numRequired)
+    elseif cached then
+        text = cached.Description
+        done, required = PublicObjectiveCount(cached.Collected), PublicObjectiveCount(cached.Needed)
+    end
+    if done and required and required > 0 then return {text = text, fulfilled = done, required = required} end
+    return {text = text}
+end
+
+local function JournalPartyObjectives(id, quest)
+    local lines, rows, source = ObjectiveLines(id, quest, JournalPartyObjective, true, false)
+    if rows then return lines, source == "text" end
+end
+
 local counterTypes = {monster = true, item = true, object = true, reputation = true, killcredit = true, spell = true}
 
 -- Match the existing tracker palette, including its 254-step gradients.
@@ -2145,10 +2165,10 @@ local function WatchQuestParty(self, id)
         self.partyTicker, self.partyProgress = nil, nil
         return
     end
-    self.partyProgress = addon.FieldTracker:GetPartyProgress(id)
+    self.partyProgress = addon.FieldTracker:GetPartyProgress(id, false, nil, JournalPartyObjectives)
     if not self.partyTicker then
         self.partyTicker = C_Timer.NewTicker(0.5, function()
-            local progress = addon.FieldTracker:GetPartyProgress(self.questId)
+            local progress = addon.FieldTracker:GetPartyProgress(self.questId, false, nil, JournalPartyObjectives)
             if (progress and progress.key) ~= (self.partyProgress and self.partyProgress.key) then self:Refresh() end
         end)
     end

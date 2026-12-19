@@ -534,7 +534,41 @@ local function PartyObjectiveIndices(rows)
     return indices
 end
 
-function field:GetPartyProgress(id, allowUntracked, nativeRows)
+-- The journal needs the full player's list, even when the party tooltip
+-- includes only one of several counters. Keep live wording and order, but
+-- prefer party counts to a potentially stale cached count for the same goal.
+local function MergeJournalObjectives(player, rows, live)
+    if not rows or #rows == 0 then return player, PartyObjectiveIndices(player) end
+    local positions = {}
+    for i, row in ipairs(rows) do
+        local title = SplitPartyObjective(row.text) or row.text
+        local slots = positions[title] or {reported = {}}
+        slots[#slots + 1] = i
+        positions[title] = slots
+    end
+    for _, objective in ipairs(player) do
+        local title = SplitPartyObjective(objective.text) or objective.text
+        local slots = positions[title]
+        if slots then
+            local reported = slots.reported
+            reported[#reported + 1] = objective
+            if #reported > #slots then rows[#rows + 1] = objective end
+        else
+            rows[#rows + 1] = objective
+        end
+    end
+    -- For repeated titles use one coherent set of counts from the longer
+    -- source. A partial set cannot tell us which occurrence it describes.
+    for _, slots in pairs(positions) do
+        local reported = slots.reported
+        if #reported > #slots or (not live and #reported == #slots) then
+            for i, index in ipairs(slots) do rows[index] = reported[i] end
+        end
+    end
+    return rows, PartyObjectiveIndices(rows)
+end
+
+function field:GetPartyProgress(id, allowUntracked, nativeRows, journalRows)
     if not id or InCombatLockdown() or not IsInGroup() or not addon.IsQuestieReady()
         or not Questie.db.profile.enableTooltips or not (C_TooltipInfo and C_TooltipInfo.GetQuestPartyProgress) then return end
     local quest = trackerData.GetQuest(id)
@@ -546,12 +580,20 @@ function field:GetPartyProgress(id, allowUntracked, nativeRows)
     local groups, byIndex, statuses = {}, {}, {}
     local progress = {playerIndices = {}}
     local indices = PartyObjectiveIndices(nativeRows)
+    local journalIndices
     for _, member in ipairs(members) do
         local name = member.classColor .. member.name .. "|r"
         if member.complete or (member.isPlayer and quest and (quest:IsComplete() == 1 or quest.isComplete)) then
             statuses[#statuses + 1] = {name = name, value = Questie:Colorize(l10n("Quest Complete!"), "28FF28")}
         else
-            for position, objective in ipairs(member.objectives) do
+            local objectives = member.objectives
+            local companionIndices
+            if journalRows and member.isPlayer and #objectives > 0 then
+                objectives, journalIndices = MergeJournalObjectives(objectives, journalRows(id, quest))
+            elseif journalIndices and not member.isPlayer then
+                companionIndices = PartyObjectiveIndices(objectives)
+            end
+            for position, objective in ipairs(objectives) do
                 -- A status such as "Not on quest" can occupy the first objective slot.
                 -- Match both position and wording before sharing a heading.
                 local title, count = SplitPartyObjective(objective.text)
@@ -559,6 +601,11 @@ function field:GetPartyProgress(id, allowUntracked, nativeRows)
                 title = title or objective.text
                 local index = position
                 if indices then index = indices[title] end
+                if journalIndices and not member.isPlayer then
+                    -- Keep ambiguous companion rows separate from the player.
+                    if journalIndices[title] == false or companionIndices[title] == false then index = -position
+                    else index = journalIndices[title] or position end
+                end
                 if index then
                     if member.isPlayer then
                         progress.hasPlayerObjectives = true
