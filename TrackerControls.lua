@@ -1654,6 +1654,20 @@ local function IsTrackedQuest(id)
     return trackerData.ContainsQuest(id) and addon.IsControllerQuestTracked(id)
 end
 
+local function FocusProgressQuest(id)
+    if GetQuestieFocusId() ~= id then return SetQuestieFocus(id) end
+
+    -- The displayed quest differs, but Questie already focuses this one.
+    -- Its setter skips both eligibility and Blizzard supertracking in this case.
+    if not (questieAPI.isReady and mapEligibility.RefreshAndGetCapabilities
+        and C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID) then return false end
+    local _, capabilities = mapEligibility.RefreshAndGetCapabilities(id)
+    if not (capabilities and capabilities.canFocusQuest and GetQuestieFocusId() == id
+        and SetQuestieFocus(id)) then return false end
+    C_SuperTrack.SetSuperTrackedQuestID(id)
+    return true
+end
+
 local function ScheduleAutoFocus()
     if not pendingAutoFocus or autoFocusScheduled or InCombatLockdown() then return end
     autoFocusScheduled = true
@@ -1670,7 +1684,7 @@ local function ScheduleAutoFocus()
         end
         table.sort(candidates)
         for _, id in ipairs(candidates) do
-            if IsTrackedQuest(id) and SetQuestieFocus(id) then
+            if IsTrackedQuest(id) and FocusProgressQuest(id) then
                 field:QueueRefresh()
                 return
             end
