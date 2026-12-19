@@ -7,6 +7,7 @@ local questLog = C_QuestLog
 local field = {}
 addon.FieldTracker = field
 local questSnapshot, snapshotRevision = nil, 0
+local questLabels, levelUp
 local cachedQuestStates, trackedChains, trackedAttunements
 local collapsed = {["field:chains"] = true, ["field:attunements"] = true}
 local expandedCompletedQuests = {}
@@ -20,12 +21,31 @@ local selectedRowKey, isDragging, refreshQueued, runText, lastRender
 local combatScroll
 local appearanceOutline
 
-function addon.GetTrackerQuestSnapshot()
+function addon.GetTrackerQuestSnapshot(withLabels)
     if not questSnapshot then
         questSnapshot = trackerData.Refresh()
+        questLabels = nil
         snapshotRevision = snapshotRevision + 1
     end
-    return questSnapshot, snapshotRevision
+    if withLabels then
+        -- Questie can insert or replace a row in the same table between events.
+        if questLabels then
+            for id, quest in pairs(questSnapshot) do
+                local label = questLabels[id]
+                if not label or label.source ~= quest then
+                    questLabels = nil
+                    break
+                end
+            end
+        end
+        questLabels = questLabels or addon.ReadQuestLogLabels(questSnapshot, levelUp)
+    end
+    return questSnapshot, snapshotRevision, questLabels
+end
+
+function addon.GetCachedTrackerZone(id)
+    local label = questSnapshot and questLabels and questLabels[id]
+    if label and label.source and label.source == questSnapshot[id] then return label.header end
 end
 
 function field:InvalidateChains()
@@ -821,17 +841,19 @@ local function BuildQuests(sort)
             if type(id) == "number" and not (issecretvalue and issecretvalue(id)) then timedQuests[id] = true end
         end
     end
-    for id, quest in pairs(addon.GetTrackerQuestSnapshot()) do
+    local quests, _, labels = addon.GetTrackerQuestSnapshot(true)
+    for id, quest in pairs(quests) do
         if field:IsWatched(id) then
+            local label = labels[id]
             local completion = quest:IsComplete()
             local ready = completion ~= -1 and (completion == 1 or quest.isComplete or IsReadyForTurnIn(id))
             if not ready then expandedCompletedQuests[id] = nil end
             local timed = timedQuests and timedQuests[id] or (not timedQuests and quest.trackTimedQuest)
             local autoCollapsible = autoCollapse and ready and not timed
             local entry = {
-                id = id, key = id, name = quest.name,
-                text = trackerData.GetColoredQuestName(quest, Questie.db.profile.trackerShowQuestLevel, true),
-                level = quest.level, groupName = QuestZone(quest),
+                id = id, key = id, name = label.name,
+                text = trackerData.GetColoredQuestName(label, Questie.db.profile.trackerShowQuestLevel, true),
+                level = label.level, groupName = QuestZone(label),
                 isCollapsed = collapsed[id] == true or (autoCollapsible and not expandedCompletedQuests[id]) or false,
                 autoCollapsible = autoCollapsible, expandable = true,
                 state = completion == -1 and "locked" or ready and "ready" or "active",
@@ -1754,7 +1776,9 @@ events:SetScript("OnEvent", function(_, event, name)
     end
     if questDataEvents[event] then questSnapshot = nil end
     if type(name) == "number" and not (issecretvalue and issecretvalue(name)) and name > 0 then
-        if event == "QUEST_ACCEPTED" and field:IsAvailable() then
+        if event == "PLAYER_LEVEL_UP" then
+            levelUp = name
+        elseif event == "QUEST_ACCEPTED" and field:IsAvailable() then
             pendingAcceptedQuests[name] = acceptanceCheckAttempts
             if not acceptanceCheckQueued then
                 acceptanceCheckQueued = true

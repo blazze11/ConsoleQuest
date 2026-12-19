@@ -27,21 +27,46 @@ function addon.IsQuestInLog(id)
     return false
 end
 
+local function ReadTitle(value)
+    if not IsSecret(value) and type(value) == "string" and value ~= "" then return value end
+end
+
+local function ReadLevel(value, levelUp)
+    if IsSecret(value) or type(value) ~= "number" then return end
+    if value == -1 then
+        -- The level-up event can arrive before UnitLevel catches up.
+        local player = UnitLevel and UnitLevel("player")
+        if IsSecret(player) or type(player) ~= "number" then return levelUp end
+        value = math.max(player, levelUp or 0)
+    end
+    if value >= 0 then return value end
+end
+
 -- The visible entry count can exclude collapsed rows. Walk to the first
 -- absent entry and use the total only to detect an incomplete result.
-local function ReadQuestIDs()
+-- Only the tracker and journal need the optional display fields.
+local function ReadQuestIDs(labels, levelUp)
     local ids, count, index = {}, 0, 1
+    local header
     while true do
         local row = log.GetInfo(index)
         if IsSecret(row) then return end
         if not row then break end
         if not IsReadableTable(row) or IsSecret(row.isHeader) then return end
-        if not row.isHeader then
+        if row.isHeader then
+            if labels then header = ReadTitle(row.title) end
+        else
             local id = row.questID
             if not IsQuestID(id) then return end
             if not ids[id] then
                 ids[id] = true
                 count = count + 1
+                if labels then
+                    labels[id] = {name = ReadTitle(row.title), level = ReadLevel(row.level, levelUp), header = header}
+                end
+            elseif labels then
+                -- A repeated ID during a log rebuild has no unambiguous heading.
+                labels[id] = nil
             end
         end
         index = index + 1
@@ -51,6 +76,25 @@ local function ReadQuestIDs()
         if IsSecret(total) or (type(total) == "number" and count < total) then return end
     end
     return ids
+end
+
+-- Keep Questie's live completion and enrichment for formatting, without
+-- writing to its records or changing which quests appear in either list.
+function addon.ReadQuestLogLabels(quests, levelUp)
+    local labels = {}
+    if log.GetInfo then
+        local ok, ids = pcall(ReadQuestIDs, labels, levelUp)
+        if not ok or not ids then labels = {} end
+    end
+    for id, quest in pairs(quests) do
+        local label = labels[id] or {}
+        label.source = quest
+        label.name = label.name or ReadTitle(quest.name) or ("Quest #" .. id)
+        label.level = label.level or ReadLevel(quest.level, levelUp) or 0
+        label.zoneName = label.header or ReadTitle(quest.zoneName) or "Other quests"
+        labels[id] = setmetatable(label, {__index = quest})
+    end
+    return labels
 end
 
 -- Nil means unavailable. Only a successful empty read can retire saved state.
