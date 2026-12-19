@@ -126,10 +126,13 @@ local function NativeObjectiveLines(id, formatLine)
             local kind, finished = objective.type, objective.finished
             if issecretvalue and issecretvalue(kind) then kind, allReadable = nil, false end
             if issecretvalue and issecretvalue(finished) then finished = nil end
+            -- An event can stay unfinished after WoW confirms the entire quest.
+            if kind == "event" and finished == false and ReadAPIResult(questLog.IsComplete, id) == true then
+                finished = true
+            end
             if issecretvalue and (issecretvalue(objective.numRequired) or issecretvalue(objective.numFulfilled)) then
                 allReadable = false
-            elseif type(objective.numRequired) == "number" and objective.numRequired > 0
-                and type(objective.numFulfilled) ~= "number" and not finished then
+            elseif not finished and (type(objective.numRequired) == "number") ~= (type(objective.numFulfilled) == "number") then
                 allReadable = false
             end
             if HasObjectiveText(objective.text, kind) then
