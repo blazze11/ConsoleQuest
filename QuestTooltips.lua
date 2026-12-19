@@ -180,6 +180,7 @@ local function RegisterNPCQuestTooltips()
         and GameTooltip and GameTooltip.GetPrimaryTooltipData and GameTooltip.GetLeftLine
         and questLib.GetColoredQuestName) then return end
     local questieTooltips = QuestieLoader:ImportModule("QuestieTooltips")
+    if not questieTooltips then return end
     local questiePlayer = QuestieLoader:ImportModule("QuestiePlayer")
     local added
     GameTooltip:HookScript("OnTooltipCleared", function() added = nil end)

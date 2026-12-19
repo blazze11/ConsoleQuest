@@ -92,7 +92,7 @@ local function GetProgress(id, objective)
 end
 
 local function MatchObjective(objectID)
-    local records = objectID and addon.IsQuestieReady() and tooltips.lookupByKey
+    local records = objectID and tooltips and addon.IsQuestieReady() and tooltips.lookupByKey
         and tooltips.lookupByKey["o_" .. objectID]
     if not records then return end
 

@@ -580,7 +580,9 @@ local function RefreshPartyTooltip()
     if not partyTooltip then
         partyTooltip = addon.CreateFrame("GameTooltip", "FieldQuestTooltip", UIParent, "GameTooltipTemplate")
         partyTooltip:SetClampedToScreen(true)
-        if questieTooltips.RegisterNativeQuestTooltip then questieTooltips.RegisterNativeQuestTooltip(partyTooltip) end
+        if questieTooltips and questieTooltips.RegisterNativeQuestTooltip then
+            questieTooltips.RegisterNativeQuestTooltip(partyTooltip)
+        end
     end
     local x = row:GetCenter()
     local onLeft = x and x * row:GetEffectiveScale() < UIParent:GetWidth() * UIParent:GetEffectiveScale() / 2
