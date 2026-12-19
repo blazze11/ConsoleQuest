@@ -121,16 +121,23 @@ local function NativeObjectiveLines(id, formatLine)
     for _, objective in ipairs(native) do
         if not IsObjectiveTable(objective) then
             allReadable = false
-        else
+        elseif (issecretvalue and issecretvalue(objective.text)) or objective.text ~= "" then
+            -- The client leaves empty event slots in otherwise complete lists.
             local kind, finished = objective.type, objective.finished
-            if issecretvalue and issecretvalue(kind) then kind = nil end
+            if issecretvalue and issecretvalue(kind) then kind, allReadable = nil, false end
             if issecretvalue and issecretvalue(finished) then finished = nil end
+            if issecretvalue and (issecretvalue(objective.numRequired) or issecretvalue(objective.numFulfilled)) then
+                allReadable = false
+            elseif type(objective.numRequired) == "number" and objective.numRequired > 0
+                and type(objective.numFulfilled) ~= "number" and not finished then
+                allReadable = false
+            end
             if HasObjectiveText(objective.text, kind) then
                 lines[#lines + 1] = formatLine(objective.text, finished, nil, objective, kind)
             else
                 allReadable = false
             end
-            if type(finished) ~= "boolean" then allReadable = false end
+            if type(kind) ~= "string" or type(finished) ~= "boolean" then allReadable = false end
         end
     end
     return lines, native, allReadable
@@ -221,8 +228,13 @@ local function RestoreMapObjectiveNames(id, lines, rows, textKey)
     return restored
 end
 
+local function JournalObjective(text, completed, _, native)
+    if native then return (completed and colorCodes.completed or "|cfff2e8d5") .. text .. "|r" end
+    return text
+end
+
 local function Objectives(id, quest, fallback)
-    local list = ObjectiveLines(id, quest, ObjectiveText)
+    local list = ObjectiveLines(id, quest, JournalObjective, quest ~= nil or addon.IsQuestInLog(id))
     return #list > 0 and table.concat(list, "\n") or fallback or missingObjectives
 end
 
@@ -246,19 +258,30 @@ end
 
 local function TrackerObjective(text, completed, objective, native, kind)
     if issecretvalue and issecretvalue(completed) then completed = false end
+    local collected, needed
+    if native then
+        collected, needed = PublicObjectiveCount(native.numFulfilled), PublicObjectiveCount(native.numRequired)
+    elseif objective then
+        collected, needed = objective.Collected, objective.Needed
+    end
+    -- Some unfinished actions report 1/1. Only the completion flag earns full credit.
+    local progress = completed and 1 or 0
+    if not completed and needed and needed > 0 and collected and collected < needed then
+        progress = math.max(0, collected / needed)
+    end
     if trackerData.GetObjectiveText and (objective or native) then
         objective = objective or {Description = text, Completed = completed, Type = kind,
-            Collected = PublicObjectiveCount(native.numFulfilled), Needed = PublicObjectiveCount(native.numRequired)}
+            Collected = collected, Needed = needed}
         text = trackerData.GetObjectiveText(objective)
     elseif completed and not objective then
         text = colorCodes.completed .. text .. "|r"
     end
-    return {text = text, completed = not not completed}
+    return {text = text, completed = not not completed, progress = progress}
 end
 
-function addon.GetFieldQuestObjectives(id)
-    local quest = trackerData.GetQuest(id)
-    if not quest then return end
+function addon.GetFieldQuestObjectives(id, quest)
+    quest = quest or trackerData.GetQuest(id)
+    if not quest and not addon.IsQuestInLog(id) then return end
     -- Native progress can advance before Questie refreshes its cached objective rows.
     return ObjectiveLines(id, quest, TrackerObjective, true)
 end

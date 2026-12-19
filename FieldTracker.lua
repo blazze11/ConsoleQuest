@@ -800,15 +800,9 @@ local function IsReadyForTurnIn(id)
     return not (issecretvalue and issecretvalue(ready)) and ready == true
 end
 
-local function GetQuestProgress(quest)
-    if quest:IsComplete() == 1 or quest.isComplete then return 1 end
-    local objectives, count = quest.Objectives or {}, 0
-    for _, objective in ipairs(objectives) do
-        if objective.Completed then count = count + 1
-        elseif objective.Needed and objective.Needed > 0 and objective.Collected then
-            count = count + math.min(1, math.max(0, objective.Collected / objective.Needed))
-        end
-    end
+local function GetQuestProgress(objectives)
+    local count = 0
+    for _, objective in ipairs(objectives) do count = count + objective.progress end
     return #objectives > 0 and count / #objectives or 0
 end
 
@@ -842,7 +836,14 @@ local function BuildQuests(sort)
             if completion ~= -1 then
                 entry.itemID, entry.itemLink, entry.itemTexture, entry.itemCharges = questItems.GetQuestItem(id, ready)
             end
-            if sort == "byComplete" then entry.progress = ready and 1 or GetQuestProgress(quest) end
+            if sort == "byComplete" then
+                entry.progress = ready and 1 or 0
+                if not ready then
+                    local objectives = addon.GetFieldQuestObjectives(id, quest)
+                    entry.progress = GetQuestProgress(objectives)
+                    if not entry.isCollapsed then entry.objectives = objectives end
+                end
+            end
             if sort == "byProximity" and distanceUtils.GetNearestSpawnForQuest then
                 local _, _, _, range = distanceUtils.GetNearestSpawnForQuest(quest)
                 entry.range = range or math.huge
@@ -975,7 +976,9 @@ local function AddWatchedQuestRows(list, sort, combatSection)
         end
         if not group or not group.isCollapsed then
             entry.depth = group and 2 or 1
-            if not entry.isCollapsed then entry.objectives = addon.GetFieldQuestObjectives(entry.id) end
+            if not entry.isCollapsed and not entry.objectives then
+                entry.objectives = addon.GetFieldQuestObjectives(entry.id)
+            end
             list[#list + 1] = entry
         end
     end
