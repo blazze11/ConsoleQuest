@@ -777,11 +777,63 @@ function addon.PreviewMapTooltip(tooltip, key, settings)
     end
 end
 
+-- Ask the client to fetch the same tooltip again. Reusing the rendered
+-- lines would keep Questie's old counts and could append a second XP tag.
+local function WorldTooltipData()
+    local tooltip = GameTooltip
+    if tooltip:IsForbidden() or not tooltip:IsShown() or tooltip.ShownAsMapIcon then return end
+    local data = tooltip:GetPrimaryTooltipData()
+    if not IsPublicTable(data) or IsSecret(data.type) then return end
+    local types = Enum.TooltipDataType
+    if types.Object and data.type == types.Object then return data end
+    if data.type ~= types.Unit then return end
+    local guid = data.guid
+    if IsSecret(guid) or not guid or (type(guid) == "string" and
+        (guid:match("^Creature%-") or guid:match("^Vehicle%-"))) then return data end
+end
+
+local function RegisterWorldTooltipRefresh()
+    if not GameTooltip.RebuildFromTooltipInfo then return end
+    local pending, rebuilding
+    local function Cancel()
+        pending = nil
+    end
+    local function QueueRefresh()
+        if pending or rebuilding then return end
+        local data = WorldTooltipData()
+        if not data then return end
+        local owner = GameTooltip:GetOwner()
+        local function Refresh()
+            if pending ~= Refresh then return end
+            pending = nil
+            if WorldTooltipData() ~= data or GameTooltip:GetOwner() ~= owner then return end
+            rebuilding = true
+            local ok, err = pcall(GameTooltip.RebuildFromTooltipInfo, GameTooltip)
+            rebuilding = nil
+            if not ok then geterrorhandler()(err) end
+        end
+        -- One kill can update several objectives and emit several events.
+        pending = Refresh
+        C_Timer.After(0.1, Refresh)
+    end
+    GameTooltip:HookScript("OnTooltipCleared", Cancel)
+    GameTooltip:HookScript("OnHide", Cancel)
+    local events = addon.CreateFrame("Frame", "WorldTooltipEvents")
+    for _, event in ipairs({"QUEST_WATCH_UPDATE", "UNIT_QUEST_LOG_CHANGED", "QUEST_LOG_UPDATE",
+        "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED"}) do
+        events:RegisterEvent(event)
+    end
+    events:SetScript("OnEvent", QueueRefresh)
+    if Questie.API.RegisterForQuestUpdates then Questie.API.RegisterForQuestUpdates(QueueRefresh) end
+    addon.RefreshNPCTooltip = QueueRefresh
+end
+
 local function RegisterNPCQuestTooltips()
     local unitType = Enum and Enum.TooltipDataType and Enum.TooltipDataType.Unit
     if not (unitType and TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall
         and GameTooltip and GameTooltip.GetPrimaryTooltipData and GameTooltip.GetLeftLine
         and questLib.GetColoredQuestName) then return end
+    RegisterWorldTooltipRefresh()
     local added
     GameTooltip:HookScript("OnTooltipCleared", function() added = nil end)
     TooltipDataProcessor.AddTooltipPostCall(unitType, function(tooltip, data)

@@ -280,6 +280,13 @@ end
 
 local function TooltipCategory(title, preview, choices)
     local keys = {}
+    local function Refresh()
+        if preview == addon.PreviewNPCTooltip then
+            if addon.RefreshNPCTooltip then addon.RefreshNPCTooltip() end
+        elseif addon.RefreshPanTooltipSettings then
+            addon.RefreshPanTooltipSettings()
+        end
+    end
     for _, choice in ipairs(choices) do
         local key = choice[3]
         keys[#keys + 1] = key or choice.key
@@ -288,13 +295,13 @@ local function TooltipCategory(title, preview, choices)
             choice.icon = choice.icon or "note"
             choice[2] = function(settings)
                 settings[key] = not GetSettingValue(key)
-                if addon.RefreshPanTooltipSettings then addon.RefreshPanTooltipSettings() end
+                Refresh()
             end
         end
     end
     local function Reset(settings)
         for _, key in ipairs(keys) do settings[key] = nil end
-        if addon.RefreshPanTooltipSettings then addon.RefreshPanTooltipSettings() end
+        Refresh()
     end
     return {title = title, icon = "note", choices = choices, reset = Reset, preview = preview,
         layout = #choices > 9 and "compact" or nil}
