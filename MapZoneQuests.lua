@@ -1,21 +1,62 @@
 local _, addon = ...
 local zones = QuestieLoader:ImportModule("ZoneDB")
 local db = QuestieLoader:ImportModule("QuestieDB")
+local data = addon.QuestData
 local byMap, builtRevision
 
 local function AddMap(maps, id)
-    if not (issecretvalue and issecretvalue(id)) and type(id) == "number" and id > 0 then maps[id] = true end
-end
-
-local function AddSpawns(maps, spawns)
-    for area, points in pairs(spawns or {}) do
-        if type(points) == "table" and next(points) then AddMap(maps, zones:GetUiMapIdByAreaId(area)) end
+    if not (issecretvalue and issecretvalue(id)) and type(id) == "number" and id > 0 then
+        maps[id] = true
+        return true
     end
 end
 
-local function AddObjectives(maps, objectives)
-    for _, objective in pairs(objectives or {}) do
-        if not objective.Completed then
+local function IsTable(value)
+    return not (issecretvalue and issecretvalue(value)) and type(value) == "table"
+        and not (issecrettable and issecrettable(value))
+end
+
+local function AddSpawns(maps, spawns)
+    if not IsTable(spawns) then return end
+    local found
+    for area, points in pairs(spawns) do
+        if IsTable(points) and next(points) and AddMap(maps, zones:GetUiMapIdByAreaId(area)) then found = true end
+    end
+    return found
+end
+
+local function ReadTable(reader, id, key)
+    if not reader then return end
+    local ok, value = pcall(reader, id, key)
+    if ok and IsTable(value) then return value end
+end
+
+-- Only use entries exposed by the live tracker. Questie can promote an
+-- extra to a normal log row or suppress it until all objectives are mapped.
+local function AddExtraSpawns(maps, objective, extra)
+    if not IsTable(extra) or not objective.isSpecial or extra[4] ~= objective.RealObjectiveIndex then return end
+    local refs = extra[5]
+    if not refs then
+        return not objective.Type and AddSpawns(maps, extra[1])
+    end
+    -- References override direct coordinates. NPC and item sources depend
+    -- on Questie's blacklists and vendor rules. Keep mixed lists intact.
+    if objective.Type ~= "object" or not IsTable(refs) or not IsTable(refs[1])
+        or refs[1][2] ~= objective.Id then return end
+    local candidates = {}
+    for _, ref in pairs(refs) do
+        if not IsTable(ref) or ref[1] ~= "object" or type(ref[2]) ~= "number" then return end
+        if not AddSpawns(candidates, ReadTable(data.Object, ref[2], "spawns")) then return end
+    end
+    for id in pairs(candidates) do maps[id] = true end
+    return true
+end
+
+local function AddObjectives(maps, objectives, questId)
+    if not objectives then return end
+    local extras = questId and next(objectives) and data and ReadTable(data.Quest, questId, "extraObjectives")
+    for index, objective in pairs(objectives) do
+        if not objective.Completed and not (extras and AddExtraSpawns(maps, objective, extras[index])) then
             for _, spawn in pairs(objective.spawnList or {}) do AddSpawns(maps, spawn.Spawns) end
         end
     end
@@ -44,7 +85,7 @@ local function BuildCounts(quests)
                 AddFinishers(maps, quest.Finisher or {})
             else
                 AddObjectives(maps, quest.Objectives)
-                AddObjectives(maps, quest.SpecialObjectives)
+                AddObjectives(maps, quest.SpecialObjectives, id)
             end
             -- For database-unknown quests use the client's quest map. An active quest
             -- can also fall back to its log zone. A log header alone cannot locate a turn-in.

@@ -150,6 +150,19 @@ local function NativeObjectiveLines(id, quest, formatLine)
     return lines, native, allReadable
 end
 
+-- A delivery can lose its starter item without gaining a native log row.
+-- Questie supplies the missing-item signal. Read the corrected item name
+-- ourselves and leave normal item counters and the shared tracker row alone.
+local function MissingSourceItem(id, row)
+    if row.NativeIndex or row.Type ~= "item" or not row.Id or row.Completed ~= false
+        or row.Collected ~= 0 or row.Needed ~= 1 then return end
+    local itemId = ReadAPIResult(questData.Quest, id, "sourceItemId")
+    if itemId ~= row.Id then return end
+    local name = ReadAPIResult(questData.Item, itemId, "name")
+    if not HasObjectiveText(name) then return end
+    return {Description = name .. ": 0/1", Type = "item", Id = itemId, Completed = false, Collected = 0, Needed = 1}
+end
+
 local function ObjectiveLines(id, quest, formatLine, preferNative)
     local list = {}
     local rows = quest and quest.Objectives
@@ -158,6 +171,10 @@ local function ObjectiveLines(id, quest, formatLine, preferNative)
         nativeLines, native, allReadable = NativeObjectiveLines(id, quest, formatLine)
         if allReadable and #nativeLines > 0 and #nativeLines >= #(rows or {}) then
             return nativeLines, native, "text"
+        end
+        if rows and #rows == 1 then
+            local item = MissingSourceItem(id, rows[1])
+            if item then rows = {item} end
         end
     end
     for _, objective in ipairs(rows or {}) do
