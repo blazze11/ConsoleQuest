@@ -288,16 +288,32 @@ local function PanEntries(hover, showParty)
                 elseif objective and PublicNumber(objective.RealObjectiveIndex) and objective.RealObjectiveIndex > 0 then
                     index = objective.RealObjectiveIndex
                 end
-                if index and index > 0 then entry.indices[index] = true else index = nil end
-                -- Extra objectives have no corresponding native counter.
-                if objective and (not remote or showParty) and (not index or index > 64 or remote) then
-                    entry.description = PublicText(objective.Description) or entry.description
+                if index and index <= 0 then index = nil end
+                local description = objective and (not remote or showParty) and PublicText(objective.Description)
+                local slot = index or 0
+                local names
+                -- Special objectives and source items have no native counter.
+                -- Keep their instructions and targets together in pin order.
+                if (index and index > 64) or (not index and description) then
+                    entry.extras = entry.extras or {}
+                    local key = slot .. "\t" .. (description or "")
+                    if not entry.extras[key] then
+                        local extra = {description = description, targets = {}}
+                        entry.extras[key] = extra
+                        entry.extras[#entry.extras + 1] = extra
+                    end
+                    names = entry.extras[key].targets
+                else
+                    if index then entry.indices[index] = true end
+                    if remote then entry.description = description or entry.description end
+                    if target then
+                        names = entry.targets[slot] or {}
+                        entry.targets[slot] = names
+                    end
                 end
                 if target then
                     local npc = data.Type ~= "object" and PublicNumber(data.ObjectiveTargetId)
-                    local slot = index or 0
-                    entry.targets[slot] = entry.targets[slot] or {}
-                    entry.targets[slot][target] = npc or false
+                    names[target] = npc or false
                 end
             end
         end
@@ -379,7 +395,6 @@ local function PanObjectiveText(entry, expanded, useWaypoint)
             if waypoint then return (QUEST_DASH or "- ") .. waypoint end
         end
     end
-    if entry.description and not next(entry.indices) then return entry.description end
     local objectives = log.GetQuestObjectives and log.GetQuestObjectives(id)
     if not IsPublicTable(objectives) then return end
     local lines, seen = {}, {}
@@ -542,7 +557,8 @@ local function ReadPanEntry(entry, expanded, questie, profile, settings, showPar
     local active = addon.IsQuestInLog(id)
     local complete = active and C_QuestLog.IsComplete and C_QuestLog.IsComplete(id)
     entry.complete = entry.turnIn or (not IsSecret(complete) and complete == true)
-    entry.party = (active or entry.remote) and showParty
+    local counters = not entry.extras or next(entry.indices)
+    entry.party = counters and (active or entry.remote) and showParty
         and addon.FieldTracker:GetPartyProgress(id, true)
     -- Keep each creature list beside the matching objective in multi-target quests.
     entry.names = {}
@@ -555,7 +571,14 @@ local function ReadPanEntry(entry, expanded, questie, profile, settings, showPar
         end
         table.sort(targets)
     end
-    if settings.panProgress ~= false and not entry.complete then
+    local showProgress = settings.panProgress ~= false and not entry.complete
+    local extras = {}
+    for _, extra in ipairs(entry.extras or {}) do
+        if expanded and settings.panTargets ~= false then extra.names = PublicText(PanTargetText(extra.targets)) end
+        if not showProgress then extra.description = nil end
+        extras[#extras + 1] = (extra.names or "") .. "\t" .. (extra.description or "")
+    end
+    if counters and showProgress then
         entry.objectives = active and not (entry.party and entry.party.hasPlayerObjectives)
             and PanObjectiveText(entry, expanded, not questie and not expanded)
         if not entry.objectives and not entry.party then entry.objectives = entry.description end
@@ -577,7 +600,7 @@ local function ReadPanEntry(entry, expanded, questie, profile, settings, showPar
     end
     return table.concat({id, entry.giver or "", tostring(entry.offer), tostring(active), tostring(entry.complete),
         table.concat(targets, "\n"), entry.objectives or "", entry.party and entry.party.key or "", table.concat(indices, ","),
-        entry.xp or "", entry.money or ""}, "\t")
+        table.concat(extras, "\n"), entry.xp or "", entry.money or ""}, "\t")
 end
 
 function addon.ShowPanQuestTooltip(hover)
@@ -616,6 +639,13 @@ function addon.ShowPanQuestTooltip(hover)
         if entry.offer and detail and detail.state == "locked" then status = nil end
         if not entry.offer and not status and entries[1].giver and not giver then status = "Active" end
         AddPanTitle(tooltip, title, entry.xp, entry.money, status)
+        for _, extra in ipairs(entry.extras or {}) do
+            if extra.names then tooltip:AddLine(IndentLines(targetInset, extra.names), 0.87, 0.87, 0.87, true) end
+            if extra.description then
+                if expanded then AddPanDescription(tooltip, extra.description)
+                else AddColoredLine(tooltip, extra.description, colors.questTitle) end
+            end
+        end
         if PublicText(entry.targetText) then tooltip:AddLine(IndentLines(targetInset, entry.targetText), 0.87, 0.87, 0.87, true) end
         if entry.complete and not entry.turnIn then
             AddColoredLine(tooltip, (expanded and targetInset or "") .. (QUEST_WATCH_QUEST_READY or "Ready for turn-in"), colors.ready)
