@@ -14,8 +14,14 @@ function addon.GetDungeonTrackerSettings()
     return QuestieControllerDetailsDungeonTracker
 end
 
+-- Questie can be ready even when QuestieDB refused our contract. An incomplete
+-- objective list must never be treated as an empty dungeon and clear a filter.
+local function CanTrackDungeonQuests()
+    return field:IsAvailable() and questLog.GetInfo and addon.IsQuestieReady() and addon.QuestData.IsReady()
+end
+
 function addon.GetDungeonTrackingInfo(dungeon)
-    if not (dungeon and field:IsAvailable() and questLog.GetInfo and addon.IsQuestieReady()) then return end
+    if not dungeon or not CanTrackDungeonQuests() then return end
     local active = trackingSession and (trackingSession.area == dungeon.id
         or (dungeon.parent and trackingSession.area == dungeon.parent.id))
     local eligible, tracked, quests = 0, 0, {}
@@ -81,7 +87,7 @@ local function GetCurrentDungeonObjectives(dungeon, exact)
 end
 
 local function UpdateDungeonTracking()
-    if not field:IsAvailable() or not questLog.GetInfo or not addon.IsQuestieReady() then return end
+    if not CanTrackDungeonQuests() then return end
     local settings = QuestieControllerDetailsSettings
     local autoTrack = type(settings) ~= "table" or settings.trackCurrentDungeonQuests ~= false
     local saved = addon.GetDungeonTrackerSettings()
@@ -144,6 +150,7 @@ function addon.RestoreDungeonTracking()
         return false, "No dungeon filter is active."
     end
     if not addon.IsQuestieReady() then return false, "Questie is still loading." end
+    if not addon.QuestData.IsReady() then return false, "Dungeon quest data is unavailable." end
     local current = addon.GetCurrentDungeon()
     saved.dungeon, saved.instance = nil, nil
     saved.pausedInstance = current and (current.parent or current).id
