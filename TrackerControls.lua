@@ -280,11 +280,14 @@ end
 
 local function TooltipCategory(title, preview, choices)
     local keys = {}
-    local function Refresh()
+    local function Refresh(key)
         if preview == addon.PreviewNPCTooltip then
             if addon.RefreshNPCTooltip then addon.RefreshNPCTooltip() end
-        elseif addon.RefreshPanTooltipSettings then
-            addon.RefreshPanTooltipSettings()
+        else
+            if addon.RefreshPanTooltipSettings then addon.RefreshPanTooltipSettings() end
+            if (not key or key == "mapQuestTags" or key == "mapQuestNotes") and addon.RefreshCursorQuestTooltip then
+                addon.RefreshCursorQuestTooltip()
+            end
         end
     end
     for _, choice in ipairs(choices) do
@@ -295,7 +298,7 @@ local function TooltipCategory(title, preview, choices)
             choice.icon = choice.icon or "note"
             choice[2] = function(settings)
                 settings[key] = not GetSettingValue(key)
-                Refresh()
+                Refresh(key)
             end
         end
     end

@@ -20,8 +20,51 @@ local function RefreshFocusedTooltip()
     tooltip:Show()
 end
 
-local function ProgressChanged()
+-- Shift changes only redraw saved lines. Progress needs the pin's normal
+-- hover handler to collect fresh counts for every quest in the cluster.
+local function CurrentMapIcon()
+    local tooltip = GameTooltip
+    if not (WorldMapFrame and WorldMapFrame:IsShown() and CanRefreshFocusedTooltip()
+        and tooltip and not tooltip:IsForbidden() and tooltip:IsShown() and tooltip.ShownAsMapIcon) then return end
+    local pin = tooltip._owner
+    if pin and pin == tooltip:GetOwner() and pin.miniMapIcon == false and pin.data
+        and pin.data == tooltip._showData and not pin.hidden and not pin:IsForbidden() and pin:IsVisible()
+        and pin.GetScript and ((ConsolePort and ConsolePort.IsCursorNode and ConsolePort:IsCursorNode(pin))
+            or pin:IsMouseOver()) then return pin end
+end
+
+local pending
+function addon.RefreshCursorQuestTooltip(id)
+    local pin = CurrentMapIcon()
+    if not pin then return end
+    local tooltip, data = GameTooltip, pin.data
+    local quests = tooltip.questOrder
+    if type(quests) ~= "table" or (not data.QuestData and not next(quests)) then return end
+    if id and id ~= data.Id and not quests[id] then return end
+    if pending == quests then return end
+    local questID = data.Id
+    pending = quests
+    C_Timer.After(0.1, function()
+        if pending ~= quests then return end
+        pending = nil
+        if CurrentMapIcon() ~= pin or pin.data ~= data or data.Id ~= questID
+            or tooltip.questOrder ~= quests then return end
+        local enter = pin:GetScript("OnEnter")
+        if not enter then return end
+        local anchor = tooltip:GetAnchorType()
+        enter(pin)
+        if anchor and CurrentMapIcon() == pin and tooltip:GetAnchorType() ~= anchor then
+            tooltip:SetAnchorType(anchor)
+            tooltip:Show()
+        end
+    end)
+end
+
+local function ProgressChanged(id)
     if addon.RefreshPanQuestProgress then addon.RefreshPanQuestProgress() end
+    if not (issecretvalue and issecretvalue(id)) and type(id) == "number" then
+        addon.RefreshCursorQuestTooltip(id)
+    end
 end
 
 local listener = addon.CreateFrame("Frame", "MapTooltipEvents")
@@ -36,6 +79,9 @@ end
 listener:SetScript("OnEvent", function(_, event, key)
     if event ~= "MODIFIER_STATE_CHANGED" then
         ProgressChanged()
+        if event == "UNIT_QUEST_LOG_CHANGED" or event == "GROUP_ROSTER_UPDATE" or event == "GROUP_LEFT" then
+            addon.RefreshCursorQuestTooltip()
+        end
     elseif (key == "LSHIFT" or key == "RSHIFT") and CanRefreshFocusedTooltip() then
         -- Let the client and Questie's mouse-hover handler process the event first.
         C_Timer.After(0, RefreshFocusedTooltip)
