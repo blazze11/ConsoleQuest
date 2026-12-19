@@ -820,8 +820,9 @@ local function QuestZone(quest)
 end
 
 local function IsReadyForTurnIn(id)
-    local ready = questLog.ReadyForTurnIn and questLog.ReadyForTurnIn(id)
-    return not (issecretvalue and issecretvalue(ready)) and ready == true
+    if not questLog.ReadyForTurnIn then return false end
+    local ok, ready = pcall(questLog.ReadyForTurnIn, id)
+    return ok and not (issecretvalue and issecretvalue(ready)) and ready == true
 end
 
 local function GetQuestProgress(objectives)
@@ -845,8 +846,8 @@ local function BuildQuests(sort)
     for id, quest in pairs(quests) do
         if field:IsWatched(id) then
             local label = labels[id]
-            local completion = quest:IsComplete()
-            local ready = completion ~= -1 and (completion == 1 or quest.isComplete or IsReadyForTurnIn(id))
+            local completion = addon.UpdateQuestLogLabelState(label)
+            local ready = completion == 1
             if not ready then expandedCompletedQuests[id] = nil end
             local timed = timedQuests and timedQuests[id] or (not timedQuests and quest.trackTimedQuest)
             local autoCollapsible = autoCollapse and ready and not timed

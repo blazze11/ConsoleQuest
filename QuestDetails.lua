@@ -117,7 +117,7 @@ local function IsObjectiveTable(value)
         and not (issecrettable and issecrettable(value))
 end
 
-local function NativeObjectiveLines(id, formatLine)
+local function NativeObjectiveLines(id, quest, formatLine)
     local native = ReadAPIResult(questLog.GetQuestObjectives, id)
     if not IsObjectiveTable(native) then return {} end
     local lines, allReadable = {}, true
@@ -129,9 +129,10 @@ local function NativeObjectiveLines(id, formatLine)
             local kind, finished = objective.type, objective.finished
             if issecretvalue and issecretvalue(kind) then kind, allReadable = nil, false end
             if issecretvalue and issecretvalue(finished) then finished = nil end
-            -- An event can stay unfinished after WoW confirms the entire quest.
-            if kind == "event" and finished == false and ReadAPIResult(questLog.IsComplete, id) == true then
-                finished = true
+            -- Only a native confirmation can finish an event ahead of its own flag.
+            if kind == "event" and finished == false then
+                local _, confirmed = addon.GetQuestLogState(id, quest)
+                if confirmed then finished = true end
             end
             if issecretvalue and (issecretvalue(objective.numRequired) or issecretvalue(objective.numFulfilled)) then
                 allReadable = false
@@ -154,7 +155,7 @@ local function ObjectiveLines(id, quest, formatLine, preferNative)
     local rows = quest and quest.Objectives
     local nativeLines, native, allReadable
     if preferNative then
-        nativeLines, native, allReadable = NativeObjectiveLines(id, formatLine)
+        nativeLines, native, allReadable = NativeObjectiveLines(id, quest, formatLine)
         if allReadable and #nativeLines > 0 and #nativeLines >= #(rows or {}) then
             return nativeLines, native, "text"
         end
@@ -167,7 +168,7 @@ local function ObjectiveLines(id, quest, formatLine, preferNative)
     end
     if #list > 0 then return list, rows, "Description" end
 
-    if not preferNative then nativeLines, native = NativeObjectiveLines(id, formatLine) end
+    if not preferNative then nativeLines, native = NativeObjectiveLines(id, quest, formatLine) end
     if #nativeLines > 0 then return nativeLines, native, "text" end
 
     local stored = ReadAPIResult(questData.Quest, id, "objectivesText")
@@ -1772,11 +1773,11 @@ local function AddQuestLogRows(addRow)
         end
         local tracked = addon.IsControllerQuestTracked(quest.Id)
         local status = tracked and colorCodes.active .. "Shown|r" or colorCodes.muted .. "Hidden|r"
-        local complete = quest:IsComplete()
+        local complete = addon.UpdateQuestLogLabelState(quest)
         local state = "active"
         if complete == -1 then
             state = "locked"
-        elseif complete == 1 or quest.isComplete or ReadAPIResult(questLog.ReadyForTurnIn, quest.Id) == true then
+        elseif complete == 1 then
             state = "ready"
             ready = ready + 1
         end

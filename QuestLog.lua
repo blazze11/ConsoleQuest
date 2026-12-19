@@ -78,7 +78,7 @@ local function ReadQuestIDs(labels, levelUp)
     return ids
 end
 
--- Keep Questie's live completion and enrichment for formatting, without
+-- Keep Questie's live enrichment for formatting, without
 -- writing to its records or changing which quests appear in either list.
 function addon.ReadQuestLogLabels(quests, levelUp)
     local labels = {}
@@ -88,6 +88,7 @@ function addon.ReadQuestLogLabels(quests, levelUp)
     end
     for id, quest in pairs(quests) do
         local label = labels[id] or {}
+        label.Id = id
         label.source = quest
         label.name = label.name or ReadTitle(quest.name) or ("Quest #" .. id)
         label.level = label.level or ReadLevel(quest.level, levelUp) or 0
@@ -95,6 +96,49 @@ function addon.ReadQuestLogLabels(quests, levelUp)
         labels[id] = setmetatable(label, {__index = quest})
     end
     return labels
+end
+
+local function ReadFlag(api, id)
+    if not api then return end
+    local ok, value = pcall(api, id)
+    if ok and not IsSecret(value) and type(value) == "boolean" then return value end
+end
+
+-- WoW can confirm failure or readiness before Questie refreshes the row.
+-- False completion flags alone are inconclusive for deliveries, source items,
+-- finished objectives and the first log update after a loading screen.
+-- The second result is true only when WoW confirms a successful outcome.
+function addon.GetQuestLogState(id, quest)
+    if not IsQuestID(id) then return 0 end
+    local failed = ReadFlag(log.IsFailed, id)
+    if failed then return -1 end
+    local complete = ReadFlag(log.IsComplete, id)
+    local ready = complete or ReadFlag(log.ReadyForTurnIn, id)
+    if failed == false and ready then return 1, true end
+
+    local state = quest and quest.IsComplete and quest:IsComplete()
+    if IsSecret(state) then state = nil end
+    if state == -1 then
+        -- A reaccepted quest may still have the old failure in Questie.
+        if failed == false and complete == false and ready == false
+            and (not HaveQuestData or ReadFlag(HaveQuestData, id)) then return 0 end
+        return -1
+    end
+    if ready then return 1, true end
+    if state == 1 or (quest and not IsSecret(quest.isComplete) and quest.isComplete) then return 1 end
+    return 0
+end
+
+local function LabelCompletion(label)
+    return label.completionState
+end
+
+-- Resolve once per displayed row. Questie's formatter reads both the numeric
+-- method and the extra completion flag, so shadow both on our label only.
+function addon.UpdateQuestLogLabelState(label)
+    local state = addon.GetQuestLogState(label.Id, label.source)
+    label.IsComplete, label.completionState, label.isComplete = LabelCompletion, state, state == 1
+    return state
 end
 
 -- Nil means unavailable. Only a successful empty read can retire saved state.
