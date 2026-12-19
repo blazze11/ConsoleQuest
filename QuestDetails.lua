@@ -82,11 +82,9 @@ function addon.GetFollowUps(questId)
 end
 
 local function ZoneName(id, quest)
-    if quest then
-        local header = addon.GetCachedTrackerZone and addon.GetCachedTrackerZone(id) or quest.zoneName
-        if not (issecretvalue and issecretvalue(header)) and type(header) == "string" and header ~= "" then
-            return header
-        end
+    local header = addon.GetCachedTrackerZone and addon.GetCachedTrackerZone(id) or (quest and quest.zoneName)
+    if not (issecretvalue and issecretvalue(header)) and type(header) == "string" and header ~= "" then
+        return header
     end
     local zone = (quest and quest.zoneOrSort) or ReadAPIResult(questData.Quest, id, "zoneOrSort")
     local areaName = addon.GetQuestAreaName(zone)
@@ -1769,9 +1767,9 @@ end
 
 local function AddQuestLogRows(addRow)
     local quests = {}
-    local snapshot, _, labels = addon.GetTrackerQuestSnapshot(true)
-    for id in pairs(snapshot) do
-        quests[#quests + 1] = labels[id]
+    local _, _, labels = addon.GetTrackerQuestSnapshot(true)
+    for _, label in pairs(labels) do
+        quests[#quests + 1] = label
     end
     table.sort(quests, function(firstQuest, secondQuest)
         local firstZone, secondZone = firstQuest.zoneName or "Other quests", secondQuest.zoneName or "Other quests"

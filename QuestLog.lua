@@ -47,7 +47,7 @@ end
 -- Only the tracker and journal need the optional display fields.
 local function ReadQuestIDs(labels, levelUp)
     local ids, count, index = {}, 0, 1
-    local header
+    local header, duplicate
     while true do
         local row = log.GetInfo(index)
         if IsSecret(row) then return end
@@ -57,7 +57,7 @@ local function ReadQuestIDs(labels, levelUp)
             if labels then header = ReadTitle(row.title) end
         else
             local id = row.questID
-            if not IsQuestID(id) then return end
+            if not IsQuestID(id) or id % 1 ~= 0 then return end
             if not ids[id] then
                 ids[id] = true
                 count = count + 1
@@ -66,34 +66,49 @@ local function ReadQuestIDs(labels, levelUp)
                 end
             elseif labels then
                 -- A repeated ID during a log rebuild has no unambiguous heading.
+                duplicate = true
                 labels[id] = nil
             end
         end
         index = index + 1
     end
     if log.GetNumQuestLogEntries then
-        local _, total = log.GetNumQuestLogEntries()
+        local visible, total = log.GetNumQuestLogEntries()
         if IsSecret(total) or (type(total) == "number" and count < total) then return end
+        if labels then
+            return ids, not duplicate and count == total and not IsSecret(visible)
+                and type(visible) == "number" and visible >= 0 and visible < index
+        end
     end
     return ids
 end
 
--- Keep Questie's live enrichment for formatting, without
--- writing to its records or changing which quests appear in either list.
+local function ReadStoredField(id, field)
+    local read = addon.QuestData and addon.QuestData.Quest
+    if not read then return end
+    local ok, value = pcall(read, id, field)
+    if ok then return value end
+end
+
+-- Only an unambiguous, complete log can replace Questie's membership.
+-- Keep enrichment optional so new quests can appear before Questie catches up.
 function addon.ReadQuestLogLabels(quests, levelUp)
-    local labels = {}
+    local native, labels, members = {}, {}, quests
     if log.GetInfo then
-        local ok, ids = pcall(ReadQuestIDs, labels, levelUp)
-        if not ok or not ids then labels = {} end
+        local ok, ids, complete = pcall(ReadQuestIDs, native, levelUp)
+        if not ok or not ids then native = {}
+        elseif complete then members = ids end
     end
-    for id, quest in pairs(quests) do
-        local label = labels[id] or {}
+    for id in pairs(members) do
+        local quest, label = quests[id], native[id] or {}
         label.Id = id
         label.source = quest
-        label.name = label.name or ReadTitle(quest.name) or ("Quest #" .. id)
-        label.level = label.level or ReadLevel(quest.level, levelUp) or 0
-        label.zoneName = label.header or ReadTitle(quest.zoneName) or "Other quests"
-        labels[id] = setmetatable(label, {__index = quest})
+        label.name = label.name or ReadTitle(quest and quest.name)
+            or ReadTitle(ReadStoredField(id, "name")) or ("Quest #" .. id)
+        label.level = label.level or ReadLevel(quest and quest.level, levelUp)
+            or ReadLevel(ReadStoredField(id, "questLevel"), levelUp) or 0
+        label.zoneName = label.header or ReadTitle(quest and quest.zoneName) or "Other quests"
+        labels[id] = quest and setmetatable(label, {__index = quest}) or label
     end
     return labels
 end

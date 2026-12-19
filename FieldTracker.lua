@@ -7,7 +7,7 @@ local questLog = C_QuestLog
 local field = {}
 addon.FieldTracker = field
 local questSnapshot, snapshotRevision = nil, 0
-local questLabels, levelUp
+local questLabels, questSources, levelUp
 local cachedQuestStates, trackedChains, trackedAttunements
 local collapsed = {["field:chains"] = true, ["field:attunements"] = true}
 local expandedCompletedQuests = {}
@@ -21,31 +21,36 @@ local selectedRowKey, isDragging, refreshQueued, runText, lastRender
 local combatScroll
 local appearanceOutline
 
+-- Questie updates its table in place. Its IDs can legitimately differ from
+-- the accepted list, so compare against the original sources, not the labels.
+local function SourcesChanged()
+    for id, quest in pairs(questSnapshot) do
+        if questSources[id] ~= quest then return true end
+    end
+    for id in pairs(questSources) do
+        if not questSnapshot[id] then return true end
+    end
+end
+
 function addon.GetTrackerQuestSnapshot(withLabels)
     if not questSnapshot then
-        questSnapshot = trackerData.Refresh()
+        -- Questie also reads the log and can encounter restricted rows.
+        local ok, snapshot = pcall(trackerData.Refresh)
+        questSnapshot = ok and type(snapshot) == "table" and snapshot or questSources or {}
         questLabels = nil
         snapshotRevision = snapshotRevision + 1
     end
-    if withLabels then
-        -- Questie can insert or replace a row in the same table between events.
-        if questLabels then
-            for id, quest in pairs(questSnapshot) do
-                local label = questLabels[id]
-                if not label or label.source ~= quest then
-                    questLabels = nil
-                    break
-                end
-            end
-        end
-        questLabels = questLabels or addon.ReadQuestLogLabels(questSnapshot, levelUp)
+    if withLabels and (not questLabels or SourcesChanged()) then
+        questSources = {}
+        for id, quest in pairs(questSnapshot) do questSources[id] = quest end
+        questLabels = addon.ReadQuestLogLabels(questSnapshot, levelUp)
     end
     return questSnapshot, snapshotRevision, questLabels
 end
 
 function addon.GetCachedTrackerZone(id)
     local label = questSnapshot and questLabels and questLabels[id]
-    if label and label.source and label.source == questSnapshot[id] then return label.header end
+    if label and label.source == questSnapshot[id] then return label.header end
 end
 
 function field:InvalidateChains()
@@ -873,14 +878,14 @@ local function BuildQuests(sort)
     local watched = {}
     local autoCollapse = QuestieControllerDetailsSettings.autoCollapseCompletedQuests ~= false
     local timedQuests = ReadQuestTimers()
-    local quests, _, labels = addon.GetTrackerQuestSnapshot(true)
-    for id, quest in pairs(quests) do
+    local _, _, labels = addon.GetTrackerQuestSnapshot(true)
+    for id, label in pairs(labels) do
         if field:IsWatched(id) then
-            local label = labels[id]
+            local quest = label.source
             local completion = addon.UpdateQuestLogLabelState(label)
             local ready = completion == 1
             if not ready then expandedCompletedQuests[id] = nil end
-            local timed = timedQuests and timedQuests[id] or (not timedQuests and quest.trackTimedQuest)
+            local timed = timedQuests and timedQuests[id] or (not timedQuests and quest and quest.trackTimedQuest)
             local autoCollapsible = autoCollapse and ready and not timed
             local entry = {
                 id = id, key = id, name = label.name,
@@ -898,14 +903,17 @@ local function BuildQuests(sort)
             if sort == "byComplete" then
                 entry.progress = ready and 1 or 0
                 if not ready then
-                    local objectives = addon.GetFieldQuestObjectives(id, quest)
+                    local objectives = addon.GetFieldQuestObjectives(id, quest) or {}
                     entry.progress = GetQuestProgress(objectives)
                     if not entry.isCollapsed then entry.objectives = objectives end
                 end
             end
             if sort == "byProximity" and distanceUtils.GetNearestSpawnForQuest then
-                local _, _, _, range = distanceUtils.GetNearestSpawnForQuest(quest)
-                entry.range = range or math.huge
+                entry.range = math.huge
+                if quest then
+                    local _, _, _, range = distanceUtils.GetNearestSpawnForQuest(quest)
+                    entry.range = range or math.huge
+                end
             end
             watched[#watched + 1] = entry
         end
@@ -1849,18 +1857,23 @@ local function RecheckAcceptedQuests()
     if field:IsAvailable() and addon.IsQuestieReady() then
         -- QUEST_ACCEPTED can arrive before the client exposes the new quest log row.
         questSnapshot = nil
-        snapshot = addon.GetTrackerQuestSnapshot()
+        local _, _, labels = addon.GetTrackerQuestSnapshot(true)
+        snapshot = labels
     end
-    local questAppeared
-    for id, attempts in pairs(pendingAcceptedQuests) do
-        if snapshot and snapshot[id] then
-            pendingAcceptedQuests[id] = nil
-            questAppeared = true
-        else
-            pendingAcceptedQuests[id] = attempts > 1 and attempts - 1 or nil
+    local changed
+    for id, pending in pairs(pendingAcceptedQuests) do
+        local label, previous = snapshot and snapshot[id], pending.label
+        -- Show native rows promptly, but keep the bounded retry alive for
+        -- Questie's late record, which enables actions such as focus.
+        if label and (not previous or label.source or label.name ~= previous.name
+            or label.level ~= previous.level or label.zoneName ~= previous.zoneName) then
+            changed = true
+            pending.label = label
         end
+        pending.remaining = pending.remaining - 1
+        if (label and label.source) or pending.remaining == 0 then pendingAcceptedQuests[id] = nil end
     end
-    if questAppeared then
+    if changed then
         if addon.QueueDungeonTracking then addon.QueueDungeonTracking() end
         field:QueueRefresh()
     end
@@ -1902,7 +1915,7 @@ events:SetScript("OnEvent", function(_, event, name)
         if event == "PLAYER_LEVEL_UP" then
             levelUp = name
         elseif event == "QUEST_ACCEPTED" and field:IsAvailable() then
-            pendingAcceptedQuests[name] = acceptanceCheckAttempts
+            pendingAcceptedQuests[name] = {remaining = acceptanceCheckAttempts}
             if not acceptanceCheckQueued then
                 acceptanceCheckQueued = true
                 C_Timer.After(acceptanceCheckInterval, RecheckAcceptedQuests)
