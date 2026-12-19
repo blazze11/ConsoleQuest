@@ -5,7 +5,6 @@ local questLog = C_QuestLog
 local getPlate = C_NamePlate and C_NamePlate.GetNamePlateForUnit
 if not (Questie.IsForever and getPlate and questLog) then return end
 
-local tooltips = QuestieLoader:ImportModule("QuestieTooltips")
 local questData = addon.QuestData
 
 local textSettings = {}
@@ -75,14 +74,97 @@ local function IsPublicTable(value)
     return type(value) == "table" and not (issecrettable and issecrettable(value))
 end
 
-local function GetProgress(id, objective)
-    local objectives = ReadValue(questLog.GetQuestObjectives, id)
-    local row = IsPublicTable(objectives) and PublicValue(objectives[objective.Index])
-    if not IsPublicTable(row) then return end
-    local rowType = PublicValue(row.type)
-    if rowType and objective.Type and rowType ~= objective.Type then return end
+-- Only index objectives belonging to the player's current log. QuestieDB
+-- groups them by type, so a database position is not a native row index.
+local indexedIDs, objects
+local logChanged = true
 
+local function IndexGroup(index, id, kind, group)
+    if not IsPublicTable(group) then return end
+    local item = kind == "item"
+    local names
+    if #group > 1 then
+        local reader = item and questData.Item or questData.Object
+        names = {}
+        for i, entry in ipairs(group) do
+            names[i] = PublicText(entry[2]) or PublicText(ReadValue(reader, entry[1], "name"))
+        end
+    end
+    for i, entry in ipairs(group) do
+        local sources
+        if item then
+            sources = ReadValue(questData.Item, entry[1], "objectDrops")
+        else
+            sources = {entry[1]}
+        end
+        for _, objectID in ipairs(sources or {}) do
+            local records = index[objectID] or {}
+            index[objectID] = records
+            records[#records + 1] = {questId = id, kind = kind, names = names, position = i}
+        end
+    end
+end
+
+local function SameQuests(ids)
+    if not indexedIDs then return false end
+    for id in pairs(ids) do if not indexedIDs[id] then return false end end
+    for id in pairs(indexedIDs) do if not ids[id] then return false end end
+    return true
+end
+
+local function ObjectRecords(objectID)
+    if not objectID or not questData.IsReady() then return end
+    if logChanged then
+        local ids = addon.GetJournalQuestLogIDs()
+        if not ids then return end
+        if not SameQuests(ids) then
+            local index = {}
+            for id in pairs(ids) do
+                local groups = ReadValue(questData.Quest, id, "objectives")
+                if IsPublicTable(groups) then
+                    IndexGroup(index, id, "object", groups[2])
+                    IndexGroup(index, id, "item", groups[3])
+                end
+            end
+            objects, indexedIDs = index, ids
+        end
+        logChanged = false
+    end
+    return objects[objectID]
+end
+
+-- Multiple objectives of one type need a unique localized text match.
+local function MatchesText(record, text)
+    if not PublicText(text) then return false end
+    if not record.names then return true end
+    local name = record.names[record.position]
+    if not name or not text:find(name, 1, true) then return false end
+    for i, other in pairs(record.names) do
+        if i ~= record.position and text:find(other, 1, true) then return false end
+    end
+    return true
+end
+
+local function FindObjective(record)
+    local rows = ReadValue(questLog.GetQuestObjectives, record.questId)
+    if not IsPublicTable(rows) then return end
+    local match
+    for _, row in ipairs(rows) do
+        if IsSecret(row) or not IsPublicTable(row) then return end
+        if IsSecret(row.type) or IsSecret(row.text) then return end
+        if row.type == record.kind and MatchesText(record, row.text) then
+            if match then return end
+            match = row
+        end
+    end
+    return match
+end
+
+local function GetProgress(record)
+    local row = FindObjective(record)
+    if not row then return end
     local finished = PublicValue(row.finished)
+    if type(finished) ~= "boolean" then return end
     local count, total = PublicValue(row.numFulfilled), PublicValue(row.numRequired)
     local hasCount = type(count) == "number" and type(total) == "number" and count >= 0 and total > 0
     -- Match Questie's correction for Forever objectives that report 1/1 before they are finished.
@@ -92,32 +174,26 @@ local function GetProgress(id, objective)
 end
 
 local function MatchObjective(objectID)
-    local records = objectID and tooltips and addon.IsQuestieReady() and tooltips.lookupByKey
-        and tooltips.lookupByKey["o_" .. objectID]
+    local records = ObjectRecords(objectID)
     if not records then return end
 
-    local known, matched, title, matchedRecord, count, total
-    for _, record in pairs(records) do
-        local objective, id = record.objective, record.questId
-        -- Questie also registers quest givers and synthetic objectives under object keys.
-        if objective and not (objective.isSpecial or objective.IsSourceItem or objective.IsRequiredSourceItem)
-            and type(objective.Index) == "number" and objective.Index > 0 and objective.Index < 64 then
-            known = true
-            if ReadValue(questLog.IsOnQuest, id) == true
-                and ReadValue(questLog.IsFailed, id) ~= true and ReadValue(questLog.ReadyForTurnIn, id) ~= true then
-                local finished, fulfilled, required = GetProgress(id, objective)
-                if finished ~= true then
-                    if matched then return true, true end
-                    matched = true
-                    if finished == false then
-                        title = PublicText(ReadValue(questLog.GetTitleForQuestID, id))
-                        matchedRecord, count, total = record, fulfilled, required
-                    end
+    local matched, title, matchedRecord, count, total
+    for _, record in ipairs(records) do
+        local id = record.questId
+        if addon.IsQuestInLog(id) and ReadValue(questLog.IsFailed, id) ~= true
+            and ReadValue(questLog.ReadyForTurnIn, id) ~= true and ReadValue(questLog.IsComplete, id) ~= true then
+            local finished, fulfilled, required = GetProgress(record)
+            if finished ~= true then
+                if matched then return true, true end
+                matched = true
+                if finished == false then
+                    title = PublicText(ReadValue(questLog.GetTitleForQuestID, id))
+                    matchedRecord, count, total = record, fulfilled, required
                 end
             end
         end
     end
-    return known, matched, title, matchedRecord, count, total
+    return true, matched, title, matchedRecord, count, total
 end
 
 local driver = addon.CreateFrame("Frame", "QuestObjectNameplateDriver")
@@ -450,8 +526,8 @@ local function CheckPickup(now)
         return
     end
     local record = interaction.record
-    if record and interaction.count and ReadValue(questLog.IsOnQuest, record.questId) == true then
-        local _, count = GetProgress(record.questId, record.objective)
+    if record and interaction.count and addon.IsQuestInLog(record.questId) then
+        local _, count = GetProgress(record)
         if count and count > interaction.count then
             if shownGUID == interaction.guid then
                 local cast = interaction.cast
@@ -790,13 +866,15 @@ driver:SetScript("OnEvent", function(_, event, token, newTarget, arg3, arg4, arg
         if PublicValue(token) ~= "player" or not (anchor or activeCast) then return end
         OnPlayerCast(event, newTarget, arg3, arg4, arg5)
         elapsed = interval
-    elseif event == "QUEST_LOG_UPDATE" then
+    elseif event == "QUEST_LOG_UPDATE" or event == "QUEST_ACCEPTED" or event == "QUEST_REMOVED" then
+        logChanged = true
         elapsed = interval
     elseif event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_REGEN_DISABLED" then
         pendingGUID = nil
         elapsed = interval
     end
     if event == "PLAYER_ENTERING_WORLD" then
+        logChanged, indexedIDs, objects = true, nil, nil
         removedPlate, removedToken, activeCast, interaction = nil, nil, nil, nil
         HideLabel(false)
     elseif event == "NAME_PLATE_UNIT_REMOVED" and anchorToken and PublicValue(token) == anchorToken then
@@ -807,7 +885,8 @@ driver:SetScript("OnEvent", function(_, event, token, newTarget, arg3, arg4, arg
     addon.RefreshQuestObjectNameplate()
 end)
 for _, event in ipairs({"PLAYER_ENTERING_WORLD", "PLAYER_SOFT_INTERACT_CHANGED", "PLAYER_SOFT_TARGET_INTERACTION", "NAME_PLATE_UNIT_ADDED",
-    "NAME_PLATE_UNIT_REMOVED", "QUEST_LOG_UPDATE", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "CVAR_UPDATE"}) do
+    "NAME_PLATE_UNIT_REMOVED", "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_REMOVED",
+    "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "CVAR_UPDATE"}) do
     driver:RegisterEvent(event)
 end
 driver:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player")
