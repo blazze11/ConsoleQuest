@@ -305,7 +305,10 @@ local function PanEntries(hover, showParty)
                     names = entry.extras[key].targets
                 else
                     if index then entry.indices[index] = true end
-                    if remote then entry.description = description or entry.description end
+                    if remote and description then
+                        entry.remoteText = entry.remoteText or {}
+                        entry.remoteText[slot] = entry.remoteText[slot] or description
+                    end
                     if target then
                         names = entry.targets[slot] or {}
                         entry.targets[slot] = names
@@ -398,22 +401,26 @@ local function PanObjectiveText(entry, expanded, useWaypoint, objectives)
     if not objectives then return end
     local lines, seen = {}, {}
     for index, row in ipairs(objectives) do
+        local names = entry.names[index]
+        local text = IsPublicTable(row) and PublicText(row.text)
+        local key = text and ((names or "") .. "\t" .. text)
         if (not next(entry.indices) or entry.indices[index]) and not (entry.party and entry.party.playerIndices[index])
-            and IsPublicTable(row)
-            and PublicText(row.text) and not seen[row.text] and not IsSecret(row.finished)
+            and key and not IsSecret(row.finished)
             and (row.finished == false or (expanded and row.finished == true)) then
-            local done, total = PublicNumber(row.numFulfilled), PublicNumber(row.numRequired)
-            local color = row.finished and colorCodes.completed or "|cffeeeeee"
-            if done and total and total > 0 and addon.IsQuestieReady() then
-                -- The color helper normalizes its input in place. Never pass a live log row.
-                color = questLib:GetRGBForObjective({Collected = done, Needed = total})
+            entry.covered[index] = "native"
+            if not seen[key] then
+                local done, total = PublicNumber(row.numFulfilled), PublicNumber(row.numRequired)
+                local color = row.finished and colorCodes.completed or "|cffeeeeee"
+                if done and total and total > 0 and addon.IsQuestieReady() then
+                    -- The color helper normalizes its input in place. Never pass a live log row.
+                    color = questLib:GetRGBForObjective({Collected = done, Needed = total})
+                end
+                if names then lines[#lines + 1] = "|cffdddddd" .. IndentLines(targetInset, names) .. "|r" end
+                local line = expanded and IndentLines(names and progressInset or targetInset, text)
+                    or (QUEST_DASH or "- ") .. text
+                lines[#lines + 1] = color .. line .. "|r"
+                seen[key] = true
             end
-            local names = entry.names[index]
-            if names then lines[#lines + 1] = "|cffdddddd" .. IndentLines(targetInset, names) .. "|r" end
-            local text = expanded and IndentLines(names and progressInset or targetInset, row.text)
-                or (QUEST_DASH or "- ") .. row.text
-            lines[#lines + 1] = color .. text .. "|r"
-            seen[row.text] = true
         end
     end
     if #lines > 0 then return table.concat(lines, "\n") end
@@ -430,7 +437,7 @@ local function AddPanPartyRows(tooltip, entry, expanded)
                 AddColoredLine(tooltip, addon.FieldTracker:PartyOverflowText(progress, i), colors.secondary)
                 break
             end
-            local names = entry.names[group.index]
+            local names = entry.covered[group.index] ~= "native" and entry.names[group.index]
             if names then tooltip:AddLine(IndentLines(targetInset, names), 0.87, 0.87, 0.87, true) end
             local prefix = expanded and (names and progressInset or targetInset) or ""
             if group.title then AddColoredLine(tooltip, prefix .. group.title, colors.questTitle) end
@@ -564,7 +571,10 @@ local function ReadPanEntry(entry, expanded, questie, profile, settings, showPar
     entry.party = counters and (active or entry.remote) and showParty
         and addon.FieldTracker:GetPartyProgress(id, true, rows)
     -- Keep each creature list beside the matching objective in multi-target quests.
-    entry.names = {}
+    entry.names, entry.covered = {}, {}
+    for _, group in ipairs(entry.party or {}) do
+        if group.index then entry.covered[group.index] = "party" end
+    end
     local targets = {}
     if expanded and settings.panTargets ~= false then
         for index, values in pairs(entry.targets) do
@@ -583,22 +593,25 @@ local function ReadPanEntry(entry, expanded, questie, profile, settings, showPar
     if counters and showProgress then
         local useWaypoint = not questie and not expanded and not (entry.party and entry.party.hasPlayerObjectives)
         entry.objectives = active and PanObjectiveText(entry, expanded, useWaypoint, rows)
-        if not entry.objectives and not entry.party then entry.objectives = entry.description end
     end
     if expanded and profile then
         entry.xp, entry.money = PanRewards(id, settings)
     end
-    entry.targetText = entry.names[0]
-    if expanded and not entry.party and (not entry.objectives or entry.objectives == entry.description) then
-        local all = {}
-        for _, names in pairs(entry.names) do all[#all + 1] = names end
-        table.sort(all)
-        entry.targetText = table.concat(all, "\n")
-    end
     local indices = {}
-    if entry.party then
-        for index in pairs(entry.indices) do indices[#indices + 1] = index end
-        table.sort(indices)
+    for index in pairs(entry.indices) do indices[#indices + 1] = index end
+    table.sort(indices)
+    entry.targetText = entry.names[0]
+    -- A teammate's tooltip may cover just one of several nearby objectives.
+    for _, index in ipairs(indices) do
+        if not entry.covered[index] then
+            local names = entry.names[index]
+            local description = showProgress and entry.remoteText and entry.remoteText[index]
+            if names or description then
+                entry.extras = entry.extras or {}
+                entry.extras[#entry.extras + 1] = {names = names, description = description}
+                extras[#extras + 1] = (names or "") .. "\t" .. (description or "")
+            end
+        end
     end
     return table.concat({id, entry.giver or "", tostring(entry.offer), tostring(active), tostring(entry.complete),
         table.concat(targets, "\n"), entry.objectives or "", entry.party and entry.party.key or "", table.concat(indices, ","),
@@ -651,8 +664,6 @@ function addon.ShowPanQuestTooltip(hover)
         if PublicText(entry.targetText) then tooltip:AddLine(IndentLines(targetInset, entry.targetText), 0.87, 0.87, 0.87, true) end
         if entry.complete and not entry.turnIn then
             AddColoredLine(tooltip, (expanded and targetInset or "") .. (QUEST_WATCH_QUEST_READY or "Ready for turn-in"), colors.ready)
-        elseif expanded and entry.objectives and entry.objectives == entry.description then
-            AddPanDescription(tooltip, entry.description)
         elseif entry.objectives then
             AddColoredLine(tooltip, entry.objectives, colors.questTitle)
         end
@@ -739,7 +750,7 @@ local function PreviewMapObjective(tooltip, settings, profile)
     if settings.panProgress ~= false and UsePanOption(settings.panParty, profile.showPartyQuestObjectives ~= false) then
         local party = {{index = 1, title = "Vile Familiar slain", {name = "You", value = "4/12"},
             {name = "|cff69ccf0Tala|r", value = "7/12"}}}
-        AddPanPartyRows(tooltip, {party = party, names = {target}, indices = {}}, true)
+        AddPanPartyRows(tooltip, {party = party, names = {target}, indices = {}, covered = {}}, true)
         return
     end
     if target then tooltip:AddLine(targetInset .. target, 0.87, 0.87, 0.87) end
