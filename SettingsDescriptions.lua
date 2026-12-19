@@ -7,6 +7,7 @@ local descriptions = {
     ["Mouse Bindings"] = "Choose what clicks do on quests and tracker headers.",
     ["Dungeons"] = "Choose which dungeon quests and run details appear in your tracker.",
     ["Journal & Map"] = "Set how the journal, map cursor, and waypoints behave.",
+    ["NPC Tooltips"] = "Choose what Console Quest adds to quest lines when you hover over an NPC.",
     ["Quest Object Nameplates"] = "Choose what appears above objects you need for quests.",
     ["XP Tracker"] = "Choose which XP estimates appear in the Field Journal.",
     ["Reset all window positions"] = "Return the tracker, journal, and detail windows to their default positions.",
@@ -94,6 +95,15 @@ local descriptions = {
         Both = "Send quest waypoints to both Blizzard and TomTom when available.",
     },
     ["Reset Journal & Map"] = "Restore the default journal, map, and waypoint settings.",
+
+    ["Quest XP"] = "Add XP to matching quest titles. Estimated rewards are marked.",
+    ["Chain and dungeon tags"] = "Show the quest’s step in a chain or its dungeon abbreviation.",
+    ["Show in combat"] = "Add details during combat when WoW makes the quest readable.",
+    ["Show in instances"] = "Add details in instances when WoW makes the quest readable.",
+    ["Quest offers"] = "Add details to quests offered by an NPC or an item it drops.",
+    ["Turn-ins"] = "Add details to quests you can hand in to this NPC.",
+    ["Active objectives"] = "Add details to your active quests on an objective NPC.",
+    ["Reset NPC Tooltips"] = "Restore XP and tags for all quest types, including in combat. Leave instances off.",
 
     ["Show nameplates"] = "Show a label over the quest object you’re targeting.",
     ["Object name"] = "Show the object’s name above its quest details.",

@@ -259,6 +259,23 @@ for _, choice in ipairs(xpOptions) do
     xpCommands[choice[2]], xpDefaultsOn[choice[3]] = choice, true
 end
 
+-- Tooltip choices are menu callbacks, shared by the journal and map menus.
+local tooltipDefaults = {}
+local function TooltipCategory(title, choices)
+    for _, choice in ipairs(choices) do
+        local key = choice[3]
+        tooltipDefaults[key] = choice.default ~= false
+        choice.icon = choice.icon or "note"
+        choice[2] = function(settings) settings[key] = not GetSettingValue(key) end
+    end
+    local function Reset(settings)
+        for _, choice in ipairs(choices) do
+            if choice[3] then settings[choice[3]] = nil end
+        end
+    end
+    return {title = title, icon = "note", choices = choices, reset = Reset}
+end
+
 local function FieldSettingChoice(title, key, group, previewBackdrop)
     return {title, icon = "tools", action = "Adjust", group = group, previewBackdrop = previewBackdrop,
         value = function() return field:GetSetting(key) end,
@@ -320,6 +337,15 @@ local categories = {
             value = function() return addon.AdjustWaypointProvider() end,
             adjust = function(direction) addon.AdjustWaypointProvider(direction) end},
     }},
+    TooltipCategory("NPC Tooltips", {
+        {"Quest XP", nil, "npcQuestXP", icon = "watch"},
+        {"Chain and dungeon tags", nil, "npcQuestTags"},
+        {"Show in combat", nil, "npcInCombat", group = "Visibility"},
+        {"Show in instances", nil, "npcInInstances", default = false},
+        {"Quest offers", nil, "npcOffers", group = "Add details to"},
+        {"Turn-ins", nil, "npcTurnIns"},
+        {"Active objectives", nil, "npcObjectives"},
+    }),
     {title = "Quest Object Nameplates", reset = "resetnameplates", icon = "focus", choices = nameplateChoices},
     {title = "XP Tracker", reset = "resetxp", icon = "watch", choices = xpOptions},
 }
@@ -1586,7 +1612,7 @@ GetSettingValue = function(key)
     if key == "autoFocusOnProgress" and not canAutoFocus then return end
     if key == "skipObjectives" and not addon.ApplyObjectiveFilter then return end
     if key == "showQuestObjectNameplates" and not addon.RefreshQuestObjectNameplate then return end
-    if xpDefaultsOn[key] or key == "trackCurrentDungeonQuests" or key == "showDungeonRun"
+    if tooltipDefaults[key] or xpDefaultsOn[key] or key == "trackCurrentDungeonQuests" or key == "showDungeonRun"
         or key == "showQuestObjectNameplates" or key == "autoFocusOnProgress" or key == "autoCollapseCompletedQuests"
         or key == "showTrackerPartyTooltips" or key == "autoSelectDungeon" or key == "skipObjectives" then
         return GetJournalSettings()[key] ~= false

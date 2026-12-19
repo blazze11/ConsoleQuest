@@ -39,3 +39,7 @@ data.Object = Reader("Object")
 function data.GetQuestIDs()
     if data.IsReady() then return db.Quest.GetAllIds(true) end
 end
+
+function data.GetQuestIDsByName(name)
+    if data.IsReady() and db.Quest.IdsByName then return db.Quest.IdsByName(name) end
+end

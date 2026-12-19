@@ -35,65 +35,113 @@ end
 local function GetNPCId(tooltip, data)
     local guid = data.guid
     if IsSecret(guid) then return end
-    if not guid and tooltip.GetUnit and UnitGUID then
+    if not guid and not InCombatLockdown() and not IsInInstance() and tooltip.GetUnit and UnitGUID then
         local _, unit = tooltip:GetUnit()
         if IsSecret(unit) or not unit then return end
         guid = UnitGUID(unit)
     end
     if IsSecret(guid) or type(guid) ~= "string" then return end
     local kind, id = guid:match("^(%a+)%-[^-]+%-[^-]+%-[^-]+%-[^-]+%-(%d+)%-")
-    if kind == "Creature" or kind == "Vehicle" then return id end
+    if kind == "Creature" or kind == "Vehicle" then return tonumber(id) end
 end
-
-local questIcons = {
-    NPC = "tooltip_available.png", Finisher = "tooltip_complete.png", itemFromMonster = "available_mobdrop.png",
-    itemFromObject = "available_mobdrop.png", Object = "available_object.png",
-}
 
 local function GetTooltipQuestTitle(id, profile, showState)
     local ids = profile.showQuestIDs
     return questLib:GetColoredQuestName(id, profile.enableTooltipsQuestLevel, showState, type(ids) == "table" and ids.tooltip)
 end
 
-local function GetNPCQuests(records, profile)
-    local byTitle = {}
-    for _, record in pairs(records) do
-        local id = record.questId
-        if type(id) == "number" and id > 0 then
-            local finisher = record.type == "Finisher"
-            local icon = profile.showQuestsInNpcTooltip and record.name and questIcons[record.type]
-            local named = icon and (not finisher or addon.IsQuestInLog(id))
-            local objective = not record.name and record.objective and not record.objective.IsPartyObjective
-                and addon.IsQuestInLog(id)
-            if named or objective then
-                local title = GetTooltipQuestTitle(id, profile, true)
-                AddTitleLookup(byTitle, (icon or "") .. title, id)
-            end
-        end
+-- Some NPCs offer a quest through a dropped item instead of questStarts.
+-- Only consult the name index for unmatched offer icons, never for ordinary units.
+local function ItemOfferIDs(title, profile)
+    local text = title:gsub(colorCode, ""):gsub("|r", "")
+    if type(profile.showQuestIDs) == "table" and profile.showQuestIDs.tooltip then
+        local id = text:match(" %D*(%d+)%D*$")
+        return id and {tonumber(id)}
     end
-    return byTitle
+    if profile.enableTooltipsQuestLevel then text = text:gsub("^%b[] ", "") end
+    return addon.QuestData.GetQuestIDsByName(text)
 end
 
-local function FindQuestTitleRows(tooltip, byTitle, isNPC)
+local function DropsQuestItem(npc, id)
+    local starts = addon.QuestData.Quest(id, "startedBy")
+    for _, item in ipairs(starts and starts[3] or {}) do
+        for _, source in ipairs(addon.QuestData.Item(item, "npcDrops") or {}) do
+            if source == npc then return true end
+        end
+    end
+end
+
+-- When a unit GUID is unavailable, only readable native quest IDs can
+-- identify an objective. Never use a hidden value as a lookup key.
+local function NativeQuestIDs(data)
+    local kind = Enum.TooltipDataLineType and Enum.TooltipDataLineType.QuestTitle
+    if not kind or not IsPublicTable(data.lines) then return end
+    local ids = {}
+    for _, line in ipairs(data.lines) do
+        if IsPublicTable(line) and not IsSecret(line.type) and line.type == kind
+            and not IsSecret(line.id) and type(line.id) == "number" and line.id > 0
+            and addon.IsQuestInLog(line.id) then
+            ids[line.id] = true
+        end
+    end
+    return ids
+end
+
+local function NPCQuestMatcher(npc, data, profile, settings)
+    local active
+    return function(icon, title)
+        local match
+        local function Consider(id)
+            local name = addon.QuestData.Quest(id, "name")
+            if name and title:find(name, 1, true) and GetTooltipQuestTitle(id, profile, true) == title then
+                if match == nil then match = id elseif match ~= id then match = false end
+            end
+        end
+        if not icon then
+            if settings.npcObjectives == false or not title:match("^" .. colorCode) then return end
+            if profile.enableTooltipsQuestLevel and not title:match("^" .. colorCode .. "%[") then return end
+            if not active then
+                if npc then active = addon.GetJournalQuestLogIDs() else active = NativeQuestIDs(data) end
+                active = active or {}
+            end
+            for id in pairs(active) do Consider(id) end
+        elseif npc and profile.showQuestsInNpcTooltip then
+            if icon == "tooltip_complete.png" and settings.npcTurnIns ~= false then
+                for _, id in ipairs(addon.QuestData.Npc(npc, "questEnds") or {}) do
+                    if addon.IsQuestInLog(id) then Consider(id) end
+                end
+            elseif (icon == "tooltip_available.png" or icon == "available_mobdrop.png") and settings.npcOffers ~= false then
+                for _, id in ipairs(addon.QuestData.Npc(npc, "questStarts") or {}) do Consider(id) end
+                if match == nil then
+                    for _, id in ipairs(ItemOfferIDs(title, profile) or {}) do
+                        if DropsQuestItem(npc, id) then Consider(id) end
+                    end
+                end
+            end
+        end
+        return match
+    end
+end
+
+local function FindQuestTitleRows(tooltip, byTitle, matchNPC)
     local rows, ids, seen = {}, {}, {}
-    if not (tooltip.GetLeftLine and next(byTitle)) then return rows, ids end
-    for i = isNPC and 2 or 1, tooltip:NumLines() do
+    if not (tooltip.GetLeftLine and (matchNPC or next(byTitle))) then return rows, ids end
+    for i = matchNPC and 2 or 1, tooltip:NumLines() do
         local row = tooltip:GetLeftLine(i)
         local text = row and row:GetText()
         if not IsSecret(text) and type(text) == "string" then
-            local prefix, title, key
-            if isNPC then
+            local prefix, title, id
+            if matchNPC then
                 -- Questie uses different icons on offers, turn-ins and item drops.
                 local icon
                 prefix, icon, title = text:match("^(|TInterface\\Addons\\Questie\\Icons\\([^:]+):[^|]*|t)(.*)$")
-                key = icon and (icon .. title) or text
+                id = matchNPC(icon, title or text)
             else
                 -- Questie may indent giver lines with spaces or a reputation texture.
                 prefix, title = text:match("^(%s*|T[^|]*|t%s*)(.*)$")
                 if not prefix then prefix, title = text:match("^(%s*)(.*)$") end
-                key = MapTitleKey(title, tooltip.ShownAsMapIcon)
+                id = byTitle[MapTitleKey(title, tooltip.ShownAsMapIcon)]
             end
-            local id = byTitle[key]
             if id then
                 rows[#rows + 1] = {font = row, prefix = prefix or "", title = title or text, id = id}
                 if not seen[id] then
@@ -556,28 +604,25 @@ local function RegisterNPCQuestTooltips()
     if not (unitType and TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall
         and GameTooltip and GameTooltip.GetPrimaryTooltipData and GameTooltip.GetLeftLine
         and questLib.GetColoredQuestName) then return end
-    local questieTooltips = QuestieLoader:ImportModule("QuestieTooltips")
-    if not questieTooltips then return end
-    local questiePlayer = QuestieLoader:ImportModule("QuestiePlayer")
     local added
     GameTooltip:HookScript("OnTooltipCleared", function() added = nil end)
     TooltipDataProcessor.AddTooltipPostCall(unitType, function(tooltip, data)
-        if tooltip ~= GameTooltip or added or InCombatLockdown() or IsInInstance() or tooltip:IsForbidden()
-            or tooltip.ShownAsMapIcon or not addon.IsQuestieReady() then return end
+        if tooltip ~= GameTooltip or added or tooltip:IsForbidden() or tooltip.ShownAsMapIcon
+            or not addon.QuestData.IsReady() or not IsPublicTable(data) then return end
+        local settings = QuestieControllerDetailsSettings or {}
+        local xp, tags = settings.npcQuestXP ~= false, settings.npcQuestTags ~= false
+        if not (xp or tags) or (InCombatLockdown() and settings.npcInCombat == false)
+            or (IsInInstance() and not settings.npcInInstances) then return end
         local profile = Questie.db and Questie.db.profile
-        if not (profile and profile.enableTooltips) then return end
-        -- Match the NPC quest rows Questie renders for the player.
-        if (questiePlayer.numberOfGroupMembers or 0) > 6 then return end
-        if not IsPublicTable(data) then return end
+        if not (profile and profile.enableTooltips) or GetNumGroupMembers() > 6 then return end
         local primary = tooltip:GetPrimaryTooltipData()
         if not IsPublicTable(primary) or data ~= primary then return end
-        local id = GetNPCId(tooltip, data)
-        local records = id and questieTooltips.lookupByKey and questieTooltips.lookupByKey["m_" .. id]
-        if not records then return end
-        local rows, ids = FindQuestTitleRows(tooltip, GetNPCQuests(records, profile), true)
+        local npc = GetNPCId(tooltip, data)
+        if not npc and not IsSecret(data.guid) and data.guid then return end
+        local rows, ids = FindQuestTitleRows(tooltip, nil, NPCQuestMatcher(npc, data, profile, settings))
         if #ids == 0 then return end
         -- The native tooltip resizes after this pass.
-        added = UpdateQuestTitles(rows, addon.GetQuestTooltipDetails(ids), true)
+        added = UpdateQuestTitles(rows, tags and addon.GetQuestTooltipDetails(ids) or {}, xp)
     end)
 end
 
