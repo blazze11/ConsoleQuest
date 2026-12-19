@@ -836,6 +836,11 @@ local function IsTimerTable(value)
         and not (issecrettable and issecrettable(value))
 end
 
+local function IsTimerDuration(seconds)
+    return not (issecretvalue and issecretvalue(seconds)) and type(seconds) == "number"
+        and seconds > 0 and seconds < math.huge
+end
+
 local function ReadQuestTimers()
     if not questLog.GetQuestTimers then return end
     local ok, timers = pcall(questLog.GetQuestTimers)
@@ -847,11 +852,18 @@ local function ReadQuestTimers()
             if not (issecretvalue and issecretvalue(id)) and type(id) == "number" and id > 0 then
                 -- A known timed quest stays expanded even when its duration is unavailable.
                 timed[id] = true
-                if not (issecretvalue and issecretvalue(seconds)) and type(seconds) == "number"
-                    and seconds > 0 and seconds < math.huge then
+                if IsTimerDuration(seconds) then
                     timed[id] = GetTime() + seconds
                 end
             end
+        end
+    end
+    -- QuestInfo reads the selected quest only. Never change selection to time other rows.
+    if next(timed) and questLog.GetSelectedQuest and GetQuestLogTimeLeft then
+        local selected, id = pcall(questLog.GetSelectedQuest)
+        if selected and not (issecretvalue and issecretvalue(id)) and type(id) == "number" and timed[id] then
+            local readable, left = pcall(GetQuestLogTimeLeft)
+            if readable and IsTimerDuration(left) then timed[id] = GetTime() + left end
         end
     end
     return timed
@@ -1285,17 +1297,18 @@ end
 
 -- The countdown is presentation only. It never participates in objective
 -- counts, progress sorting, party progress or quest completion.
-local timerRows, timerTicker = {}
+local timerRows, timerAlarm, timerBoundary = {}
 
 local function SetQuestTimerText(row, now)
-    local seconds = math.max(0, math.ceil(row.entry.timerEnd - now))
+    -- Match QuestInfo's SecondsToTime rounding while keeping the compact clock.
+    local seconds = math.max(0, math.floor(row.entry.timerEnd - now))
     if seconds ~= row.timerSeconds then
         row.timerSeconds = seconds
         local clock = ("%02d:%02d"):format(math.floor(seconds / 60), seconds % 60)
         row.questTimer:SetText(row.timerPrefix .. clock)
         row.questTimer:SetTextColor(unpack(seconds <= 30 and colors.warning or colors.active))
     end
-    return seconds > 0
+    if seconds > 0 then return row.entry.timerEnd - seconds end
 end
 
 local function DrawQuestTimer(row, inset, width, height, font, size, flags, itemReserve, itemBottom)
@@ -1323,25 +1336,32 @@ local function DrawQuestTimer(row, inset, width, height, font, size, flags, item
     return height + math.max(size, math.ceil(label:GetStringHeight())) + 2
 end
 
-local function UpdateQuestTimers()
-    if not next(timerRows) or not frame:IsVisible() then return false end
-    local now, active = GetTime(), false
+local function NextQuestTimerBoundary(now)
+    if not next(timerRows) or not frame:IsVisible() then return end
+    local earliest
     local top, bottom = scroll:GetTop(), scroll:GetBottom()
     for row in pairs(timerRows) do
         local y, base = row.questTimer:GetTop(), row.questTimer:GetBottom()
         if not (top and bottom and y and base) or (y > bottom and base < top) then
-            if SetQuestTimerText(row, now) then active = true end
+            local boundary = SetQuestTimerText(row, now)
+            if boundary and (not earliest or boundary < earliest) then earliest = boundary end
         end
     end
-    return active
+    return earliest
 end
 
 local function SyncQuestTimers()
-    if UpdateQuestTimers() then
-        if not timerTicker then timerTicker = C_Timer.NewTicker(1, SyncQuestTimers) end
-    elseif timerTicker then
-        timerTicker:Cancel()
-        timerTicker = nil
+    local now = GetTime()
+    local boundary = NextQuestTimerBoundary(now)
+    if timerBoundary == boundary then return end
+    if timerAlarm then timerAlarm:Cancel() end
+    timerAlarm, timerBoundary = nil, boundary
+    if boundary then
+        -- Wake just after the next displayed second changes, even after a late frame.
+        timerAlarm = C_Timer.NewTimer(boundary - now + 0.001, function()
+            timerAlarm, timerBoundary = nil, nil
+            SyncQuestTimers()
+        end)
     end
 end
 
