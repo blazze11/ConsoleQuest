@@ -71,16 +71,18 @@ local function DropsQuestItem(npc, id)
     end
 end
 
--- When a unit GUID is unavailable, only readable native quest IDs can
--- identify an objective. Never use a hidden value as a lookup key.
+-- A party member's objective can look identical to a quest in our log.
+-- Keep their IDs for disambiguation. Only nil permits the log-only fallback.
 local function NativeQuestIDs(data)
     local kind = Enum.TooltipDataLineType and Enum.TooltipDataLineType.QuestTitle
-    if not kind or not IsPublicTable(data.lines) then return end
-    local ids = {}
+    if not kind or (not IsSecret(data.lines) and data.lines == nil) then return end
+    if not IsPublicTable(data.lines) then return {} end
+    local ids
     for _, line in ipairs(data.lines) do
-        if IsPublicTable(line) and not IsSecret(line.type) and line.type == kind
-            and not IsSecret(line.id) and type(line.id) == "number" and line.id > 0
-            and addon.IsQuestInLog(line.id) then
+        if not IsPublicTable(line) or IsSecret(line.type) then return {} end
+        if line.type == kind then
+            if IsSecret(line.id) or type(line.id) ~= "number" or line.id <= 0 then return {} end
+            ids = ids or {}
             ids[line.id] = true
         end
     end
@@ -101,10 +103,10 @@ local function NPCQuestMatcher(npc, data, profile, settings)
             if settings.npcObjectives == false or not title:match("^" .. colorCode) then return end
             if profile.enableTooltipsQuestLevel and not title:match("^" .. colorCode .. "%[") then return end
             if not active then
-                if npc then active = addon.GetJournalQuestLogIDs() else active = NativeQuestIDs(data) end
-                active = active or {}
+                active = NativeQuestIDs(data) or (npc and addon.GetJournalQuestLogIDs()) or {}
             end
             for id in pairs(active) do Consider(id) end
+            if match and not addon.IsQuestInLog(match) then return end
         elseif npc and profile.showQuestsInNpcTooltip then
             if icon == "tooltip_complete.png" and settings.npcTurnIns ~= false then
                 for _, id in ipairs(addon.QuestData.Npc(npc, "questEnds") or {}) do
