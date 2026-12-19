@@ -2122,7 +2122,9 @@ local function RewardStatus(self, id, slots)
             self:Refresh()
         end)
     end
-    if self.pending or slots.missing then
+    -- Requesting quest data alone doesn't mean there are rewards. Only add
+    -- a loading row when WoW has reported an item slot we can't display yet.
+    if slots.missing then
         return slots.waiting and "Loading rewards…" or "Item reward data unavailable"
     end
 end
