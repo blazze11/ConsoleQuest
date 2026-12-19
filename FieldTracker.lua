@@ -1,7 +1,6 @@
 local addonName, addon = ...
 local trackerData = QuestieLoader:ImportModule("TrackerData")
 local distanceUtils = QuestieLoader:ImportModule("DistanceUtils")
-local questieTracker = QuestieLoader:ImportModule("QuestieTracker")
 local colors = addon.JournalColors
 local weeklyQuests = addon.foreverDungeonWeeklies or {}
 local questLog = C_QuestLog
@@ -1784,16 +1783,16 @@ if EventRegistry then
     EventRegistry:RegisterCallback("EditMode.Exit", field.QueueRefresh, field)
 end
 if Questie.API and Questie.API.RegisterOnReady then
-    Questie.API.RegisterOnReady(function() field:QueueRefresh() end)
+    Questie.API.RegisterOnReady(function()
+        -- Questie creates its optional tracker before announcing readiness.
+        -- The hidden parent keeps subsequent Show calls off screen.
+        SuppressOtherTrackers()
+        field:QueueRefresh()
+    end)
 end
 if Questie.API and Questie.API.RegisterForQuestUpdates then
     Questie.API.RegisterForQuestUpdates(function()
         questSnapshot = nil
         field:QueueRefresh()
     end)
-end
-
--- Questie can create its tracker after entering the world.
-if type(questieTracker.Update) == "function" then
-    hooksecurefunc(questieTracker, "Update", SuppressOtherTrackers)
 end
