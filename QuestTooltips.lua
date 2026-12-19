@@ -174,6 +174,120 @@ function addon.AddQuestTooltipDetails(tooltip, ids)
     return true
 end
 
+local function PublicText(value)
+    if not IsSecret(value) and type(value) == "string" and value ~= "" then return value end
+end
+
+local function PanObjectiveText(id, expanded, useWaypoint)
+    local log = C_QuestLog
+    if useWaypoint and log.GetNextWaypointText then
+        local tracked = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID and C_SuperTrack.GetSuperTrackedQuestID()
+        local focused = QuestMapFrame_GetFocusedQuestID and QuestMapFrame_GetFocusedQuestID()
+        if (not IsSecret(tracked) and tracked == id) or (not IsSecret(focused) and focused == id) then
+            local waypoint = PublicText(log.GetNextWaypointText(id))
+            if waypoint then return (QUEST_DASH or "- ") .. waypoint end
+        end
+    end
+    local objectives = log.GetQuestObjectives and log.GetQuestObjectives(id)
+    if not IsPublicTable(objectives) then return end
+    local lines = {}
+    for _, row in ipairs(objectives) do
+        if IsPublicTable(row) and PublicText(row.text) and not IsSecret(row.finished)
+            and (row.finished == false or (expanded and row.finished == true)) then
+            local text = (QUEST_DASH or "- ") .. row.text
+            lines[#lines + 1] = row.finished and (colorCodes.completed .. text .. "|r") or text
+        end
+    end
+    if #lines > 0 then return table.concat(lines, "\n") end
+end
+
+local function AddPanPartyRows(tooltip, progress)
+    local remaining = math.max(3, math.floor(UIParent:GetHeight() * UIParent:GetEffectiveScale()
+        / tooltip:GetEffectiveScale() / 18) - 12)
+    for i, group in ipairs(progress) do
+        local needed = #group + (group.title and 1 or 0)
+        if needed > remaining then
+            AddColoredLine(tooltip, addon.FieldTracker:PartyOverflowText(progress, i), colors.secondary)
+            break
+        end
+        if group.title then AddColoredLine(tooltip, group.title, colors.questTitle) end
+        for _, row in ipairs(group) do
+            tooltip:AddDoubleLine("   " .. row.name, row.value or "", 1, 1, 1, 1, 1, 1)
+        end
+        remaining = remaining - needed
+    end
+end
+
+local function PanTitle(hover, profile)
+    local id = hover.id
+    local log = C_QuestLog
+    local title = PublicText(log and log.GetTitleForQuestID and log.GetTitleForQuestID(id))
+    if title and not hover.questie then
+        local decorated = SetQuestTitleLevelAndDifficultyColor and SetQuestTitleLevelAndDifficultyColor(id, title)
+        return PublicText(decorated) or title
+    end
+    local name = addon.QuestData.Quest(id, "name")
+    if name and profile then return GetTooltipQuestTitle(id, profile, false) end
+    return title or PublicText(hover.name) or name
+end
+
+local function AddPanQuestSummary(tooltip, id, xp)
+    local text = addon.QuestData.Quest(id, "objectivesText")
+    if PublicText(text) then
+        AddColoredLine(tooltip, text, colors.muted)
+    elseif IsPublicTable(text) then
+        for _, line in ipairs(text) do
+            if PublicText(line) then AddColoredLine(tooltip, line, colors.muted) end
+        end
+    end
+    local minimum = addon.QuestData.Quest(id, "requiredLevel")
+    local facts = {}
+    if type(minimum) == "number" and minimum > 1 then facts[#facts + 1] = "Requires level " .. minimum end
+    if xp then facts[#facts + 1] = xp end
+    if #facts > 0 then
+        AddColoredLine(tooltip, table.concat(facts, "  ·  "), colors.ready)
+    elseif not PublicText(text) and not (IsPublicTable(text) and #text > 0) then
+        AddColoredLine(tooltip, "Quest #" .. id, colors.muted)
+    end
+end
+
+-- Pan always describes the selected quest. Nearby icons may belong to a
+-- different quest, even if they share a title, an NPC or a map layer.
+function addon.ShowPanQuestTooltip(hover)
+    local id, tooltip, expanded = hover.id, hover.tooltip, hover.mode == "expanded"
+    local ready = addon.IsQuestieReady()
+    local profile = Questie.db and Questie.db.profile
+    local active = addon.IsQuestInLog(id)
+    local complete = active and C_QuestLog.IsComplete and C_QuestLog.IsComplete(id)
+    complete = not IsSecret(complete) and complete == true
+    local party = active and profile and profile.showPartyQuestObjectives ~= false
+        and addon.FieldTracker:GetPartyProgress(id)
+    local objectives = active and not complete and not (party and party.hasPlayerObjectives)
+        and PanObjectiveText(id, expanded, not hover.questie and not expanded)
+    local xp = expanded and ready and addon.GetQuestRewardXPText(id)
+    local key = table.concat({tostring(ready), tostring(active), tostring(complete), objectives or "",
+        party and party.key or "", xp or ""}, "\t")
+    if key == hover.key and tooltip:IsShown() then return end
+    local title = PanTitle(hover, ready and profile)
+    -- Retry uncached titles while the pin is still selected.
+    hover.key = title and key
+    if not tooltip:IsShown() then tooltip:SetOwner(hover.node, "ANCHOR_RIGHT", 8, 0) end
+    tooltip:ClearLines()
+    AddColoredLine(tooltip, title or ("Quest #" .. id), colors.heading)
+    if hover.target and (expanded or hover.offer or complete) then
+        AddColoredLine(tooltip, hover.target, colors.secondary)
+    end
+    if complete then
+        AddColoredLine(tooltip, QUEST_WATCH_QUEST_READY or "Ready for turn-in", colors.ready)
+    elseif objectives then
+        AddColoredLine(tooltip, objectives, colors.questTitle)
+    end
+    if party then AddPanPartyRows(tooltip, party) end
+    if expanded and title then AddPanQuestSummary(tooltip, id, xp) end
+    if ready and profile then addon.AddQuestTooltipDetails(tooltip, {id}) end
+    tooltip:Show()
+end
+
 local function RegisterNPCQuestTooltips()
     local unitType = Enum and Enum.TooltipDataType and Enum.TooltipDataType.Unit
     if not (unitType and TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall

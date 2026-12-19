@@ -8,8 +8,6 @@ local colors = addon.JournalColors
 local journalTitles = addon.JournalTitles
 local hbdPins = QuestieLoader and QuestieLoader:ImportModule("HBDPins")
 local questiePinTemplate = hbdPins and hbdPins.worldmapPinTemplate
-local questieMapTooltip = QuestieLoader and QuestieLoader:ImportModule("MapIconTooltip")
-local questieFrame = QuestieLoader and QuestieLoader:ImportModule("QuestieFrame")
 local cursorNodes = LibStub and LibStub("ConsolePortNode", true)
 
 local function GetQuestLog()
@@ -383,7 +381,7 @@ local panCenterKey = "PAD4"
 local panMarkerKey = "PADLSTICK"
 local panClearKey = "PADLSHOULDER"
 local panTooltipKey = "PADLTRIGGER"
-local panShiftTooltipKey = "PADRTRIGGER"
+local panExpandedTooltipKey = "PADRTRIGGER"
 local panQuestKeys = {[questFocusKey] = true, [questActionsKey] = true, [questDetailsKey] = true}
 local panButtonDown, panEnteredOnPress
 
@@ -630,8 +628,8 @@ local panQuestPanel
 local zoomTilt, zoomLimit = 0, nil
 local zoomRate = 1.8
 local closePanSettings
-local panHoverNode, panTooltipMode, nextPanPreview, lastPanScan
-local panQuestieTooltip, panLogTooltip, panHoverKind
+local panHover, nextPanPreview, lastPanScan
+local panQuestieTooltip, panLogTooltip
 local centeredPinRequest
 
 local function ResizePanTargetGlow(node, zoom)
@@ -1116,7 +1114,7 @@ panInput:SetScript("OnGamePadButtonDown", function(self, key)
         return PanCancelDown(self, true)
     end
     PanCancelDown(self, key == mapBackKey or key == panKey or key == panMarkerKey
-        or key == panCenterKey or key == panTooltipKey or key == panShiftTooltipKey)
+        or key == panCenterKey or key == panTooltipKey or key == panExpandedTooltipKey)
 end)
 panInput:SetScript("OnGamePadButtonUp", function(self, key)
     if InCombatLockdown() or panQuestPanel then return end
@@ -1135,9 +1133,9 @@ panInput:SetScript("OnGamePadButtonUp", function(self, key)
     elseif key == panCenterKey then
         self:SetPropagateKeyboardInput(false)
         CenterPanTarget()
-    elseif key == panTooltipKey or key == panShiftTooltipKey then
+    elseif key == panTooltipKey or key == panExpandedTooltipKey then
         self:SetPropagateKeyboardInput(false)
-        TogglePanTooltip(key == panShiftTooltipKey and "shift" or "normal")
+        TogglePanTooltip(key == panExpandedTooltipKey and "expanded" or "normal")
     elseif panQuestKeys[key] then
         local pressed = panQuestPresses[key]
         panQuestPresses[key] = nil
@@ -1421,78 +1419,16 @@ local function SelectClosestMapNode(scroll, targetX, targetY, radiusSquared, que
     end
 end
 
-local function HasPanShiftTooltip(node)
-    return questieMapTooltip and questieMapTooltip.ShowOnTooltip and questieFrame and questieFrame.ResetHoverHighlights
-        and QuestieIcons.IsMapIcon(node)
-end
-
 local function CreatePanTooltip(role)
     local tooltip = addon.CreateFrame("GameTooltip", role, panInput, "GameTooltipTemplate")
     tooltip:SetClampedToScreen(true)
     tooltip:EnableMouse(false)
     tooltip:Hide()
-    HookMapTooltip(tooltip)
     return tooltip
 end
 
 panQuestieTooltip = CreatePanTooltip("MapPanTooltip")
 panLogTooltip = CreatePanTooltip("MapPanQuestLogTooltip")
-
-local function ShowPanQuestieTooltip(node)
-    -- Questie's modifier event rebuilds the shared GameTooltip.
-    questieMapTooltip.ShowOnTooltip(node, panQuestieTooltip, nil, padPan and {node} or nil)
-    if panQuestieTooltip:IsShown() then panQuestieTooltip:SetAnchorType("ANCHOR_RIGHT", 8, 0) end
-end
-
-local function ShowPanQuestLogTooltip(node, id)
-    local log = C_QuestLog
-    local title = log and log.GetTitleForQuestID and log.GetTitleForQuestID(id)
-    if not IsMapValue(title, "string") or title == "" then return end
-    -- Native hover handlers own GameTooltip and may also refresh the quest pins.
-    -- Use a separate tooltip so mouse hover cannot move or dismiss this one.
-    panLogTooltip:SetOwner(node, "ANCHOR_RIGHT", 8, 0)
-    panLogTooltip:ClearLines()
-    local decorated = SetQuestTitleLevelAndDifficultyColor and SetQuestTitleLevelAndDifficultyColor(id, title)
-    panLogTooltip:AddLine(IsMapValue(decorated, "string") and decorated or title, unpack(colors.heading))
-    local complete = log.IsComplete and log.IsComplete(id)
-    local tracked = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID and C_SuperTrack.GetSuperTrackedQuestID()
-    local focused = QuestMapFrame_GetFocusedQuestID and QuestMapFrame_GetFocusedQuestID()
-    local waypoint = log.GetNextWaypointText and
-        ((IsMapValue(tracked, "number") and tracked == id) or (IsMapValue(focused, "number") and focused == id))
-        and log.GetNextWaypointText(id)
-    if IsMapValue(complete, "boolean") and complete then
-        panLogTooltip:AddLine(QUEST_WATCH_QUEST_READY or "Ready for turn-in", unpack(colors.ready))
-    elseif IsMapValue(waypoint, "string") and waypoint ~= "" then
-        panLogTooltip:AddLine((QUEST_DASH or "- ") .. waypoint, 1, 1, 1, true)
-    else
-        local objectives = log.GetQuestObjectives and log.GetQuestObjectives(id)
-        if IsMapValue(objectives, "table") and not (issecrettable and issecrettable(objectives)) then
-            for _, objective in ipairs(objectives) do
-                if IsMapValue(objective, "table") and not (issecrettable and issecrettable(objective))
-                    and IsMapValue(objective.text, "string") and objective.text ~= ""
-                    and IsMapValue(objective.finished, "boolean") and not objective.finished then
-                    panLogTooltip:AddLine((QUEST_DASH or "- ") .. objective.text, 1, 1, 1, true)
-                end
-            end
-        end
-    end
-    panLogTooltip:Show()
-    return true
-end
-
-local function HidePanQuestieTooltip()
-    local node = panQuestieTooltip and panQuestieTooltip._owner
-    if not node then return end
-    panQuestieTooltip:Hide()
-    if InCombatLockdown() then return end
-    -- The physical mouse may now be showing this pin's regular tooltip.
-    local usingSharedTooltip = GameTooltip and not GameTooltip:IsForbidden() and GameTooltip:IsShown()
-        and GameTooltip:GetOwner() == node
-    if node.data and node.data == panQuestieTooltip._showData and not usingSharedTooltip then
-        questieFrame.ResetHoverHighlights(node)
-    end
-    panQuestieTooltip._owner, panQuestieTooltip._showData, panQuestieTooltip._Rebuild = nil, nil, nil
-end
 
 local function IsPanTooltipOwner(owner, node)
     return owner and (IsWithin(owner, node) or owner == node:GetParent())
@@ -1513,45 +1449,60 @@ local function AnchorPanTooltip(node)
 end
 
 local function SetPanHover(node, mode)
-    if InCombatLockdown() then
-        -- Calling a pin's hover script can run arbitrary map-provider code.
-        local tooltip = GameTooltip
-        if panHoverKind == "questie" then
-            HidePanQuestieTooltip()
-        elseif panHoverKind == "questLog" then
-            panLogTooltip:Hide()
-        elseif panHoverNode and tooltip and not tooltip:IsForbidden()
-            and IsPanTooltipOwner(tooltip:GetOwner(), panHoverNode) then
-            tooltip:Hide()
+    local cursor = ConsolePortCursor
+    local old = panHover
+    panHover = nil
+    if old then
+        if old.tooltip then
+            if old.node ~= node or InCombatLockdown() then old.tooltip:Hide() end
+        elseif InCombatLockdown() then
+            -- Do not run a map provider's hover scripts in combat.
+            local tooltip = GameTooltip
+            if tooltip and not tooltip:IsForbidden() and IsPanTooltipOwner(tooltip:GetOwner(), old.node) then
+                tooltip:Hide()
+            end
+        elseif cursor and cursor.OnLeaveNode then
+            cursor:OnLeaveNode(old.node)
         end
-        panHoverNode, panTooltipMode, panHoverKind = nil, nil, nil
+    end
+    if not node or InCombatLockdown() then return end
+
+    local id, name, questie, pin, openMapKind, nativeOffer = GetPinQuest(node)
+    local hover = {node = node, mode = mode, id = id}
+    if id then
+        local target
+        if questie then
+            target = pin.data.Name
+        elseif openMapKind == "offer" then
+            target = pin.data.line
+        end
+        hover.name = IsMapValue(name, "string") and name or nil
+        hover.questie = questie
+        hover.offer = nativeOffer or openMapKind == "offer" or (questie and pin.data.Type == "available")
+        if IsMapValue(target, "string") and target ~= "" and target ~= hover.name then hover.target = target end
+        hover.tooltip = questie and panQuestieTooltip or panLogTooltip
+        hover.refreshAt = GetTime() + 0.5
+        addon.ShowPanQuestTooltip(hover)
+    elseif cursor and cursor.OnEnterNode then
+        cursor:OnEnterNode(node)
+        AnchorPanTooltip(node)
+    else
         return
     end
-    local cursor = ConsolePortCursor
-    panTooltipMode = node and mode or nil
-    if node ~= panHoverNode then
-        if panHoverKind == "questie" then
-            HidePanQuestieTooltip()
-        elseif panHoverKind == "questLog" then
-            panLogTooltip:Hide()
-        elseif panHoverNode and cursor and cursor.OnLeaveNode then
-            cursor:OnLeaveNode(panHoverNode)
-        end
-        panHoverNode, panHoverKind = node, nil
-        local id, _, questiePin, _, openMapKind, nativeOffer = GetPinQuest(node)
-        if HasPanShiftTooltip(node) then
-            panHoverKind = "questie"
-            ShowPanQuestieTooltip(node)
-        elseif id and not questiePin and not nativeOffer and openMapKind ~= "offer" and ShowPanQuestLogTooltip(node, id) then
-            panHoverKind = "questLog"
-        elseif node and cursor and cursor.OnEnterNode then
-            cursor:OnEnterNode(node)
-        end
-    end
-    if panHoverKind == "questie" then
-        addon.RefreshQuestieMapTooltip(node, mode == "shift", panQuestieTooltip)
-    elseif not panHoverKind then
-        AnchorPanTooltip(node)
+    panHover = hover
+end
+
+local function RefreshPanHover(now)
+    local hover = panHover
+    if not hover then return end
+    if not hover.tooltip then
+        AnchorPanTooltip(hover.node)
+    elseif GetPinQuest(hover.node) ~= hover.id then
+        -- A pooled button can be reassigned without replacing its data table.
+        SetPanHover(nil)
+    elseif now >= hover.refreshAt then
+        hover.refreshAt = now + 0.5
+        addon.ShowPanQuestTooltip(hover)
     end
 end
 
@@ -1618,7 +1569,7 @@ UpdatePanPreview = function(force)
     if not stationary then heldQuest = nil end
     if not force and stationary and now < last.retryAt and (not heldQuest or GetPinQuest(panTargetNode) == heldQuest)
         and (not panTargetNode or (panTargetNode:IsVisible() and panTargetNode.data == last.data)) then
-        if panHoverNode and not panHoverKind then AnchorPanTooltip(panHoverNode) end
+        RefreshPanHover(now)
         return
     end
     -- Pool changes from other addons can happen even when the view does not move.
@@ -1644,8 +1595,8 @@ UpdatePanPreview = function(force)
     if changed then
         SetPanHover(nil)
         panTargetNode = node
-    elseif panHoverNode and not panHoverKind then
-        AnchorPanTooltip(panHoverNode)
+    else
+        RefreshPanHover(now)
     end
     PositionPanTarget(node, changed or (last and last.focusId), heldQuest, last and last.focusUntil)
 end
@@ -1653,8 +1604,8 @@ end
 TogglePanTooltip = function(mode)
     if not GetPanView() or GetOpenMenu() or GetCurrentKeyBoardFocus() then return end
     UpdatePanPreview(true)
-    if mode == "shift" and not HasPanShiftTooltip(panTargetNode) then return end
-    if panHoverNode and mode == panTooltipMode then
+    if mode == "expanded" and not GetPinQuest(panTargetNode) then return end
+    if panHover and mode == panHover.mode then
         SetPanHover(nil)
     else
         SetPanHover(panTargetNode, mode)
@@ -1945,10 +1896,10 @@ local function UpdatePanHints(view, freshZone)
         {panClearKey, "LB", clearReady and "Release to clear" or "Hold: clear all pins",
             reserve = clearReady and "Hold: clear all pins" or "Release to clear"},
         {questActionsKey, "RB", "Actions", disabled = not CanOpenPinQuestPanel(id)},
-        {panTooltipKey, "LT", panTooltipMode == "normal" and "Hide tooltip" or "Tooltip",
+        {panTooltipKey, "LT", panHover and panHover.mode == "normal" and "Hide tooltip" or "Tooltip",
             reserve = "Hide tooltip", disabled = not hasTarget},
-        {panShiftTooltipKey, "RT", panTooltipMode == "shift" and "Hide expanded" or "Expanded tooltip",
-            reserve = "Expanded tooltip", disabled = not HasPanShiftTooltip(panTargetNode)},
+        {panExpandedTooltipKey, "RT", panHover and panHover.mode == "expanded" and "Hide expanded" or "Expanded tooltip",
+            reserve = "Expanded tooltip", disabled = not id},
         {questDetailsKey, "A", dungeon and journalTitles.dungeons or "Details",
             reserve = journalTitles.dungeons, disabled = not (dungeon or CanOpenPinQuestPanel(id))},
         {questFocusKey, "X", QuestFocusLabel(focused), reserve = "Unfocus", disabled = focused == nil},
@@ -2225,7 +2176,6 @@ panInput:RegisterEvent("PLAYER_LOGOUT")
 panInput:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_REGEN_ENABLED" then
         if InCombatLockdown() then return end
-        HidePanQuestieTooltip()
         if panTarget:GetParent() ~= panInput then HidePanTarget() end
         UpdatePanButton()
         for frame, cancel in pairs(deferredMenuResets) do
