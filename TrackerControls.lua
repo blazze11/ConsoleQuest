@@ -998,7 +998,7 @@ local function GetQuestieFocusId()
 end
 
 local function GetDisplayedFocusId()
-    local id = compat.GetSuperTrackedQuestID and compat.GetSuperTrackedQuestID()
+    local id = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID and C_SuperTrack.GetSuperTrackedQuestID()
     if not (issecretvalue and issecretvalue(id)) and type(id) == "number" and id > 0 then
         return id
     end
@@ -1661,13 +1661,11 @@ local function RefreshAfterLayout()
     QueueControlsRefresh()
 end
 
-local function OnQuestFocusChanged()
-    RefreshAfterLayout()
-end
-
+-- Questie can change focus without changing Blizzard supertracking.
+-- Keep external changes visible until Questie offers a focus callback.
 for _, method in ipairs({"FocusQuest", "UnFocus"}) do
     if type(trackerUtils[method]) == "function" then
-        hooksecurefunc(trackerUtils, method, OnQuestFocusChanged)
+        hooksecurefunc(trackerUtils, method, RefreshAfterLayout)
     end
 end
 
@@ -3263,7 +3261,7 @@ panel:SetScript("OnEvent", function(self, event, id)
             end
         end)
     elseif event == "SUPER_TRACKING_CHANGED" then
-        OnQuestFocusChanged()
+        RefreshAfterLayout()
     elseif (event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED") and self:IsShown() then
         if panel.fieldTracking and chrome:IsVisible() then Render(false) end
         if panelMap then AnchorMapPanel(panelMap) else AnchorTrackerPanel() end
