@@ -115,6 +115,29 @@ local function IsObjectiveTable(value)
         and not (issecrettable and issecrettable(value))
 end
 
+local function BlizzardQuestText(id)
+    local index = ReadAPIResult(questLog.GetLogIndexForQuestID, id)
+    local description, objectives
+    if type(index) == "number" and index > 0 then
+        -- Log indices can shift on acceptance, abandonment and category changes.
+        local row = ReadAPIResult(questLog.GetInfo, index)
+        if not IsObjectiveTable(row) or (issecretvalue and (issecretvalue(row.questID) or issecretvalue(row.isHeader)))
+            or row.isHeader or row.questID ~= id then return end
+        -- Either field can be restricted independently.
+        if not GetQuestLogQuestText then return end
+        local ok
+        ok, description, objectives = pcall(GetQuestLogQuestText, index)
+        if not ok then return end
+        if issecretvalue and issecretvalue(description) then description = nil end
+    elseif type(GetQuestID) == "function" and QuestFrame and QuestFrame:IsShown() and ReadAPIResult(GetQuestID) == id then
+        description, objectives = ReadAPIResult(GetQuestText), ReadAPIResult(GetObjectiveText)
+    end
+    if issecretvalue and issecretvalue(objectives) then objectives = nil end
+    description = type(description) == "string" and description:find("%S") and description or nil
+    objectives = type(objectives) == "string" and objectives:find("%S") and objectives or nil
+    return description, objectives
+end
+
 local function NativeObjectiveLines(id, quest, formatLine)
     local native = ReadAPIResult(questLog.GetQuestObjectives, id)
     if not IsObjectiveTable(native) then return {} end
@@ -126,7 +149,7 @@ local function NativeObjectiveLines(id, quest, formatLine)
             -- The client leaves empty event slots in otherwise complete lists.
             local kind, finished = objective.type, objective.finished
             if issecretvalue and issecretvalue(kind) then kind, allReadable = nil, false end
-            if issecretvalue and issecretvalue(finished) then finished = nil end
+            if (issecretvalue and issecretvalue(finished)) or type(finished) ~= "boolean" then finished = nil end
             -- Only a native confirmation can finish an event ahead of its own flag.
             if kind == "event" and finished == false then
                 local _, confirmed = addon.GetQuestLogState(id, quest)
@@ -152,6 +175,8 @@ end
 -- Questie supplies the missing-item signal. Read the corrected item name
 -- ourselves and leave normal item counters and the shared tracker row alone.
 local function MissingSourceItem(id, row)
+    if issecretvalue and (issecretvalue(row.NativeIndex) or issecretvalue(row.Type) or issecretvalue(row.Id)
+        or issecretvalue(row.Completed) or issecretvalue(row.Collected) or issecretvalue(row.Needed)) then return end
     if row.NativeIndex or row.Type ~= "item" or not row.Id or row.Completed ~= false
         or row.Collected ~= 0 or row.Needed ~= 1 then return end
     local itemId = ReadAPIResult(questData.Quest, id, "sourceItemId")
@@ -161,24 +186,41 @@ local function MissingSourceItem(id, row)
     return {Description = name .. ": 0/1", Type = "item", Id = itemId, Completed = false, Collected = 0, Needed = 1}
 end
 
-local function ObjectiveLines(id, quest, formatLine, preferNative)
+-- A later stage can have fewer goals. Keep a longer cached list while any
+-- of its steps are unfinished or the client is still loading quest data.
+local function FinishedPreviousStage(id, rows)
+    if ReadAPIResult(IsQuestSequenced, id) ~= true
+        or ReadAPIResult(HaveQuestData or questLog.HaveQuestData, id) ~= true then return false end
+    for _, row in ipairs(rows) do
+        if not IsObjectiveTable(row) or (issecretvalue and issecretvalue(row.Completed))
+            or row.Completed ~= true then return false end
+    end
+    return true
+end
+
+local function ObjectiveLines(id, quest, formatLine, preferNative, instructions)
     local list = {}
+    if not IsObjectiveTable(quest) then quest = nil end
     local rows = quest and quest.Objectives
+    if not IsObjectiveTable(rows) then rows = nil end
     local nativeLines, native, allReadable
     if preferNative then
         nativeLines, native, allReadable = NativeObjectiveLines(id, quest, formatLine)
-        if allReadable and #nativeLines > 0 and #nativeLines >= #(rows or {}) then
+        if allReadable and #nativeLines > 0 and (not rows or #nativeLines >= #rows or FinishedPreviousStage(id, rows)) then
             return nativeLines, native, "text"
         end
-        if rows and #rows == 1 then
+        if rows and #rows == 1 and IsObjectiveTable(rows[1]) then
             local item = MissingSourceItem(id, rows[1])
             if item then rows = {item} end
         end
     end
     for _, objective in ipairs(rows or {}) do
-        if HasObjectiveText(objective.Description, objective.Type) then
-            local color = objective.Completed and colorCodes.completed or "|cfff2e8d5"
-            list[#list + 1] = formatLine(color .. objective.Description .. "|r", objective.Completed, objective)
+        if IsObjectiveTable(objective) and not (issecretvalue and issecretvalue(objective.Type))
+            and HasObjectiveText(objective.Description, objective.Type) then
+            -- Keep readable labels aligned with their map targets even if completion is private.
+            local completed = not (issecretvalue and issecretvalue(objective.Completed)) and objective.Completed == true
+            local color = completed and colorCodes.completed or "|cfff2e8d5"
+            list[#list + 1] = formatLine(color .. objective.Description .. "|r", completed, objective)
         end
     end
     if #list > 0 then return list, rows, "Description" end
@@ -186,10 +228,19 @@ local function ObjectiveLines(id, quest, formatLine, preferNative)
     if not preferNative then nativeLines, native = NativeObjectiveLines(id, quest, formatLine) end
     if #nativeLines > 0 then return nativeLines, native, "text" end
 
+    -- Deliveries can have instructions but no objective rows. The journal
+    -- already read both text fields. Never substitute the quest story here.
+    if preferNative and not weeklyQuests[id] then
+        if instructions == nil then
+            local _, text = BlizzardQuestText(id)
+            instructions = text
+        end
+        if HasObjectiveText(instructions) then return {formatLine(instructions, false)} end
+    end
     local stored = ReadAPIResult(questData.Quest, id, "objectivesText")
     if HasObjectiveText(stored) then
         list[1] = formatLine(stored, false)
-    elseif type(stored) == "table" then
+    elseif IsObjectiveTable(stored) then
         for _, text in ipairs(stored) do
             if HasObjectiveText(text) then
                 list[#list + 1] = formatLine(text, false)
@@ -200,7 +251,7 @@ local function ObjectiveLines(id, quest, formatLine, preferNative)
     if #list == 0 and weekly then
         local _, dungeons = addon.GetDungeonCatalogue()
         local objectives = {}
-        for area, objective in pairs(weekly.objectives) do
+        for area, objective in pairs(weekly.objectives or {}) do
             local dungeon = dungeons[area]
             objectives[#objectives + 1] = dungeon and (dungeon.name .. "  ·  " .. objective) or objective
         end
@@ -240,6 +291,7 @@ local function RestoreMapObjectiveNames(id, lines, rows, textKey)
             -- A visible target name confirms that the quest log and database use the same order.
             if not PlainObjectiveText(text):lower():find(name:lower(), 1, true) then return end
             readable = readable + 1
+            if not lines[readable] then return end
             restored[i] = lines[readable]
         else
             local canReadText = not (issecretvalue and issecretvalue(text)) and type(text) == "string"
@@ -255,16 +307,19 @@ local function JournalObjective(text, completed, _, native)
     return text
 end
 
-local function Objectives(id, quest, fallback)
-    local list = ObjectiveLines(id, quest, JournalObjective, quest ~= nil or addon.IsQuestInLog(id))
-    return #list > 0 and table.concat(list, "\n") or fallback or missingObjectives
+local function Objectives(id, quest, override, instructions)
+    local list = ObjectiveLines(id, quest, JournalObjective, quest ~= nil or addon.IsQuestInLog(id),
+        not override and instructions or false)
+    if #list > 0 then return table.concat(list, "\n") end
+    return override or (HasObjectiveText(instructions) and instructions) or missingObjectives
 end
 
 function addon.GetChainTrackerObjectives(id, includeUnlogged, stepName)
-    local quest = trackerData.GetQuest(id)
-    if not (quest or includeUnlogged) then return end
+    local quest = ReadAPIResult(trackerData.GetQuest, id)
+    local accepted = IsObjectiveTable(quest) or addon.IsQuestInLog(id)
+    if not (accepted or includeUnlogged) then return end
 
-    local objectives = ObjectiveLines(id, quest, ObjectiveText, quest ~= nil)
+    local objectives = ObjectiveLines(id, quest, ObjectiveText, accepted)
     if #objectives == 0 then return missingObjectives end
     local title = stepName and PlainObjectiveText(stepName)
     local visible = {}
@@ -278,32 +333,51 @@ local function PublicObjectiveCount(value)
     if type(value) == "number" and not (issecretvalue and issecretvalue(value)) then return value end
 end
 
+local counterTypes = {monster = true, item = true, object = true, reputation = true, killcredit = true, spell = true}
+
+-- Match the existing tracker palette, including its 254-step gradients.
+-- Events and unknown types change color only on confirmed completion.
+local function TrackerObjectiveColor(kind, completed, progress)
+    local profile = Questie and Questie.db and Questie.db.profile
+    local mode = profile and profile.trackerColorObjectives
+    if not mode or mode == "minimal" or mode == "white" then return "|cFFEEEEEE" end
+    if mode == "whiteAndGreen" then return completed and "|cFF28ff28" or "|cFFededed" end
+    local amount = (completed or counterTypes[kind]) and progress or 0
+    local r, g, b
+    if mode == "whiteToGreen" then
+        r, g = 0.937 - amount / 1.282, 0.937 + amount / 15.873
+        b = r
+    elseif amount <= 0.5 then
+        r, g, b = 1, 2 * amount, 0
+    else
+        r, g, b = 1.843 - amount / 0.593, 1, (2 * amount - 1) * 0.157
+    end
+    return ("|cFF%02x%02x%02x"):format(r * 254, g * 254, b * 254)
+end
+
 local function TrackerObjective(text, completed, objective, native, kind)
     if issecretvalue and issecretvalue(completed) then completed = false end
     local collected, needed
     if native then
         collected, needed = PublicObjectiveCount(native.numFulfilled), PublicObjectiveCount(native.numRequired)
     elseif objective then
-        collected, needed = objective.Collected, objective.Needed
+        collected, needed = PublicObjectiveCount(objective.Collected), PublicObjectiveCount(objective.Needed)
+        kind = objective.Type
     end
     -- Some unfinished actions report 1/1. Only the completion flag earns full credit.
     local progress = completed and 1 or 0
     if not completed and needed and needed > 0 and collected and collected < needed then
         progress = math.max(0, collected / needed)
     end
-    if trackerData.GetObjectiveText and (objective or native) then
-        objective = objective or {Description = text, Completed = completed, Type = kind,
-            Collected = collected, Needed = needed}
-        text = trackerData.GetObjectiveText(objective)
-    elseif completed and not objective then
-        text = colorCodes.completed .. text .. "|r"
+    if objective or native then
+        text = TrackerObjectiveColor(kind, completed, progress) .. (objective and objective.Description or text)
     end
     return {text = text, completed = not not completed, progress = progress}
 end
 
 function addon.GetFieldQuestObjectives(id, quest)
-    quest = quest or trackerData.GetQuest(id)
-    if not quest and not addon.IsQuestInLog(id) then return end
+    if not IsObjectiveTable(quest) then quest = ReadAPIResult(trackerData.GetQuest, id) end
+    if not IsObjectiveTable(quest) and not addon.IsQuestInLog(id) then return end
     -- Native progress can advance before Questie refreshes its cached objective rows.
     return ObjectiveLines(id, quest, TrackerObjective, true)
 end
@@ -953,20 +1027,6 @@ function card:UpdateVisibleArtwork()
             LoadBossPortrait(anchor, displayID)
         end
     end
-end
-
-local function BlizzardQuestText(id)
-    local index = ReadAPIResult(questLog.GetLogIndexForQuestID, id)
-    local description, objectives
-    if type(index) == "number" and index > 0 then
-        description, objectives = ReadAPIResult(GetQuestLogQuestText, index)
-    elseif type(GetQuestID) == "function" and QuestFrame and QuestFrame:IsShown() and ReadAPIResult(GetQuestID) == id then
-        description, objectives = ReadAPIResult(GetQuestText), ReadAPIResult(GetObjectiveText)
-    end
-    if issecretvalue and issecretvalue(objectives) then objectives = nil end
-    description = type(description) == "string" and description:find("%S") and description or nil
-    objectives = type(objectives) == "string" and objectives:find("%S") and objectives or nil
-    return description, objectives
 end
 
 local function HideReward()
@@ -1998,7 +2058,7 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     -- Completion and party-only rows can omit the player's actual quest instructions.
     local progress = self.partyProgress
     if not (progress and progress.hasPlayerObjectives) then
-        local text = Objectives(id, quest, preview and preview.objective or objectives)
+        local text = Objectives(id, quest, preview and preview.objective, objectives)
         if not progress or text ~= missingObjectives then addRow(text) end
     end
     for i, group in ipairs(progress or {}) do
