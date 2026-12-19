@@ -2779,9 +2779,29 @@ function card:ToggleQuestText()
     end
 end
 
+-- Give WoW a head start on the highlighted quest without requesting every
+-- row passed during a scroll. Rebuilding the same list keeps its request.
+local function PrefetchRewards(self, row)
+    if not questLog.RequestLoadQuestByID or not rewardDataAvailable then return end
+    local id = row and row.quest and row.quest.id
+    if issecretvalue and issecretvalue(id) then id = nil end
+    if self.rewardPrefetch and self.rewardPrefetch.id == id then return end
+    self.rewardPrefetch = nil
+    if type(id) ~= "number" or id <= 0 then return end
+    local request = {id = id}
+    self.rewardPrefetch = request
+    C_Timer.After(0.15, function()
+        if self.rewardPrefetch ~= request or not self:IsShown() then return end
+        if ReadAPIResult(rewardDataAvailable, id) ~= false then return end
+        request.sent = GetTime()
+        if not pcall(questLog.RequestLoadQuestByID, id) then request.sent = nil end
+    end)
+end
+
 function card:SelectRow(row, revealSelection)
     if self.focusKey ~= (row and row.key) then HideReward() end
     self.focused, self.focusKey = row, row and row.key
+    PrefetchRewards(self, row)
     for _, tile in ipairs(rows) do
         addon.SetJournalSelected(tile, tile == row)
     end
@@ -2954,6 +2974,8 @@ end
 
 function card:LoadQuest(id, name, previous)
     FinishWindowDrag(self)
+    local prefetch = self.rewardPrefetch
+    self.rewardPrefetch = nil
     self.rewardSlots, self.itemRefreshPending = nil, nil
     self.compareKey = previous and previous.compareKey
     self.questId = id
@@ -3000,7 +3022,10 @@ function card:LoadQuest(id, name, previous)
         self.refreshing = false
         self:UpdateVisibleArtwork()
     end
-    if self.pending and not pcall(questLog.RequestLoadQuestByID, id) then
+    -- An outstanding request will deliver the same QUEST_DATA_LOAD_RESULT.
+    -- Retry normally if it already failed or has gone unanswered.
+    local inFlight = prefetch and prefetch.id == id and prefetch.sent and GetTime() - prefetch.sent < 3
+    if self.pending and not inFlight and not pcall(questLog.RequestLoadQuestByID, id) then
         self.pending = false
         self:Refresh()
     end
@@ -3540,6 +3565,7 @@ function card:Close()
 end
 
 card:SetScript("OnHide", function(self)
+    self.rewardPrefetch = nil
     WatchQuestParty(self, nil)
     lootScroll:Hide()
     FinishWindowDrag(self)
@@ -3563,7 +3589,9 @@ card:RegisterEvent("UPDATE_FACTION")
 card:RegisterEvent("UI_SCALE_CHANGED")
 card:RegisterEvent("DISPLAY_SIZE_CHANGED")
 card:SetScript("OnEvent", function(self, event, id, success)
-    if event == "QUEST_DATA_LOAD_RESULT" and self.questId == id then
+    if event == "QUEST_DATA_LOAD_RESULT" then
+        if self.rewardPrefetch and self.rewardPrefetch.id == id then self.rewardPrefetch.sent = nil end
+        if self.questId ~= id or not self:IsQuestPage() or self.questList then return end
         self.pending = false
         self.loaded = self.loaded or (success == true and (not HaveQuestRewardData or ReadAPIResult(HaveQuestRewardData, id) == true))
         self:Refresh()
