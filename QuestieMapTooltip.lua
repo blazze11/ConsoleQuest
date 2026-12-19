@@ -1,5 +1,44 @@
 local _, addon = ...
 
+-- ConsolePort can leave an icon one frame after Questie has pooled it.
+-- Register once per shared handler, without changing the icon's mouse scripts.
+local function IsQuestiePin(node)
+    if not node or node:IsForbidden() then return false end
+    local id = node.frameId
+    return type(id) == "number" and not (issecretvalue and issecretvalue(id))
+        and node:GetName() == "QuestieFrame" .. id
+end
+
+local function GuardCursorLeave()
+    local cursor = ConsolePortCursor
+    if not (cursor and cursor.SetClickButtonsForNode and cursor.ReplaceScript) then return end
+    local guarded = {}
+    hooksecurefunc(cursor, "SetClickButtonsForNode", function(_, node)
+        if not IsQuestiePin(node) then return end
+        local leave = node:GetScript("OnLeave")
+        if type(leave) ~= "function" or guarded[leave] then return end
+        ConsolePort:ReplaceCursorScript("OnLeave", leave, function(pin, ...)
+            if not IsQuestiePin(pin) or pin.data ~= nil then return leave(pin, ...) end
+            -- The pin is gone. Never close a tooltip another frame has claimed.
+            local tip = GameTooltip
+            if not tip or tip:IsForbidden() or not tip.ShownAsMapIcon or tip._owner ~= pin then return end
+            local owner = tip:GetOwner()
+            if owner and owner ~= pin then return end
+            tip._Rebuild, tip.ShownAsMapIcon = nil, false
+            tip:Hide()
+        end)
+        guarded[leave] = true
+    end)
+end
+
+if ConsolePort and ConsolePort.ReplaceCursorScript then
+    if ConsolePortCursor then
+        GuardCursorLeave()
+    elseif EventUtil and EventUtil.ContinueOnAddOnLoaded then
+        EventUtil.ContinueOnAddOnLoaded("ConsolePort_Cursor", GuardCursorLeave)
+    end
+end
+
 local function CanRefreshFocusedTooltip()
     return not InCombatLockdown() and not (addon.IsMapPanning and addon.IsMapPanning())
 end
