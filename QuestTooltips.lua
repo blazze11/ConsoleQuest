@@ -412,8 +412,7 @@ local function PanObjectiveText(entry, expanded, useWaypoint, objectives)
                 local done, total = PublicNumber(row.numFulfilled), PublicNumber(row.numRequired)
                 local color = row.finished and colorCodes.completed or "|cffeeeeee"
                 if done and total and total > 0 and addon.IsQuestieReady() then
-                    -- The color helper normalizes its input in place. Never pass a live log row.
-                    color = questLib:GetRGBForObjective({Collected = done, Needed = total})
+                    color = addon.GetObjectiveCountColor(done, total)
                 end
                 if names then lines[#lines + 1] = "|cffdddddd" .. IndentLines(targetInset, names) .. "|r" end
                 local line = expanded and IndentLines(names and progressInset or targetInset, text)

@@ -330,8 +330,7 @@ local function PublicObjectiveCount(value)
 end
 
 -- Supply only real objective rows to the party view, never the quest story
--- or generic delivery instructions. The formatter creates fresh records
--- because Questie's party color helper writes to its arguments.
+-- or generic delivery instructions. Keep the shared tracker rows untouched.
 local function JournalPartyObjective(text, _, cached, native)
     local done, required
     if native then
@@ -351,14 +350,12 @@ end
 
 local counterTypes = {monster = true, item = true, object = true, reputation = true, killcredit = true, spell = true}
 
--- Match the existing tracker palette, including its 254-step gradients.
--- Events and unknown types change color only on confirmed completion.
-local function TrackerObjectiveColor(kind, completed, progress)
+-- The tracker, map and party views share the same 254-step palette.
+local function ObjectiveColor(completed, amount)
     local profile = Questie and Questie.db and Questie.db.profile
     local mode = profile and profile.trackerColorObjectives
     if not mode or mode == "minimal" or mode == "white" then return "|cFFEEEEEE" end
     if mode == "whiteAndGreen" then return completed and "|cFF28ff28" or "|cFFededed" end
-    local amount = (completed or counterTypes[kind]) and progress or 0
     local r, g, b
     if mode == "whiteToGreen" then
         r, g = 0.937 - amount / 1.282, 0.937 + amount / 15.873
@@ -369,6 +366,14 @@ local function TrackerObjectiveColor(kind, completed, progress)
         r, g, b = 1.843 - amount / 0.593, 1, (2 * amount - 1) * 0.157
     end
     return ("|cFF%02x%02x%02x"):format(r * 254, g * 254, b * 254)
+end
+
+-- Tooltip colors follow the displayed counts, even when the quest has
+-- another requirement before it can be marked complete.
+function addon.GetObjectiveCountColor(done, total)
+    done, total = PublicObjectiveCount(done), PublicObjectiveCount(total)
+    if not done or not total or total <= 0 then return "|cFFededed" end
+    return ObjectiveColor(done == total, math.max(0, math.min(1, done / total)))
 end
 
 local function TrackerObjective(text, completed, objective, native, kind)
@@ -386,7 +391,9 @@ local function TrackerObjective(text, completed, objective, native, kind)
         progress = math.max(0, collected / needed)
     end
     if objective or native then
-        text = TrackerObjectiveColor(kind, completed, progress) .. (objective and objective.Description or text)
+        -- Events and unknown types change color only on confirmed completion.
+        local amount = (completed or counterTypes[kind]) and progress or 0
+        text = ObjectiveColor(completed, amount) .. (objective and objective.Description or text)
     end
     return {text = text, completed = not not completed, progress = progress}
 end

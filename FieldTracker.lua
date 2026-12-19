@@ -442,7 +442,6 @@ local function OpenRowDetails(self)
 end
 
 local forever = QuestieLoader:ImportModule("Forever")
-local questLib = QuestieLoader:ImportModule("QuestieLib")
 local questieTooltips = QuestieLoader:ImportModule("QuestieTooltips")
 local l10n = QuestieLoader:ImportModule("l10n")
 
@@ -543,13 +542,46 @@ local function VisiblePartyMembers(id)
     return visible
 end
 
--- Leave unfamiliar formats and instructions containing multiple fractions intact.
+-- Some locales put a phrase after a trailing counter. Match only phrases
+-- declared by the client, including expanded singular and plural forms.
+local function IsProgressSuffix(suffix)
+    if suffix == "" then return true end
+    local template = (QUEST_MONSTERS_KILLED or ""):gsub("%%%d+%$", "%%")
+    local tail = template:match("%%d/%%d(.+)$")
+    if not tail or tail:find("%", 1, true) then return false end
+    if suffix == tail then return true end
+    local before, forms, after = tail:match("^(.-)|4([^;]+);(.*)$")
+    if forms then
+        for form in forms:gmatch("[^:]+") do
+            if suffix == before .. form .. after then return true end
+        end
+    end
+    return false
+end
+
+-- Keep optional labels in the heading. Only extract a single counter in
+-- the leading Forever or trailing Classic layout.
 local function SplitPartyObjective(text)
-    if not questLib.GetFullObjectiveText then return end
-    local _, last, count = text:find("(%d+/%d+)")
+    local first, last, count = text:find("(%d+/%d+)")
     if not count or text:find("%d+/%d+", last + 1) then return end
-    local title = questLib.GetFullObjectiveText(text)
-    if title and title:find("%S") then return title, count end
+    local left, right = text:sub(1, first - 1), text:sub(last + 1)
+    local prefix, suffix = (OPTIONAL_QUEST_OBJECTIVE_DESCRIPTION or ""):match("^(.-)%%s(.*)$")
+    if prefix and left:sub(1, #prefix) == prefix and right:sub(#right - #suffix + 1) == suffix then
+        left, right = left:sub(#prefix + 1), right:sub(1, #right - #suffix)
+    else
+        prefix, suffix = "", ""
+    end
+    local title
+    if left == "" then
+        title = right:gsub("^%s+", "")
+    elseif IsProgressSuffix(right) then
+        local label = left:match("^(.*):%s*$") or left:match("^(.*)：%s*$")
+        if label then title = label .. right end
+    end
+    if title then
+        title = prefix .. title .. suffix
+        if title:find("%S") then return title, count end
+    end
 end
 
 -- The party tooltip omits blank rows. Pins refer to the original log indices.
@@ -631,7 +663,7 @@ function field:GetPartyProgress(id, allowUntracked, nativeRows, journalRows)
                 -- A status such as "Not on quest" can occupy the first objective slot.
                 -- Match both position and wording before sharing a heading.
                 local title, count = SplitPartyObjective(objective.text)
-                local color = questLib:GetRGBForObjective(objective)
+                local color = count and addon.GetObjectiveCountColor(objective.fulfilled, objective.required)
                 title = title or objective.text
                 local index = position
                 if indices then index = indices[title] end
