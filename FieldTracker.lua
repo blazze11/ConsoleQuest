@@ -446,6 +446,20 @@ local questLib = QuestieLoader:ImportModule("QuestieLib")
 local questieTooltips = QuestieLoader:ImportModule("QuestieTooltips")
 local l10n = QuestieLoader:ImportModule("l10n")
 
+-- Keep Questie's translations for areas absent from the client's map data.
+function addon.TranslateZoneName(area, name)
+    if not l10n then return name end
+    if not name then
+        for _, zones in pairs(l10n.zoneLookup or {}) do
+            if zones[area] then name = zones[area] break end
+        end
+        local categories = l10n.zoneCategoryLookup and l10n.zoneCategoryLookup[9]
+        name = name or (categories and categories[area]) or "Unknown Zone"
+    end
+    local ok, translated = pcall(l10n, name)
+    return ok and translated or name
+end
+
 -- A quick layer invite shouldn't change the objective layout. Track each join
 -- independently of the open quest and keep the order of continuing members.
 local partyJoinDelay = 10
@@ -1973,7 +1987,10 @@ events:SetScript("OnEvent", function(_, event, name)
         UpdatePartyRoster()
         return
     end
-    if event == "PLAYER_ENTERING_WORLD" then UpdatePartyRoster() end
+    if event == "PLAYER_ENTERING_WORLD" then
+        addon.QuestData.ResetAreaNames()
+        UpdatePartyRoster()
+    end
     if event == "ADDON_LOADED" then
         if name == addonName or name == "Blizzard_ObjectiveTracker" then SuppressOtherTrackers() end
         return

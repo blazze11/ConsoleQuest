@@ -16,9 +16,14 @@ end
 
 -- An incomplete objective list (missing DB or character data) must never be
 -- treated as an empty dungeon and clear a saved filter.
-local function CanTrackDungeonQuests()
-    return field:IsAvailable() and questLog.GetInfo and addon.IsQuestieReady() and addon.QuestData.IsReady()
+local function DungeonDataReady()
+    local data = addon.QuestData
+    return data.IsReady() and (not data.IsZoneDataReady or data.IsZoneDataReady())
         and addon.IsDungeonCharacterReady()
+end
+
+local function CanTrackDungeonQuests()
+    return field:IsAvailable() and questLog.GetInfo and addon.IsQuestieReady() and DungeonDataReady()
 end
 
 function addon.GetDungeonTrackingInfo(dungeon)
@@ -153,7 +158,7 @@ function addon.RestoreDungeonTracking()
         return false, "No dungeon filter is active."
     end
     if not addon.IsQuestieReady() then return false, "Questie is still loading." end
-    if not (addon.QuestData.IsReady() and addon.IsDungeonCharacterReady()) then
+    if not DungeonDataReady() then
         return false, "Dungeon quest data is unavailable."
     end
     local current = addon.GetCurrentDungeon()

@@ -17,7 +17,6 @@ local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
 local compat = QuestieLoader:ImportModule("QuestieCompat")
 local mapEligibility = QuestieLoader:ImportModule("TrackerMapEligibility")
 local distanceUtils = QuestieLoader:ImportModule("DistanceUtils")
-local zones = QuestieLoader:ImportModule("ZoneDB")
 local questieAPI = Questie.API
 
 local sorts = {
@@ -1208,9 +1207,9 @@ local function QuestTurnInDestination(id)
         or (quest and quest.IsComplete and quest:IsComplete() == 1))
     if not ready then return end
     local finishers = questData.Quest(id, "finishedBy")
-    if not (finishers and distanceUtils.GetNearestFinisherOrStarter and zones.GetUiMapIdByAreaId) then return end
+    if not (finishers and distanceUtils.GetNearestFinisherOrStarter and questData.GetUiMapIdByAreaId) then return end
     local spawn, area = distanceUtils.GetNearestFinisherOrStarter({NPC = finishers[1], GameObject = finishers[2]})
-    local map = spawn and area and zones:GetUiMapIdByAreaId(area)
+    local map = spawn and area and questData.GetUiMapIdByAreaId(area)
     if map and map > 0 then return map, quest, spawn, true end
 end
 
@@ -1222,7 +1221,7 @@ local function QuestMapDestination(id)
     local capabilities = mapEligibility.GetCapabilities and mapEligibility.GetCapabilities(quest)
     if capabilities and capabilities.canNavigateQuest then
         local spawn, areaId = distanceUtils.GetNearestSpawnForQuest(quest)
-        local mapId = spawn and areaId and zones:GetUiMapIdByAreaId(areaId)
+        local mapId = spawn and areaId and questData.GetUiMapIdByAreaId(areaId)
         if mapId and mapId > 0 then return mapId, capabilities.quest, spawn end
     end
 

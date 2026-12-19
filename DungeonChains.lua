@@ -2,7 +2,6 @@ local _, addon = ...
 local questData = addon.QuestData
 local trackerData = QuestieLoader:ImportModule("TrackerData")
 local distanceUtils = QuestieLoader:ImportModule("DistanceUtils")
-local zones = QuestieLoader:ImportModule("ZoneDB")
 local questLib = QuestieLoader:ImportModule("QuestieLib")
 local professions = QuestieLoader:ImportModule("QuestieProfessions")
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
@@ -77,8 +76,9 @@ local questObjectives = {
     [96078] = "Bring the tablet rubbings to Master Gadrin in Sen'jin Village.",
 }
 
--- ZoneDB also contains raids, battlegrounds and expansion dungeons. List only Forever five-player areas.
-local dungeonAreas = {
+-- Only Forever five-player areas. QuestData checks these before it
+-- publishes zone data so a partial provider cannot retire a saved filter.
+addon.requiredDungeonAreas = {
     209, 491, 717, 718, 719, 721, 722, 796, 1176, 1337, 1477, 1581, 1583, 1584,
     2017, 2057, 2100, 2437, 2557, 16544, 16611, 16732, 16919,
 }
@@ -187,9 +187,9 @@ end
 
 function addon.GetDungeonCatalogue()
     if catalogue then return catalogue, dungeonByArea end
-    local zoneDungeons = zones.GetDungeons and zones:GetDungeons()
+    local zoneDungeons = questData.GetDungeons and questData.GetDungeons()
     local list, areas = {}, {}
-    for _, area in ipairs(dungeonAreas) do
+    for _, area in ipairs(addon.requiredDungeonAreas) do
         local dungeon = zoneDungeons and zoneDungeons[area]
         local wings = dungeonWings[area]
         if wings then
@@ -198,7 +198,7 @@ function addon.GetDungeonCatalogue()
             for _, alias in ipairs(dungeon and dungeon[2] or {}) do areas[alias] = parent end
             for _, wing in ipairs(wings) do AddDungeon(list, areas, wing[1], wing[2], nil, parent) end
         elseif dungeon then
-            local name = zones.GetLocalizedDungeonName and zones:GetLocalizedDungeonName(area) or dungeon[1]
+            local name = questData.GetLocalizedDungeonName and questData.GetLocalizedDungeonName(area) or dungeon[1]
             AddDungeon(list, areas, area, name, dungeon[2])
         end
     end
@@ -213,7 +213,7 @@ function addon.GetDungeonCatalogue()
         return firstDungeon.name < secondDungeon.name
     end)
     if zoneDungeons then catalogue, dungeonByArea = list, areas end
-    return list, areas
+    return list, areas, not zoneDungeons
 end
 
 local pickupDungeons = {}
@@ -579,7 +579,7 @@ end
 
 function addon.GetPanInstanceName(id)
     local area = questData.Quest(id, "zoneOrSort")
-    if area and area > 0 and zones.GetLocalizedDungeonName then return zones:GetLocalizedDungeonName(area) end
+    if area and area > 0 and questData.GetLocalizedDungeonName then return questData.GetLocalizedDungeonName(area) end
 end
 
 local function AddRouteQuest(route, seen, id)
@@ -658,9 +658,9 @@ function addon.GetDungeonRoute(dungeon)
     if dungeon.id == "drowned" then return GetDrownedRoute() or {name = dungeon.name} end
     local route = GetCatalogueRoute(dungeon.id, dungeon.name)
     if route then return route end
-    local _, areas = addon.GetDungeonCatalogue()
+    local _, areas, partial = addon.GetDungeonCatalogue()
     -- QuestieDB replaces the shared ID map when corrections change membership.
-    local ids = addon.IsDungeonCharacterReady() and questData.GetQuestIDs()
+    local ids = not partial and addon.IsDungeonCharacterReady() and questData.GetQuestIDs()
     if ids and ids ~= indexedIDs then
         dungeonRoutes, indexedIDs = {}, ids
         for id in pairs(ids) do
@@ -710,9 +710,9 @@ function addon.GetDungeonQuestStarter(id)
     if not (addon.GetDungeonChain(id) or dungeonByArea and dungeonByArea[questArea]) then return end
     if IsTurnedIn(id) or IsOnQuest(id) or IsUnavailable(id) then return end
     local _, starters = GetEndpoint(id, "startedBy")
-    if not (starters and distanceUtils.GetNearestFinisherOrStarter and zones.GetUiMapIdByAreaId) then return end
+    if not (starters and distanceUtils.GetNearestFinisherOrStarter and questData.GetUiMapIdByAreaId) then return end
     local spawn, area = distanceUtils.GetNearestFinisherOrStarter(starters)
-    local mapId = spawn and area and zones:GetUiMapIdByAreaId(area)
+    local mapId = spawn and area and questData.GetUiMapIdByAreaId(area)
     if mapId and mapId > 0 then return mapId, spawn end
 end
 
@@ -1171,7 +1171,8 @@ end
 
 function addon.GetQuestAreaName(area)
     if type(area) ~= "number" or area <= 0 then return end
-    if zones.GetZoneName then return zones.GetZoneName(area) end
+    local name = questData.GetZoneName and questData.GetZoneName(area)
+    if name then return name end
     if trackerUtils.GetZoneNameByID then return trackerUtils:GetZoneNameByID(area) end
 end
 

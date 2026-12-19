@@ -1,7 +1,6 @@
 local _, addon = ...
-local zones = QuestieLoader:ImportModule("ZoneDB")
 local data = addon.QuestData
-local byMap, builtRevision, builtReady, retryAt
+local byMap, builtRevision, builtReady, builtZones, retryAt
 
 local function AddMap(maps, id)
     if not (issecretvalue and issecretvalue(id)) and type(id) == "number" and id > 0 then
@@ -21,7 +20,7 @@ local function AddSpawns(maps, spawns)
     for area, points in pairs(spawns) do
         if (issecretvalue and issecretvalue(area)) or not IsTable(points) then
             partial = true
-        elseif next(points) and AddMap(maps, zones:GetUiMapIdByAreaId(area)) then
+        elseif next(points) and AddMap(maps, data.GetUiMapIdByAreaId(area)) then
             found = true
         end
     end
@@ -118,8 +117,12 @@ local function BuildCounts(quests, dataReady)
             if not next(maps) and GetQuestUiMapID then AddMap(maps, GetQuestUiMapID(id)) end
             if not ready and not next(maps) then
                 local area = quest.zoneOrSort
-                if not (area and area > 0) and quest.zoneName then area = zones:GetAreaIdByName(quest.zoneName) end
-                if area and area > 0 then AddMap(maps, zones:GetUiMapIdByAreaId(area)) end
+                if not (area and area > 0) and quest.zoneName then
+                    local partial
+                    area, partial = data.GetAreaIdByName(quest.zoneName)
+                    if partial then complete = false end
+                end
+                if area and area > 0 then AddMap(maps, data.GetUiMapIdByAreaId(area)) end
             end
             for mapID in pairs(maps) do
                 local count = counts[mapID] or {0, 0}
@@ -144,10 +147,11 @@ function addon.GetZoneQuestText(mapID)
     if (issecretvalue and issecretvalue(mapID)) or type(mapID) ~= "number" or not addon.IsQuestieReady() then return end
     local quests, revision = addon.GetTrackerQuestSnapshot()
     local ready = data and (not data.IsReady or data.IsReady())
-    if not byMap or builtRevision ~= revision or builtReady ~= ready
+    local zonesReady = data.IsZoneDataReady()
+    if not byMap or builtRevision ~= revision or builtReady ~= ready or builtZones ~= zonesReady
         or (retryAt and (not GetTime or GetTime() >= retryAt)) then
         local lines, complete = BuildCounts(quests, ready)
-        byMap, builtRevision, builtReady = lines, revision, ready
+        byMap, builtRevision, builtReady, builtZones = lines, revision, ready, zonesReady
         -- Pan can request the same summary every frame. Retry partial reads
         -- only while the map is in use, without a recurring timer.
         retryAt = not complete and (GetTime and GetTime() + 1 or 0) or nil
