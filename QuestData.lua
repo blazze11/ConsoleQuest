@@ -590,9 +590,9 @@ end
 
 -- Each provider read makes a fresh copy. A mining quest can reference
 -- thousands of points. Share successful results within one tracker snapshot.
-local itemLocations, activeLocations
+local itemLocations, missingDrops, activeLocations
 function addon.ResetObjectiveLocationCache(progressOnly)
-    if not progressOnly then itemLocations = {} end
+    if not progressOnly then itemLocations, missingDrops = {}, {} end
     activeLocations = {}
 end
 
@@ -624,6 +624,18 @@ local function AddItemSource(list, itemId, kind, id)
         return true
     end
     local source, retry = ReadSource(object and data.Object or data.Npc, id, itemId, not object and filteredNPCs[id])
+    if not source and not retry and kind == "npcDrops" then
+        -- Questie omits nameless drops. Only omit a confirmed absent NPC,
+        -- never an existing record whose name may still be loading.
+        if not data.IsReady() then return nil, true end
+        local exists = db.Npc.Exists
+        if Restricted(exists) then return nil, true end
+        if type(exists) ~= "function" then return end
+        local present = exists(id)
+        if Restricted(present) or not data.IsReady() then return nil, true end
+        if present ~= false then return end
+        return true, nil, true
+    end
     if not source then return nil, object or retry end
     source.TooltipKey = (object and "o_" or "m_") .. id
     if kind == "npcDrops" then source.Hostile = true end
@@ -633,13 +645,14 @@ end
 
 -- Use Questie's insertion order and distinct NPC/object keys for equal distances.
 local sourceFields = {"npcDrops", "vendors", "objectDrops"}
-local function ReadItemLocations(id, native)
+local function BuildItemLocations(id, native)
     if filteredItems[id] then
         if native then return {} end
         return
     end
-    if itemLocations and itemLocations[id] ~= nil then return itemLocations[id] or nil end
+    if itemLocations and itemLocations[id] ~= nil then return itemLocations[id] or nil, nil, missingDrops[id] end
     local list, found = {}, false
+    local omitted
     for _, key in ipairs(sourceFields) do
         local sources = data.Item(id, key)
         if issecretvalue and issecretvalue(sources) then return nil, true end
@@ -650,13 +663,14 @@ local function ReadItemLocations(id, native)
                 count = count + 1
                 if not PositiveInteger(index) or index ~= count or not PositiveInteger(sourceId) then return nil, true end
                 found = true
-                local ok, retry = AddItemSource(list, id, key, sourceId)
+                local ok, retry, absent = AddItemSource(list, id, key, sourceId)
                 if not ok then
                     -- No partial lists. Avoid repeatedly expanding sources for
-                    -- seasonal vendors and NPCs absent from the current DB.
+                    -- seasonal or unresolved sources in the same snapshot.
                     if not retry and itemLocations then itemLocations[id] = false end
                     return nil, retry
                 end
+                if absent then omitted = true end
             end
         end
     end
@@ -664,8 +678,26 @@ local function ReadItemLocations(id, native)
         if native and HasText(data.Item(id, "name")) then return {} end
         return
     end
-    if itemLocations then itemLocations[id] = list end
-    return list
+    if omitted and not next(list) then
+        if itemLocations then itemLocations[id] = false end
+        return
+    end
+    if itemLocations then itemLocations[id], missingDrops[id] = list, omitted end
+    return list, nil, omitted
+end
+
+local function ReadItemLocations(id, native, row)
+    local list, retry, omitted = BuildItemLocations(id, native)
+    if not omitted then return list, retry end
+    -- Retain the tracker's whole list, including any extra locations or
+    -- suppressions. Other quests sharing this item may have no list yet.
+    local tracked = row.spawnList
+    if Restricted(tracked) then return nil, true end
+    if tracked ~= nil then
+        if type(tracked) ~= "table" then return nil, true end
+        if next(tracked) then return end
+    end
+    return list, nil, true
 end
 
 local function ReadGroupNPC(npc, tracked)
@@ -703,7 +735,7 @@ end
 
 -- Extra objectives use references in preference to inline coordinates.
 -- Rebuild the whole group or retain the tracker's existing list intact.
-local function ReadExtraLocations(extra, tracked, native)
+local function ReadExtraLocations(extra, row, native)
     local refs = extra[5]
     if issecretvalue and issecretvalue(refs) then return nil, true end
     if refs == nil then
@@ -713,7 +745,7 @@ local function ReadExtraLocations(extra, tracked, native)
         return {{Name = name, Spawns = spawns}}
     end
     if not ObjectiveList(refs) or not refs[1] then return nil, true end
-    local sources = {}
+    local sources, omitted = {}
     for _, ref in pairs(refs) do
         local kind, id = ref[1], ref[2]
         if (issecretvalue and issecretvalue(kind)) or not PositiveInteger(id) then return nil, true end
@@ -722,18 +754,19 @@ local function ReadExtraLocations(extra, tracked, native)
             if not source or not next(source.Spawns) then return nil, true end
             sources[id] = source
         elseif kind == "monster" then
-            local source, retry = ReadGroupNPC(id, tracked)
+            local source, retry = ReadGroupNPC(id, row.spawnList)
             if not source then return nil, retry end
             sources[id] = source
         elseif kind == "item" then
-            local list, retry = ReadItemLocations(id, native)
+            local list, retry, absent = ReadItemLocations(id, native, row)
             if not list then return nil, retry end
+            if absent then omitted = true end
             for key, source in pairs(list) do sources[key] = source end
         else
             return nil, true
         end
     end
-    return sources
+    return sources, nil, omitted
 end
 
 local function ReadMatchedGroup(target, row, native)
@@ -744,7 +777,7 @@ local function ReadMatchedGroup(target, row, native)
         or not PositiveInteger(original.questId) or original.questId ~= row.questId
         or (issecretvalue and (issecretvalue(original.Id) or issecretvalue(original.isSpecial)))
         or original.Id ~= target.Id or original.isSpecial) then return end
-    if target.Extra then return ReadExtraLocations(target.Extra, row.spawnList) end
+    if target.Extra then return ReadExtraLocations(target.Extra, row) end
     if target.Type == "killcredit" then return ReadCreditLocations(target.Location, row.spawnList) end
     local name = original.Description
     if issecretvalue and issecretvalue(name) then return nil, true end
@@ -761,9 +794,9 @@ local function ReadTargetLocation(target, row, native)
         if issecretvalue and issecretvalue(item) then return nil, true end
         if item == 0 then return {} end
         if not PositiveInteger(item) then return nil, true end
-        return ReadItemLocations(item, native)
+        return ReadItemLocations(item, native, row)
     end
-    if target.Type == "item" then return ReadItemLocations(id, native) end
+    if target.Type == "item" then return ReadItemLocations(id, native, row) end
     if native and target.Type == "reputation" then return {} end
     if target.Type ~= "object" and target.Type ~= "monster" then return end
     if target.Type == "monster" then
@@ -828,7 +861,7 @@ local function ReadNativeLocations(id, tracked)
     if targets == nil then return nil, true end
     if not targets or #targets ~= slots then return end
     if tracked and not ObjectiveList(tracked) then return end
-    local rows, lists = {}, {}
+    local rows, lists, awaitingTracker = {}, {}
     for slot = 1, slots do
         local objective, target = live[slot], targets[slot]
         if objective then
@@ -861,14 +894,16 @@ local function ReadNativeLocations(id, tracked)
                 if previous.Completed and not finished then return end
                 row.spawnList = previous.spawnList
             end
-            local list, partial = ReadTargetLocation(target, row, true)
+            local list, partial, omitted = ReadTargetLocation(target, row, true)
             if not list then return nil, partial end
+            -- Tracker rows can acquire a complete list in place after login.
+            if omitted and tracked then awaitingTracker = true end
             row.spawnList = nil
             rows[index], lists[index] = row, list
         end
     end
     if tracked and next(tracked) and #tracked ~= #rows then return end
-    return {rows = rows, lists = lists, targets = targets, extras = extras}
+    return {rows = rows, lists = lists, targets = targets, extras = extras, awaitingTracker = awaitingTracker}
 end
 
 -- Only publish complete matches. Fall back for the entire quest when a
@@ -886,7 +921,7 @@ function data.GetActiveObjectiveLocations(id, quest)
         local ok, match, partial = pcall(ReadNativeLocations, id, tracked)
         if ok and match then
             match.quest, match.tracked = quest, tracked
-            if activeLocations then activeLocations[id] = match end
+            if activeLocations and not match.awaitingTracker then activeLocations[id] = match end
             return match.rows, match.lists, false, true, match
         end
         retry = not ok or partial
@@ -930,7 +965,7 @@ local function ReadSpecialLocation(id, key, row)
                 if item[1] == key then return end
             end
         end
-        return ReadItemLocations(key)
+        return ReadItemLocations(key, false, row)
     end
     -- Extra rows are keyed by their position in extraObjectives. The link
     -- to a normal objective is independent and can be zero.
@@ -946,7 +981,7 @@ local function ReadSpecialLocation(id, key, row)
         if issecretvalue and (issecretvalue(refs[1][1]) or issecretvalue(refs[1][2])) then return nil, true end
         if row.Type ~= refs[1][1] or row.Id ~= refs[1][2] then return end
     elseif row.Type ~= nil or row.Id ~= nil then return end
-    return ReadExtraLocations(extra, row.spawnList)
+    return ReadExtraLocations(extra, row)
 end
 
 -- Only resolve the rows that Questie exposed. A promotion or an incomplete
@@ -1045,13 +1080,14 @@ local function ReadNativeSpecial(id, match, tracked, useFinished)
                 or (previous.Completed and not row.Completed) or previous.Needed ~= nil or previous.Collected ~= nil then return end
             row.spawnList = previous.spawnList
         end
-        local list, retry
+        local list, retry, omitted
         if row.RealObjectiveIndex then
-            list, retry = ReadExtraLocations(match.extras[key], row.spawnList, true)
+            list, retry, omitted = ReadExtraLocations(match.extras[key], row, true)
         else
-            list, retry = ReadItemLocations(key, true)
+            list, retry, omitted = ReadItemLocations(key, true, row)
         end
         if not list then return nil, nil, retry end
+        if omitted and tracked then return end
         lists[key] = list
     end
     return rows, lists
