@@ -398,16 +398,18 @@ local function RestoreMapObjectiveNames(id, lines, rows, textKey)
     if readable == #lines then return restored end
 end
 
-local function JournalObjective(text, completed, _, native)
-    if native then return (completed and colorCodes.completed or "|cfff2e8d5") .. text .. "|r" end
-    return text
+local function CompletedObjective(text)
+    return colorCodes.completed .. text .. "|r"
 end
 
-local function TurnedInObjectives(id, accepted, override)
-    -- Require confirmed absence. An active repeatable can have prior credit.
-    if accepted ~= false or not addon.GetTurnedInQuestID then return end
-    local credit = addon.GetTurnedInQuestID(id)
-    if not credit then return end
+local function JournalObjective(text, completed, _, native, _, chain)
+    if not native then return text end
+    -- A ready quest can still have an unfinished optional event.
+    if completed and (native.finished or ObjectiveInstruction(text) == text) then return CompletedObjective(text) end
+    return chain and text or ("|cfff2e8d5" .. text .. "|r")
+end
+
+local function TurnedInObjectives(id, override)
     local list = StoredObjectiveLines(id, ObjectiveText, {})
     if #list == 0 then
         local entry = addon.foreverDungeonQuestOverrides and addon.foreverDungeonQuestOverrides[id]
@@ -425,25 +427,40 @@ local function TurnedInObjectives(id, accepted, override)
             end
         end
     end
-    local status = credit == id and "Turned in" or "Completed via another quest"
-    table.insert(list, 1, colorCodes.completed .. status .. "|r")
     return list
 end
 
-local function Objectives(id, quest, override, instructions)
-    local accepted = quest ~= nil or addon.IsQuestInLog(id, true)
-    local list = TurnedInObjectives(id, accepted, override)
-        or ObjectiveLines(id, quest, JournalObjective, accepted, not override and instructions or false)
+local function DetailObjectiveLines(id, quest, accepted, credit, override, instructions, chain)
+    local list = credit and TurnedInObjectives(id, override)
+    if not list then
+        local rows
+        list, rows = ObjectiveLines(id, quest, JournalObjective, accepted, instructions, chain)
+        -- Actual counters have their own completion flags. For instructions
+        -- alone, require a confirmed turn-in or a verified delivery item.
+        if rows then return list end
+        if #list == 0 then list[1] = override or (HasObjectiveText(instructions) and instructions or nil) end
+        if not accepted or #list == 0 or addon.GetQuestLogState(id) ~= 1 then return list end
+    end
+    for i, text in ipairs(list) do
+        if ObjectiveInstruction(text) == text then list[i] = CompletedObjective(text) end
+    end
+    return list
+end
+
+local function Objectives(id, quest, override, instructions, credit)
+    local accepted = not credit and (quest ~= nil or addon.IsQuestInLog(id, true))
+    local list = DetailObjectiveLines(id, quest, accepted, credit, override, not override and instructions or false)
     if #list > 0 then return table.concat(list, "\n") end
-    return override or (HasObjectiveText(instructions) and instructions) or missingObjectives
+    if not credit then return missingObjectives end
 end
 
 function addon.GetChainTrackerObjectives(id, includeUnlogged, stepName)
     local quest, accepted = DisplayQuest(id)
     if not (accepted or includeUnlogged) then return end
 
-    local objectives = TurnedInObjectives(id, accepted) or ObjectiveLines(id, quest, ObjectiveText, accepted)
-    if #objectives == 0 then return missingObjectives end
+    local credit = accepted == false and addon.GetTurnedInQuestID and addon.GetTurnedInQuestID(id)
+    local objectives = DetailObjectiveLines(id, quest, accepted, credit, nil, nil, true)
+    if #objectives == 0 and not credit then return missingObjectives end
     local title = stepName and PlainObjectiveText(stepName)
     local visible = {}
     for _, text in ipairs(objectives) do
@@ -2343,8 +2360,28 @@ local function WatchQuestParty(self, id)
     end
 end
 
+-- Navigation can carry the log's old localized status into a past quest.
+local function WithoutLogStatus(name)
+    local translate = addon.TranslateQuestLabel
+    for _, state in ipairs({"Complete", "Failed"}) do
+        local suffix = " " .. translate("(") .. translate(state) .. translate(")")
+        if name:sub(-#suffix) == suffix then return name:sub(1, -#suffix - 1) end
+        suffix = " (" .. state .. ")"
+        if name:sub(-#suffix) == suffix then return name:sub(1, -#suffix - 1) end
+    end
+    return name
+end
+
 local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     local quest, accepted = DisplayQuest(id)
+    -- Never label an active repeat or an unreadable log as a past hand-in.
+    local credit = accepted == false and addon.GetTurnedInQuestID(id)
+    local title = self.plainName
+    if credit then
+        self.plainName = WithoutLogStatus(title)
+        title = self.plainName .. (credit == id and " (Turned in)" or " (Completed via another quest)")
+    end
+    if title and nameText:GetText() ~= title then nameText:SetText(title) end
     local dungeonRoute, chainRoot = self:GetQuestChain()
     local minimumLevel = addon.GetQuestMinimumLevel(id, dungeonRoute)
     local levelRequirement = minimumLevel and minimumLevel > 0 and ("Requires level " .. minimumLevel)
@@ -2383,13 +2420,14 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     local preview = dungeonRoute and addon.GetDungeonQuestPreview(dungeonRoute, id, chainRoot)
     local override = addon.foreverDungeonQuestOverrides[id]
     local objectiveNote = preview and preview.objectiveNote or override and override.objectiveNote
-    addRow("Objectives", "heading")
     -- Completion and party-only rows can omit the player's actual quest instructions.
     local progress = self.partyProgress
+    local text
     if not (progress and progress.hasPlayerObjectives) then
-        local text = Objectives(id, quest, preview and preview.objective, objectives)
-        if not progress or text ~= missingObjectives then addRow(text) end
+        text = Objectives(id, quest, preview and preview.objective, objectives, credit)
     end
+    if text or progress or objectiveNote then addRow("Objectives", "heading") end
+    if text and (not progress or text ~= missingObjectives) then addRow(text) end
     for i, group in ipairs(progress or {}) do
         if group.title then addRow(group.title, i > 1 and "partyObjective" or nil) end
         for j, row in ipairs(group) do
@@ -3178,8 +3216,8 @@ function card:LoadQuest(id, name, previous)
         self.loaded = ReadAPIResult(rewardDataAvailable, id) == true
         self.pending = not self.loaded and questLog.RequestLoadQuestByID ~= nil
     end
-    local plainName = name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-    nameText:SetText(self.chain and self.chain.name or plainName)
+    self.plainName = name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    nameText:SetText(self.chain and self.chain.name or self.plainName)
     nameText:SetPoint("TOPRIGHT", self.boss and -103 or self:IsQuestPage() and -33 or -34, -16)
     self:Show()
     self:Refresh(true)
