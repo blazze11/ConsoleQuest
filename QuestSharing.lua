@@ -28,9 +28,9 @@ local function HasLiveRow(id)
         and not IsSecret(row.isHeader) and not row.isHeader and not IsSecret(row.questID) and row.questID == id
 end
 
--- Only the legacy eligibility check and the push itself require selection.
--- Recheck both the row and the selected ID after any selection callbacks.
-local function WithSelectedQuest(id, batch)
+-- Sharing and abandonment both act on the selected log entry. Never
+-- restore over a newer selection made by another callback.
+local function WithSelectedQuest(id, action, batch)
     local previous = SelectedQuest()
     if previous == nil then return false end
     local ok, result = pcall(function()
@@ -39,24 +39,87 @@ local function WithSelectedQuest(id, batch)
             local changed = log.SetSelectedQuest(id)
             if IsSecret(changed) or changed == false then return false end
         end
-        if SelectedQuest() ~= id then return false end
-        local eligible
-        if log.IsPushableQuest then
-            eligible = log.IsPushableQuest(id)
-        else
-            eligible = GetQuestLogPushable()
-        end
-        if IsSecret(eligible) or not eligible or (log.IsPushableQuest and eligible ~= true) then return false end
-        if not batch then return true end
-        if not HasLiveRow(id) or SelectedQuest() ~= id or activeBatch ~= batch
-            or InCombatLockdown() or not IsInGroup() then return false end
-        local sent = QuestLogPushQuest()
-        return not IsSecret(sent) and sent ~= false
+        if SelectedQuest() ~= id or not HasLiveRow(id) or InCombatLockdown() then return false end
+        return action(id, batch)
     end)
     if previous ~= id and not InCombatLockdown() and SelectedQuest() == id then
         pcall(log.SetSelectedQuest, previous)
     end
     return ok and result
+end
+
+local function CheckOrShareQuest(id, batch)
+    local eligible
+    if log.IsPushableQuest then
+        eligible = log.IsPushableQuest(id)
+    else
+        eligible = GetQuestLogPushable()
+    end
+    if IsSecret(eligible) or not eligible or (log.IsPushableQuest and eligible ~= true) then return false end
+    if not batch then return true end
+    if not HasLiveRow(id) or SelectedQuest() ~= id or activeBatch ~= batch
+        or InCombatLockdown() or not IsInGroup() then return false end
+    local sent = QuestLogPushQuest()
+    return not IsSecret(sent) and sent ~= false
+end
+
+function addon.CanRequestAbandon(id)
+    if not (addon.IsQuestInLog(id) and not InCombatLockdown() and log.CanAbandonQuest
+        and log.GetSelectedQuest and log.SetSelectedQuest and log.GetInfo and log.GetLogIndexForQuestID
+        and log.SetAbandonQuest and log.GetAbandonQuest and log.GetAbandonQuestItems
+        and StaticPopup_Show and StaticPopup_Visible) then return false end
+    local ok, allowed = pcall(log.CanAbandonQuest, id)
+    return ok and not IsSecret(allowed) and allowed == true
+end
+
+local function AbandonPopupOpen()
+    return StaticPopup_Visible("ABANDON_QUEST") or StaticPopup_Visible("ABANDON_QUEST_WITH_ITEMS")
+end
+
+local function PrepareAbandonConfirmation(id)
+    local title = addon.GetLiveQuestTitle(id)
+    if not title or not addon.CanRequestAbandon(id) or AbandonPopupOpen() or SelectedQuest() ~= id then return false end
+    -- WoW remembers this ID independently of the visible log selection.
+    -- Only Blizzard's confirmation dialog can actually remove the quest.
+    local marked = log.SetAbandonQuest()
+    if IsSecret(marked) or marked == false then return false end
+    local target = log.GetAbandonQuest()
+    if IsSecret(target) or target ~= id then return false end
+    local items = log.GetAbandonQuestItems()
+    if IsSecret(items) or (items ~= nil and (type(items) ~= "table"
+        or (issecrettable and issecrettable(items)))) then return false end
+    local names = {}
+    local getItem = C_Item and C_Item.GetItemInfo or GetItemInfo
+    for _, item in ipairs(items or {}) do
+        if IsSecret(item) or type(item) ~= "number" or item <= 0 then return false end
+        local name = getItem and getItem(item)
+        if IsSecret(name) then return false end
+        -- A cold item cache must never turn an item warning into a plain prompt.
+        names[#names + 1] = type(name) == "string" and name ~= "" and name or ("Item #" .. item)
+    end
+    -- Refuse incomplete warnings if the returned list has gaps.
+    for index in pairs(items or {}) do
+        if IsSecret(index) or not names[index] then return false end
+    end
+    if SelectedQuest() ~= id then return false end
+    return {title = title, items = #names > 0 and table.concat(names, ", ") or nil}
+end
+
+function addon.RequestQuestAbandon(id)
+    if not addon.CanRequestAbandon(id) or AbandonPopupOpen() then return false end
+    local prompt = WithSelectedQuest(id, PrepareAbandonConfirmation)
+    local frame = QuestLogExFrame or ClassicQuestLog or QuestLogFrame
+    if not InCombatLockdown() and frame and frame:IsShown() and QuestLog_Update then QuestLog_Update() end
+    -- Restoring the previous selection and refreshing an open log can both
+    -- run callbacks. Verify the pending ID only after those have finished.
+    if not prompt or not addon.CanRequestAbandon(id) or addon.GetLiveQuestTitle(id) ~= prompt.title
+        or AbandonPopupOpen() then return false end
+    local ok, target = pcall(log.GetAbandonQuest)
+    if not ok or IsSecret(target) or target ~= id then return false end
+    if prompt.items then
+        return StaticPopup_Show("ABANDON_QUEST_WITH_ITEMS", prompt.title, prompt.items) ~= nil
+    end
+    return StaticPopup_Show("ABANDON_QUEST", prompt.title) ~= nil
 end
 
 function addon.CanShareQuest(id)
@@ -67,7 +130,7 @@ function addon.CanShareQuest(id)
         local ok, eligible = pcall(log.IsPushableQuest, id)
         return ok and not IsSecret(eligible) and eligible == true
     end
-    return GetQuestLogPushable and WithSelectedQuest(id)
+    return GetQuestLogPushable and WithSelectedQuest(id, CheckOrShareQuest)
 end
 
 function addon.GetDungeonShareQuests(route)
@@ -130,7 +193,7 @@ local function ShareNextQuest(batch)
     end
     local request = {pending = pending}
     batch.request = request
-    if not WithSelectedQuest(id, batch) then
+    if not WithSelectedQuest(id, CheckOrShareQuest, batch) then
         if activeBatch == batch then addon.CancelQuestSharing("Could not share the quest. Try again.") end
         return
     end

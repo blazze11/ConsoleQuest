@@ -1060,7 +1060,7 @@ local function RefreshLegend(entry)
     local left, right, action, shortcut, extra
     if entry and entry.expandable then left = entry.isCollapsed and "Expand" or "Collapse" end
     if entry and entry.id then
-        if trackerMenu.GetMenuForQuest and addon.IsQuestInLog(entry.id) then right = "Actions" end
+        if addon.IsQuestInLog(entry.id) then right = "Actions" end
         action = "Details"
         local focusTarget, focused = GetFocusTarget(entry.id)
         if focusTarget then shortcut = focused and "Unfocus" or "Focus" end
@@ -2351,7 +2351,7 @@ local function AddWowheadAction(options, id)
 end
 
 local function AddQuestieAction(options, builder, quest, label, icon, description, leaveTracker)
-    if not trackerMenu[builder] then return end
+    if not trackerMenu or not trackerMenu[builder] then return end
     local first = #options + 1
     trackerMenu[builder](options, quest)
     for i = first, #options do
@@ -2631,10 +2631,10 @@ end
 local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
     if not (entry and entry.id) then return end
     local options, id = {}, entry.id
-    local quest = trackerMenu.GetMenuForQuest and mapEligibility.GetCapabilities
-        and addon.IsQuestInLog(id) and trackerData.GetQuest(id)
-    local capabilities = quest and mapEligibility.GetCapabilities(quest)
-    if (quest or entry.fromPin) and not fromDetails then
+    local accepted = addon.IsQuestInLog(id)
+    local quest = accepted and trackerData and trackerData.GetQuest and trackerData.GetQuest(id)
+    local capabilities = quest and mapEligibility and mapEligibility.GetCapabilities and mapEligibility.GetCapabilities(quest)
+    if (accepted or entry.fromPin) and not fromDetails then
         options[#options + 1] = {
             text = "Open Quest Details",
             description = entry.fromPin and "Read the full objectives and rewards in the journal.",
@@ -2673,13 +2673,13 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
         }
     end
     local map, mappedQuest, _, turnIn = QuestMapDestination(id)
-    local showTurnIn = turnIn and (quest or fromDetails or entry.step)
+    local showTurnIn = turnIn and (accepted or fromDetails or entry.step)
     local showUnloggedQuest = not quest and (entry.step or (fromDetails and details.chain))
     if map and (showTurnIn or showUnloggedQuest) then
         options[#options + 1] = {
             text = turnIn and "Show Turn-in on Map" or "Show Quest on Map",
             icon = turnIn and "turnIn" or "dungeon",
-            allowOutsideLog = not quest,
+            allowOutsideLog = not accepted,
             func = function() ShowTrackerQuestOnMap(entry) end,
         }
     elseif mappedQuest and capabilities and capabilities.canShowFinisher then
@@ -2712,7 +2712,7 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
             end,
         }
     end
-    if quest then
+    if accepted then
         local tracked = addon.IsControllerQuestTracked(id)
         options[#options + 1] = {
             text = tracked and "Hide Quest from Tracker" or "Show Quest in Tracker",
@@ -2722,12 +2722,12 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
         }
     end
     local route = fromDetails and details.chain
-    if (quest or route) and addon.CanShareQuest and addon.CanShareQuest(id) then
+    if (accepted or route) and addon.CanShareQuest and addon.CanShareQuest(id) then
         options[#options + 1] = {
             text = "Share Quest with Party",
             description = "Offer this quest to party members who can accept it.",
             icon = "share",
-            allowOutsideLog = not quest,
+            allowOutsideLog = not accepted,
             func = function() addon.ShareQuests({id}) end,
         }
     end
@@ -2749,11 +2749,20 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
             hidden and "Allow Questie to show this quest's objective pins again."
                 or "Hides this quest's objective pins on the map and minimap. Turn-in pins stay visible.")
     end
-    if quest then AddQuestLinkActions(options, quest) end
-    if quest or fromDetails or fromMap or entry.step then AddWowheadAction(options, id) end
-    if quest then
-        AddQuestieAction(options, "addAbandonedQuest", quest, "Abandon Quest", "abandon",
-            "Ask for confirmation before removing the quest from your log.", true)
+    if accepted then AddQuestLinkActions(options, quest or {Id = id}) end
+    if accepted or fromDetails or fromMap or entry.step then AddWowheadAction(options, id) end
+    if accepted and addon.CanRequestAbandon(id) then
+        options[#options + 1] = {
+            text = "Abandon Quest",
+            description = "Ask for confirmation before removing the quest from your log.",
+            icon = "abandon",
+            leaveTracker = true,
+            func = function()
+                if not addon.RequestQuestAbandon(id) then
+                    print("Console Quest: Could not open the confirmation. Check your quest log and try again.")
+                end
+            end,
+        }
     end
     return ShowQuestActions(entry, options, fromMap, closePanel)
 end
