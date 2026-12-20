@@ -903,6 +903,7 @@ local function GetSelectedMapPin(view, display)
     return GetMapPinNode(ConsolePort:GetCursorNode(), map.ScrollContainer, map:GetCanvas())
 end
 
+local SetMapCursorBindings
 local function StartMapPan(useStartMode)
     local view, display = GetPanView()
     if not view or GetOpenMenu() or GetCurrentKeyBoardFocus() then return end
@@ -919,6 +920,7 @@ local function StartMapPan(useStartMode)
         panSettings.autoSwitch = false
     end
     addon.CancelCenteredQuestPin()
+    SetMapCursorBindings(nil)
     local cursor = ConsolePortCursor
     if cursorAPI and cursorAPI.SetCursorObstructor and cursor and cursor.SetEnabled then
         panCursor = cursor
@@ -2240,29 +2242,43 @@ local function AddCursorPrompt(prompts, setting, defaultKey, fallback, label)
 end
 
 local cursor = ConsolePortCursor
-local cursorDB = cursorAPI and cursorAPI.GetData and cursorAPI:GetData()
-local cursorLayers = cursorDB and cursorDB.Layers
+local cursorState = {db = cursorAPI and cursorAPI.GetData and cursorAPI:GetData()}
+local cursorLayers = cursorState.db and cursorState.db.Layers
 local mapCursorBindings
-local mapCursorBindingMode
 
 local function BindMapCursorClick(key, button)
+    local trigger = button == "MapTrigger"
     if cursorLayers then
-        cursorLayers:Claim(mapCursorBindings, "MODAL", key, "click", mapCursorBindings, button)
+        -- Above gameplay bindings, below ConsolePort's own cursor clicks and navigation.
+        cursorLayers:Claim(mapCursorBindings, trigger and "OVERRIDE" or "MODAL", key, "click", mapCursorBindings, button)
     else
-        SetOverrideBindingClick(mapCursorBindings, true, key, mapCursorBindings:GetName(), button)
+        local db = cursorState.db
+        if trigger and CanUseCursor() and db and (db("Settings/UICursorLeftClick") == key
+            or db("Settings/UICursorRightClick") == key or db("Settings/UICursorSpecial") == key
+            or db("Settings/UICursorCancel") == key) then return end
+        SetOverrideBindingClick(mapCursorBindings, not trigger, key, mapCursorBindings:GetName(), button)
     end
 end
 
-local function SetMapCursorBindings(mode)
-    if not mapCursorBindings or mode == mapCursorBindingMode or InCombatLockdown() then return end
-    if mapCursorBindingMode then
+SetMapCursorBindings = function(mode)
+    if not mapCursorBindings or mode == cursorState.mode or InCombatLockdown() then return end
+    if cursorState.mode then
         if cursorLayers then
             cursorLayers:ReleaseAll(mapCursorBindings)
         else
             ClearOverrideBindings(mapCursorBindings)
         end
     end
-    mapCursorBindingMode = mode
+    cursorState.mode = mode
+    if not mode then return end
+    -- A short tap of an emulated modifier can also fire Interact on release.
+    -- Consume just that binding, leaving Shift tooltip updates and chords intact.
+    for _, key in ipairs({panTooltipKey, panExpandedTooltipKey}) do
+        if mode ~= "pointer" or not GetCVar or (GetCVar("GamePadCursorLeftClick") ~= key
+            and GetCVar("GamePadCursorRightClick") ~= key) then
+            BindMapCursorClick(key, "MapTrigger")
+        end
+    end
     if mode == "row" then
         BindMapCursorClick(questRowMenuKey, "RightButton")
         BindMapCursorClick(questFocusKey, "MiddleButton")
@@ -2278,12 +2294,43 @@ local function SetMapCursorBindings(mode)
     end
 end
 
+local function GetMapPointerMode()
+    if not HasFreeMapCursor() then
+        -- Forever leaves the soft cursor visible while focus is on the quest list.
+        if SoftCursor and SoftCursor:IsShown() and InputUtil and InputUtil.IsGamepadUIEnabled
+            and InputUtil.IsGamepadUIEnabled() and map.IsCanvasGamepadFocus and map:IsCanvasGamepadFocus() then
+            return "soft"
+        end
+        return
+    end
+    -- A free pointer can be over a different window covering the map.
+    if not map:IsMouseOver() then return end
+    if GetMouseFoci then
+        local ok, within = pcall(function() return IsWithin(GetMouseFoci()[1], map) end)
+        if not ok or not within then return end
+    end
+    return "pointer"
+end
+
 local function GetMapCursorTarget(node)
-    if not node or not CanUseCursor() or panInput:IsShown() or GetOpenMenu() or GetCurrentKeyBoardFocus()
-        or ConsolePort:GetCursorNode() ~= node then return end
-    if node.Click and IsQuestRow(node, GetQuestList()) then return "row", node.questID end
-    local id, name = GetPinQuest(node)
-    if id then return "pin", id, name end
+    if not map:IsShown() or panInput:IsShown() or cursorState.panel or InCombatLockdown()
+        or (GameMenuFrame and GameMenuFrame:IsShown()) or (SpellIsTargeting and SpellIsTargeting()) then return end
+    local pointer
+    if cursorAPI and cursorAPI:IsCursorActive() then
+        if not node or ConsolePort:GetCursorNode() ~= node or not node:IsVisible() then return end
+    else
+        pointer = GetMapPointerMode()
+        if not pointer then return end
+    end
+    local view = OpenMap and OpenMap.GetModule and OpenMap:GetModule("worldmap")
+    if GetOpenMenu() or GetCurrentKeyBoardFocus() or (view and view.MenuShown and view.MenuShown()) then return end
+    if pointer then return pointer end
+    if not islandNotice:IsShown() then
+        if node.Click and IsQuestRow(node, GetQuestList()) then return "row", node.questID end
+        local id, name = GetPinQuest(node)
+        if id then return "pin", id, name end
+    end
+    if IsWithin(node, map) then return "map" end
 end
 
 local function OpenControllerMapPanel(scope, validate, open, restore)
@@ -2294,6 +2341,7 @@ local function OpenControllerMapPanel(scope, validate, open, restore)
         local cursor = ConsolePortCursor
         local hadCursor = ConsolePort:IsCursorActive() and cursor and cursor.SetEnabled
         local function ReleaseCursor(leavingForAction)
+            cursorState.panel = nil
             if ConsolePort.SetCursorObstructor then ConsolePort:SetCursorObstructor(scope, false) end
             if InCombatLockdown() then return end
             C_Timer.After(0, function()
@@ -2303,6 +2351,7 @@ local function OpenControllerMapPanel(scope, validate, open, restore)
             end)
         end
         if open(ReleaseCursor) then
+            cursorState.panel = true
             SetMapCursorBindings(nil)
             if ConsolePort.SetCursorObstructor then ConsolePort:SetCursorObstructor(scope, true) end
             if hadCursor and ConsolePort:IsCursorActive() then cursor:SetEnabled(false) end
@@ -2380,8 +2429,8 @@ local function UpdateHint()
         LayoutMapHeader()
     end
     if IsMapValue(mapID, "number") and mapID == 2521 and not addon.GetOpenMapDisplay(OpenMapAPI) then
-        SetMapCursorBindings(nil)
         LayoutIslandNotice()
+        SetMapCursorBindings(GetMapCursorTarget(CanUseCursor() and ConsolePort:GetCursorNode()))
         hint:Show()
         return
     elseif islandNotice:IsShown() then
@@ -2492,6 +2541,7 @@ end
 if GameMenuFrame then
     GameMenuFrame:HookScript("OnShow", function()
         if map:IsShown() then
+            SetMapCursorBindings(nil)
             if panHover and panHover.tooltip then SetPanHover(nil) end
             CloseMapTooltip()
         end
@@ -2549,8 +2599,6 @@ panInput:SetScript("OnEvent", function(_, event)
     addon.CancelCenteredQuestPin()
 end)
 
-if not cursorAPI then return end
-
 -- Own the temporary bindings so ConsolePort's cursor bindings can resume when focus leaves a quest row or pin.
 mapCursorBindings = addon.CreateFrame("Button", "MapCursorBindings", UIParent,
     "SecureHandlerStateTemplate")
@@ -2558,7 +2606,7 @@ mapCursorBindings:Hide()
 mapCursorBindings:RegisterForClicks("AnyUp")
 if cursorLayers then mapCursorBindings:SetFrameRef("layers", cursorLayers) end
 function mapCursorBindings:ForgetBindings()
-    mapCursorBindingMode = nil
+    cursorState.mode = nil
 end
 mapCursorBindings:SetAttribute("_onstate-combat", [[
     if newstate == "combat" then
@@ -2572,6 +2620,8 @@ mapCursorBindings:SetAttribute("_onstate-combat", [[
     end
 ]])
 RegisterStateDriver(mapCursorBindings, "combat", "[combat] combat; nocombat")
+
+if not cursorAPI then return end
 
 local function RestoreQuestCursor(list, questId)
     if not (list and questId) then return end
@@ -2606,9 +2656,10 @@ local function OpenControllerQuestDetails(list, questId, name, pin, actions)
 end
 
 mapCursorBindings:SetScript("OnClick", function(_, button)
+    if button == "MapTrigger" then return end
     local node = ConsolePort:GetCursorNode()
     local mode, id, name = GetMapCursorTarget(node)
-    if not mode or mode ~= mapCursorBindingMode then return end
+    if not mode or mode ~= cursorState.mode then return end
     if button == "MiddleButton" then
         local focused, useQuestie = GetQuestFocusState(id)
         if focused ~= nil then ToggleQuestFocus(id, focused, useQuestie) end
