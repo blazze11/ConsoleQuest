@@ -102,6 +102,15 @@ local function Changed(first, second)
 end
 
 local windows, alarm, readDay = {}
+local function OnBoundary()
+    alarm = nil
+    addon.RefreshQuestCalendar()
+    -- An unreadable clock leaves no next boundary. Retry once, then wait for events.
+    if not alarm and C_Timer and C_Timer.NewTimer then
+        alarm = C_Timer.NewTimer(2, addon.RefreshQuestCalendar)
+    end
+end
+
 function addon.RefreshQuestCalendar()
     local vendors = {}
     local ok, now, today, minute = pcall(ReadClock)
@@ -134,7 +143,7 @@ function addon.RefreshQuestCalendar()
     if alarm then alarm:Cancel() end
     if C_Timer and C_Timer.NewTimer then
         local seconds = GetServerTime and GetServerTime() % 60 or 0
-        alarm = C_Timer.NewTimer((boundary - minute) * 60 - seconds + 1, addon.RefreshQuestCalendar)
+        alarm = C_Timer.NewTimer((boundary - minute) * 60 - seconds + 1, OnBoundary)
     end
     if Changed(active, nextActive) or Changed(nextActive, active) then
         active = nextActive
