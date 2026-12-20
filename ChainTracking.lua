@@ -1,10 +1,14 @@
 local _, addon = ...
 
-local questieAPI = Questie.API
 local refreshQueued
 
 function addon.IsQuestieReady()
-    if questieAPI and questieAPI.RegisterOnReady then return questieAPI.isReady == true end
+    local api = Questie.API
+    if type(api) == "table" then
+        local ready = api.isReady
+        if ready ~= nil or api.RegisterOnReady ~= nil then return ready == true end
+    end
+    -- Only older builds without either public readiness field need this fallback.
     return Questie.started == true
 end
 
@@ -201,6 +205,7 @@ events:RegisterEvent("QUEST_TURNED_IN")
 events:RegisterEvent("PLAYER_LEVEL_UP")
 events:SetScript("OnEvent", addon.QueueChainTrackerRefresh)
 
-if questieAPI and questieAPI.RegisterOnReady then
-    questieAPI.RegisterOnReady(addon.QueueChainTrackerRefresh)
+local api = Questie.API
+if type(api) == "table" and type(api.RegisterOnReady) == "function" then
+    api.RegisterOnReady(addon.QueueChainTrackerRefresh)
 end
