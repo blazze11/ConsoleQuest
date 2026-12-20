@@ -145,8 +145,18 @@ local function MatchesText(record, text)
     if not record.names then return true end
     local name = record.names[record.position]
     if not name or not text:find(name, 1, true) then return false end
+    local nested
     for i, other in pairs(record.names) do
-        if i ~= record.position and text:find(other, 1, true) then return false end
+        if i ~= record.position then
+            local first = text:find(other, 1, true)
+            if first then
+                -- Only ignore one shorter item name contained in this one, as in
+                -- Pristine Fel-Slime Crystal. A second occurrence is ambiguous.
+                if nested or record.kind ~= "item" or #name <= #other or not name:find(other, 1, true)
+                    or text:find(other, first + 1, true) then return false end
+                nested = true
+            end
+        end
     end
     return true
 end
