@@ -39,9 +39,14 @@ local function AddObjectiveList(maps, list)
 end
 
 local function AddObjectives(maps, objectives, locations, special)
-    if not IsTable(objectives) then return end
+    if not IsTable(objectives) then return true end
+    local complete = true
     for index, objective in pairs(objectives) do
-        if IsTable(objective) and not (issecretvalue and issecretvalue(objective.Completed)) and not objective.Completed then
+        local readable = IsTable(objective)
+        local finished = readable and objective.Completed
+        if issecretvalue and issecretvalue(finished) then
+            complete = false
+        elseif readable and not finished then
             local list = locations and locations[index]
             if special and list and IsTable(objective.spawnList) and next(objective.spawnList) then
                 -- A coordinate can be usable for distance but lack a zone map.
@@ -57,6 +62,7 @@ local function AddObjectives(maps, objectives, locations, special)
             end
         end
     end
+    return complete
 end
 
 local function AddFinisherSpawns(maps, reader, id)
@@ -101,31 +107,36 @@ local function AddQuestZone(maps, id, quest, label)
     return complete
 end
 
+local function CollectQuestMaps(maps, id, quest, ready, dataReady)
+    if ready then
+        if not dataReady then return true end
+        local finishers, retry = data.GetQuestFinishers(id, quest)
+        return (not finishers or AddFinishers(maps, finishers)) and not retry
+    end
+    local rows, locations, retry, _, match = data.GetActiveObjectiveLocations(id, quest)
+    local extra, special, retrySpecial = data.GetActiveSpecialLocations(id, quest, match)
+    local complete = AddObjectives(maps, rows, locations)
+    local extrasComplete = AddObjectives(maps, extra, special, true)
+    return complete and extrasComplete and not (retry or retrySpecial)
+end
+
 local function BuildCounts(quests, labels, dataReady)
     local counts, complete = {}, true
     for id, label in pairs(labels or quests) do
-        -- Use the guarded label for a proxy's location fields only. Always
-        -- resolve state from the source, never the journal's last render.
+        -- Resolve state from the source, never the journal's last render.
         local source = label
         if labels then source = label.source end
-        local quest = source and getmetatable(source) == nil and source or label
+        local quest = labels and addon.GetDisplayLocationSource(label, source) or source
         local state, verified = addon.GetAcceptedQuestState(id, source)
         if not verified then complete = false end
         if state ~= -1 then
             local ready = state == 1
             local maps = {}
-            if ready then
-                if dataReady then
-                    local finishers, retry = data.GetQuestFinishers(id, quest)
-                    if (finishers and not AddFinishers(maps, finishers)) or retry then complete = false end
-                end
-            else
-                local rows, locations, retry, _, match = data.GetActiveObjectiveLocations(id, quest)
-                local extra, special, retrySpecial = data.GetActiveSpecialLocations(id, quest, match)
-                if retry or retrySpecial then complete = false end
-                AddObjectives(maps, rows, locations)
-                AddObjectives(maps, extra, special, true)
-            end
+            -- A nested read can fail midway through a quest. Discard its
+            -- partial locations and retry through the usual summary throttle.
+            local ok, collected = pcall(CollectQuestMaps, maps, id, quest, ready, dataReady)
+            if not ok then maps = {} end
+            if not ok or not collected then complete = false end
             -- For database-unknown quests use the client's quest map. An active quest
             -- can also fall back to its log zone. A log header alone cannot locate a turn-in.
             if not next(maps) and GetQuestUiMapID then

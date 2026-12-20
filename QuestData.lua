@@ -77,9 +77,13 @@ local function ReadAreaMap(source, maps)
     return true
 end
 
+local function Restricted(value)
+    return (issecretvalue and issecretvalue(value))
+        or (type(value) == "table" and issecrettable and issecrettable(value))
+end
+
 local function ReadableTable(value)
-    return type(value) == "table" and not (issecretvalue and issecretvalue(value))
-        and not (issecrettable and issecrettable(value))
+    return type(value) == "table" and not Restricted(value)
 end
 
 local function HasText(value)
@@ -773,14 +777,22 @@ local function ReadTargetLocation(target, row, native)
             if not ReadableTable(list) then return nil, true end
             local key, spawn = next(list)
             if key then
-                if next(list, key) or not ReadableTable(spawn) then return end
-                if not ReadableTable(spawn.Spawns) or not next(spawn.Spawns) then return end
+                if next(list, key) then return end
+                if not ReadableTable(spawn) then return nil, Restricted(spawn) end
+                local points = spawn.Spawns
+                if not ReadableTable(points) then return nil, Restricted(points) end
+                if not next(points) then return end
             end
         end
     end
     local source, retry = ReadSource(reader, id, nil, target.Type == "monster" and filteredNPCs[id])
     if source and (native or next(source.Spawns)) then return {source} end
     return nil, retry
+end
+
+local function RestrictedObjectiveIdentity(row)
+    return issecretvalue and (issecretvalue(row.NativeIndex) or issecretvalue(row.questId)
+        or issecretvalue(row.Id) or issecretvalue(row.isSpecial))
 end
 
 -- TrackerData sets Id only on matched rows. Its display index can differ
@@ -793,9 +805,9 @@ function data.GetObjectiveLocations(id, objectives)
     if not targets then return end
     local lists, retry = {}, false
     for index, row in pairs(objectives) do
-        if ReadableTable(row) and not (issecretvalue and (issecretvalue(row.isSpecial) or issecretvalue(row.Id)))
-            and PositiveInteger(row.NativeIndex)
-            and PositiveInteger(row.questId) and row.questId == id and not row.isSpecial then
+        if Restricted(row) or (type(row) == "table" and RestrictedObjectiveIdentity(row)) then
+            retry = true
+        elseif type(row) == "table" and PositiveInteger(row.NativeIndex) and row.questId == id and not row.isSpecial then
             local target = targets[row.NativeIndex]
             if target and target.Id == row.Id then
                 local loaded, list, partial = pcall(ReadTargetLocation, target, row)
@@ -839,11 +851,10 @@ local function ReadNativeLocations(id, tracked)
             -- and fall back if an existing row describes a different slot.
             local previous = tracked and tracked[index]
             if previous ~= nil then
-                if not PositiveInteger(previous.NativeIndex) or previous.NativeIndex ~= slot
-                    or not PositiveInteger(previous.questId) or previous.questId ~= id
-                    or (issecretvalue and (issecretvalue(previous.Id) or issecretvalue(previous.isSpecial)
-                        or issecretvalue(previous.Completed)))
-                    or previous.isSpecial
+                -- Retry a restricted match even if the fallback finds no targets.
+                if RestrictedObjectiveIdentity(previous)
+                    or (issecretvalue and issecretvalue(previous.Completed)) then return nil, true end
+                if previous.NativeIndex ~= slot or previous.questId ~= id or previous.isSpecial
                     or (previous.Id ~= nil and previous.Id ~= target.Id) then return end
                 -- During a zone transition the client can temporarily report
                 -- earlier progress before the tracker confirms a real loss.
@@ -865,10 +876,9 @@ end
 function data.GetActiveObjectiveLocations(id, quest)
     if not ReadableTable(quest) then return end
     local tracked = quest.Objectives
-    local retry
+    local retry = Restricted(tracked)
     if addon.ReadLocationObjectives and PositiveInteger(id) and PositiveInteger(quest.Id)
-        and quest.Id == id and data.IsReady() and not (issecretvalue and issecretvalue(tracked))
-        and (tracked == nil or ReadableTable(tracked)) then
+        and quest.Id == id and data.IsReady() and not retry and (tracked == nil or type(tracked) == "table") then
         local cached = activeLocations and activeLocations[id]
         if cached and cached.quest == quest and cached.tracked == tracked then
             return cached.rows, cached.lists, false, true, cached
@@ -886,7 +896,8 @@ function data.GetActiveObjectiveLocations(id, quest)
 end
 
 local function SpecialIdentity(id, key, row)
-    if not PositiveInteger(key) or not ReadableTable(row) then return end
+    if Restricted(row) then return nil, true end
+    if not PositiveInteger(key) or type(row) ~= "table" then return end
     if issecretvalue and (issecretvalue(row.isSpecial) or issecretvalue(row.questId)
         or issecretvalue(row.Index) or issecretvalue(row.RealObjectiveIndex)
         or issecretvalue(row.Type) or issecretvalue(row.Id)) then return nil, true end

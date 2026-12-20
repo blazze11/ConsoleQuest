@@ -1200,11 +1200,10 @@ local function BuildQuests(sort)
                 end
             end
             if origin then
-                -- Keep ordinary quest identity for location caching. A proxy
-                -- can deny individual location fields, so use the guarded label.
-                local target = quest and getmetatable(quest) == nil and quest or label
-                local _, _, _, range = addon.QuestData.GetNearestQuestLocation(target, origin, completion)
-                entry.range = range or math.huge
+                -- A denied objective field leaves only this distance unknown.
+                local target = addon.GetDisplayLocationSource(label, quest)
+                local ok, _, _, _, range = pcall(addon.QuestData.GetNearestQuestLocation, target, origin, completion)
+                entry.range = ok and range or math.huge
             end
             watched[#watched + 1] = entry
         end

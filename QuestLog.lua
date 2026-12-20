@@ -264,6 +264,14 @@ local function LabelSource(quests, id)
     if not IsSecret(original) and (original == nil or original == id) then return quest end
 end
 
+-- Share the original record between location caches whenever possible.
+-- For proxies or a missing Id the guarded label carries the log's own ID.
+function addon.GetDisplayLocationSource(label, source)
+    if IsReadableTable(source) and getmetatable(source) == nil
+        and not IsSecret(source.Id) and source.Id == label.Id then return source end
+    return label
+end
+
 -- Only an unambiguous, complete log can replace Questie's membership.
 -- Keep enrichment optional so new quests can appear before Questie catches up.
 function addon.ReadQuestLogLabels(quests, levelUp)
