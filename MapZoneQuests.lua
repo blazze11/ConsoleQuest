@@ -27,44 +27,33 @@ local function AddSpawns(maps, spawns)
     return found, partial
 end
 
-local function ReadTable(reader, id, key)
-    if not reader then return end
-    local ok, value = pcall(reader, id, key)
-    if ok and IsTable(value) then return value end
+local function AddObjectiveList(maps, list)
+    if not IsTable(list) then return end
+    local mapped = true
+    for _, spawn in pairs(list) do
+        if IsTable(spawn) and IsTable(spawn.Spawns) and next(spawn.Spawns) then
+            if not AddSpawns(maps, spawn.Spawns) then mapped = false end
+        end
+    end
+    return mapped
 end
 
--- Only use entries exposed by the live tracker. Questie can promote an
--- extra to a normal log row or suppress it until all objectives are mapped.
-local function AddExtraSpawns(maps, objective, extra)
-    if not IsTable(extra) or not objective.isSpecial or extra[4] ~= objective.RealObjectiveIndex then return end
-    local refs = extra[5]
-    if not refs then
-        return not objective.Type and AddSpawns(maps, extra[1])
-    end
-    -- References override direct coordinates. NPC and item sources depend
-    -- on Questie's blacklists and vendor rules. Keep mixed lists intact.
-    if objective.Type ~= "object" or not IsTable(refs) or not IsTable(refs[1])
-        or refs[1][2] ~= objective.Id then return end
-    local candidates = {}
-    for _, ref in pairs(refs) do
-        if not IsTable(ref) or ref[1] ~= "object" or type(ref[2]) ~= "number" then return end
-        if not AddSpawns(candidates, ReadTable(data.Object, ref[2], "spawns")) then return end
-    end
-    for id in pairs(candidates) do maps[id] = true end
-    return true
-end
-
-local function AddObjectives(maps, objectives, questId, locations)
+local function AddObjectives(maps, objectives, locations, special)
     if not IsTable(objectives) then return end
-    local extras = questId and next(objectives) and data and ReadTable(data.Quest, questId, "extraObjectives")
     for index, objective in pairs(objectives) do
-        if IsTable(objective) and not (issecretvalue and issecretvalue(objective.Completed))
-            and not objective.Completed and not (extras and AddExtraSpawns(maps, objective, extras[index])) then
-            local list = locations and locations[index] or objective.spawnList
-            if IsTable(list) then
-                for _, spawn in pairs(list) do
-                    if IsTable(spawn) then AddSpawns(maps, spawn.Spawns) end
+        if IsTable(objective) and not (issecretvalue and issecretvalue(objective.Completed)) and not objective.Completed then
+            local list = locations and locations[index]
+            if special and list and IsTable(objective.spawnList) and next(objective.spawnList) then
+                -- A coordinate can be usable for distance but lack a zone map.
+                -- Fall back as a group to keep all sources consistent.
+                local candidates = {}
+                if AddObjectiveList(candidates, list) then
+                    for map in pairs(candidates) do maps[map] = true end
+                else
+                    AddObjectiveList(maps, objective.spawnList)
                 end
+            else
+                AddObjectiveList(maps, list or objective.spawnList)
             end
         end
     end
@@ -107,9 +96,10 @@ local function BuildCounts(quests, dataReady)
                 end
             else
                 local locations, retry = data.GetObjectiveLocations(id, quest.Objectives)
-                if retry then complete = false end
-                AddObjectives(maps, quest.Objectives, nil, locations)
-                AddObjectives(maps, quest.SpecialObjectives, id)
+                local special, retrySpecial = data.GetSpecialObjectiveLocations(id, quest.SpecialObjectives)
+                if retry or retrySpecial then complete = false end
+                AddObjectives(maps, quest.Objectives, locations)
+                AddObjectives(maps, quest.SpecialObjectives, special, true)
             end
             -- For database-unknown quests use the client's quest map. An active quest
             -- can also fall back to its log zone. A log header alone cannot locate a turn-in.

@@ -141,12 +141,12 @@ local objectiveTypes = {"monster", "object", "item", "reputation", "killcredit",
 local firstKeys = {object = "objectObjectiveFirst", item = "itemObjectiveFirst",
     killcredit = "killCreditObjectiveFirst", spell = "spellObjectiveFirst", event = "eventObjectiveFirst"}
 
-local function ReadObjectiveTargets(id, directOnly)
+local function ReadObjectiveTargets(id, forLocations)
     local groups = data.Quest(id, "objectives")
     -- In location lookups, false means there is no objective definition.
     -- Reserve nil for incomplete reads so the zone summary can retry.
     if issecretvalue and issecretvalue(groups) then return end
-    if directOnly and groups == nil then return false end
+    if forLocations and groups == nil then return false end
     if not ReadableTable(groups) then return end
     local targets = {}
     local function Add(kind, target, text, key, location)
@@ -165,7 +165,7 @@ local function ReadObjectiveTargets(id, directOnly)
             if first then position = 1 end
         end
         local entry = {Type = kind, Id = target, Text = text}
-        if directOnly then entry.Location = location end
+        if forLocations then entry.Location = location end
         table.insert(targets, position, entry)
         return true
     end
@@ -192,18 +192,17 @@ local function ReadObjectiveTargets(id, directOnly)
     local event = data.Quest(id, "triggerEnd")
     if issecretvalue and issecretvalue(event) then return end
     if event ~= nil and (not ReadableTable(event) or not Add("event", nil, event[1], firstKeys.event, event[2])) then return end
-    -- Promoted extras can combine several targets under a single object ID.
-    if directOnly then return targets end
-
     -- Extras normally annotate existing rows. Only the next consecutive
     -- index describes a missing row, and it always goes at the end.
     local extras = data.Quest(id, "extraObjectives")
+    if issecretvalue and issecretvalue(extras) then return end
     if extras == nil then return targets end
     if not ObjectiveList(extras) then return end
     for _, row in ipairs(extras) do
         if (issecretvalue and issecretvalue(row[4])) or type(row[4]) ~= "number" then return end
         if row[4] == #targets + 1 then
             local refs = row[5]
+            if issecretvalue and issecretvalue(refs) then return end
             if refs == nil then
                 if not Add("event", nil, row[3]) then return end
             else
@@ -213,6 +212,7 @@ local function ReadObjectiveTargets(id, directOnly)
                     or (kind ~= "object" and kind ~= "item" and kind ~= "monster") then return end
                 if not Add(kind, refs[1][2], row[3]) then return end
             end
+            if forLocations then targets[#targets].Extra = row end
         end
     end
     return targets
@@ -657,28 +657,70 @@ local function ReadItemLocations(id)
     return list
 end
 
-local function ReadCreditLocations(ids, tracked)
-    if not ReadableTable(ids) or not next(ids) then return nil, true end
+local function ReadGroupNPC(npc, tracked)
+    if seasonalNPCs[npc] then return end
     if issecretvalue and issecretvalue(tracked) then return nil, true end
     if tracked ~= nil and not ReadableTable(tracked) then return nil, true end
+    local entry = tracked and tracked[npc]
+    local suppressed = filteredNPCs[npc]
+    if issecretvalue and issecretvalue(entry) then return nil, true end
+    if entry ~= nil then
+        if not ReadableTable(entry) or (issecretvalue and issecretvalue(entry.Spawns)) then return nil, true end
+        if entry.Spawns ~= nil then
+            if not ReadableTable(entry.Spawns) then return nil, true end
+            if not next(entry.Spawns) then
+                if HasText(entry.Name) then return {Id = npc, Name = entry.Name, Spawns = {}} end
+                suppressed = true
+            end
+        end
+    end
+    return ReadSource(data.Npc, npc, nil, suppressed)
+end
+
+local function ReadCreditLocations(ids, tracked)
+    if not ReadableTable(ids) or not next(ids) then return nil, true end
     local sources, count = {}, 0
     for index, npc in pairs(ids) do
         count = count + 1
         if not PositiveInteger(index) or index ~= count or not PositiveInteger(npc) then return nil, true end
-        if seasonalNPCs[npc] then return end
-        local entry = tracked and tracked[npc]
-        local suppressed = filteredNPCs[npc]
-        if issecretvalue and issecretvalue(entry) then return nil, true end
-        if entry ~= nil then
-            if not ReadableTable(entry) or (issecretvalue and issecretvalue(entry.Spawns)) then return nil, true end
-            if entry.Spawns ~= nil then
-                if not ReadableTable(entry.Spawns) then return nil, true end
-                if not next(entry.Spawns) then suppressed = true end
-            end
-        end
-        local source, retry = ReadSource(data.Npc, npc, nil, suppressed)
+        local source, retry = ReadGroupNPC(npc, tracked)
         if not source then return nil, retry end
         sources[npc] = source
+    end
+    return sources
+end
+
+-- Extra objectives use references in preference to inline coordinates.
+-- Rebuild the whole group or retain the tracker's existing list intact.
+local function ReadExtraLocations(extra, tracked)
+    local refs = extra[5]
+    if issecretvalue and issecretvalue(refs) then return nil, true end
+    if refs == nil then
+        local spawns, name = extra[1], extra[3]
+        if not ValidSpawns(spawns) or not next(spawns) or (issecretvalue and issecretvalue(name))
+            or (name ~= nil and type(name) ~= "string") then return nil, true end
+        return {{Name = name, Spawns = spawns}}
+    end
+    if not ObjectiveList(refs) or not refs[1] then return nil, true end
+    local sources = {}
+    for _, ref in pairs(refs) do
+        local kind, id = ref[1], ref[2]
+        if (issecretvalue and issecretvalue(kind)) or not PositiveInteger(id) then return nil, true end
+        if kind == "object" then
+            local source = ReadSource(data.Object, id)
+            if not source or not next(source.Spawns) then return nil, true end
+            sources[id] = source
+        elseif kind == "monster" then
+            local source, retry = ReadGroupNPC(id, tracked)
+            if not source then return nil, retry end
+            sources[id] = source
+        elseif kind == "item" then
+            local list, retry = ReadItemLocations(id)
+            if not list then return nil, retry end
+            for key, source in pairs(list) do sources[key] = source end
+        else
+            return nil, true
+        end
     end
     return sources
 end
@@ -690,7 +732,8 @@ local function ReadMatchedGroup(target, row)
     if not ReadableTable(original) or not PositiveInteger(original.Index) or original.Index ~= row.NativeIndex
         or not PositiveInteger(original.questId) or original.questId ~= row.questId
         or (issecretvalue and (issecretvalue(original.Id) or issecretvalue(original.isSpecial)))
-        or original.Id ~= nil or original.isSpecial then return end
+        or original.Id ~= target.Id or original.isSpecial then return end
+    if target.Extra then return ReadExtraLocations(target.Extra, row.spawnList) end
     if target.Type == "killcredit" then return ReadCreditLocations(target.Location, row.spawnList) end
     local name = original.Description
     if issecretvalue and issecretvalue(name) then return nil, true end
@@ -701,7 +744,7 @@ end
 
 local function ReadTargetLocation(target, row)
     local id, reader = target.Id, data.Object
-    if target.Type == "event" or target.Type == "killcredit" then return ReadMatchedGroup(target, row) end
+    if target.Extra or target.Type == "event" or target.Type == "killcredit" then return ReadMatchedGroup(target, row) end
     if target.Type == "spell" then
         local item = target.Location
         if issecretvalue and issecretvalue(item) then return nil, true end
@@ -734,7 +777,7 @@ end
 
 -- TrackerData sets Id only on matched rows. Its display index can differ
 -- from the native slot and the live type can differ from the database type.
--- Keep Questie's lists for filtered NPCs, seasonal sources and special targets.
+-- Leave unmatched rows, filtered NPCs and seasonal sources to Questie.
 function data.GetObjectiveLocations(id, objectives)
     if not PositiveInteger(id) or not ReadableTable(objectives) or not next(objectives) or not data.IsReady() then return end
     local ok, targets = pcall(ReadObjectiveTargets, id, true)
@@ -752,6 +795,67 @@ function data.GetObjectiveLocations(id, objectives)
                 if not loaded or partial then retry = true end
             end
         end
+    end
+    return lists, retry
+end
+
+local function ReadSpecialLocation(id, key, row)
+    if not PositiveInteger(key) or not ReadableTable(row) then return end
+    if issecretvalue and (issecretvalue(row.isSpecial) or issecretvalue(row.questId)
+        or issecretvalue(row.Index) or issecretvalue(row.RealObjectiveIndex)
+        or issecretvalue(row.Type) or issecretvalue(row.Id)) then return nil, true end
+    -- Questie assigns questId and Index after constructing the special rows.
+    if row.isSpecial ~= true or (row.questId ~= nil and row.questId ~= id)
+        or (row.Index ~= nil and row.Index ~= 64 + key) then return end
+    if row.RealObjectiveIndex == nil then
+        -- Required sources are keyed by item ID, excluding ordinary item objectives.
+        if row.Type ~= "item" or row.Id ~= key then return end
+        local required = data.Quest(id, "requiredSourceItems")
+        local groups = data.Quest(id, "objectives")
+        if not ReadableTable(required) or not ReadableTable(groups) then return nil, true end
+        local found = false
+        for _, item in pairs(required) do
+            if not PositiveInteger(item) then return nil, true end
+            if item == key then found = true end
+        end
+        if not found then return end
+        local items = groups[3]
+        if issecretvalue and issecretvalue(items) then return nil, true end
+        if items ~= nil then
+            if not ObjectiveList(items) then return nil, true end
+            for _, item in ipairs(items) do
+                if not PositiveInteger(item[1]) then return nil, true end
+                if item[1] == key then return end
+            end
+        end
+        return ReadItemLocations(key)
+    end
+    -- Extra rows are keyed by their position in extraObjectives. The link
+    -- to a normal objective is independent and can be zero.
+    if row.RealObjectiveIndex ~= 0 and not PositiveInteger(row.RealObjectiveIndex) then return end
+    local extras = data.Quest(id, "extraObjectives")
+    if not ReadableTable(extras) then return nil, true end
+    local extra = extras[key]
+    if not ReadableTable(extra) or (issecretvalue and (issecretvalue(extra[4]) or issecretvalue(extra[5]))) then return nil, true end
+    if extra[4] ~= row.RealObjectiveIndex then return end
+    local refs = extra[5]
+    if refs ~= nil then
+        if not ReadableTable(refs) or not ReadableTable(refs[1]) then return nil, true end
+        if issecretvalue and (issecretvalue(refs[1][1]) or issecretvalue(refs[1][2])) then return nil, true end
+        if row.Type ~= refs[1][1] or row.Id ~= refs[1][2] then return end
+    elseif row.Type ~= nil or row.Id ~= nil then return end
+    return ReadExtraLocations(extra, row.spawnList)
+end
+
+-- Only resolve the rows that Questie exposed. A promotion or an incomplete
+-- native mapping can suppress some or all of a quest's special objectives.
+function data.GetSpecialObjectiveLocations(id, objectives)
+    if not PositiveInteger(id) or not ReadableTable(objectives) or not next(objectives) or not data.IsReady() then return end
+    local lists, retry = {}, false
+    for key, row in pairs(objectives) do
+        local loaded, list, partial = pcall(ReadSpecialLocation, id, key, row)
+        if loaded then lists[key] = list end
+        if not loaded or partial then retry = true end
     end
     return lists, retry
 end
@@ -788,6 +892,6 @@ function data.GetNearestQuestLocation(quest, origin)
     end
     local search = NewSearch(origin)
     ScanObjectives(search, quest.Objectives, data.GetObjectiveLocations(quest.Id, quest.Objectives))
-    ScanObjectives(search, quest.SpecialObjectives)
+    ScanObjectives(search, quest.SpecialObjectives, data.GetSpecialObjectiveLocations(quest.Id, quest.SpecialObjectives))
     return search.point, search.area, search.name, search.distance
 end
