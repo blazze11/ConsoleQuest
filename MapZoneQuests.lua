@@ -95,7 +95,10 @@ local function BuildCounts(quests, dataReady)
             if addon.ResolveDeliveryState then ready = addon.ResolveDeliveryState(id, quest, ready and 1 or 0) == 1 end
             local maps = {}
             if ready then
-                if dataReady and not AddFinishers(maps, quest.Finisher or {}) then complete = false end
+                if dataReady then
+                    local finishers, retry = data.GetQuestFinishers(id, quest)
+                    if (finishers and not AddFinishers(maps, finishers)) or retry then complete = false end
+                end
             else
                 AddObjectives(maps, quest.Objectives)
                 AddObjectives(maps, quest.SpecialObjectives, id)

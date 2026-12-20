@@ -468,6 +468,40 @@ function data.GetNearestEndpoint(endpoints, origin)
     return search.point, search.area, name, search.distance
 end
 
+local function PositiveInteger(value)
+    return not (issecretvalue and issecretvalue(value)) and type(value) == "number"
+        and value > 0 and value % 1 == 0
+end
+
+local function ValidFinishers(rows, npcKey, objectKey)
+    if not ReadableTable(rows) then return false end
+    for key, ids in pairs(rows) do
+        if (issecretvalue and issecretvalue(key)) or (key ~= npcKey and key ~= objectKey)
+            or not ReadableTable(ids) then return false end
+        for index, id in pairs(ids) do
+            if not PositiveInteger(index) or not PositiveInteger(id) then return false end
+        end
+    end
+    return true
+end
+
+-- Contract 6 returns an empty table for a known quest with no finishers.
+-- Only fall back to the same tracker record when the definition is missing
+-- or unreadable. Flag failed reads for the zone summary's throttled retry.
+function data.GetQuestFinishers(id, quest)
+    if not data.IsReady() or not PositiveInteger(id) then return end
+    local ok, rows = pcall(data.Quest, id, "finishedBy")
+    if ok and ValidFinishers(rows, 1, 2) then
+        return {NPC = rows[1], GameObject = rows[2]}
+    end
+    local retry = not ok or (issecretvalue and issecretvalue(rows)) or rows ~= nil
+    if ReadableTable(quest) and not (issecretvalue and issecretvalue(quest.Id)) and quest.Id == id then
+        local fallback = quest.Finisher
+        if ValidFinishers(fallback, "NPC", "GameObject") then return fallback, retry end
+    end
+    return nil, retry
+end
+
 -- Use only the spawn lists matched to this tracker row. An unmatched live
 -- objective must never inherit the location of another step.
 local function ScanObjectives(search, objectives)
@@ -497,7 +531,7 @@ function data.GetNearestQuestLocation(quest, origin)
     if state ~= -1 and quest.isComplete then state = 1 end
     if addon.ResolveDeliveryState then state = addon.ResolveDeliveryState(quest.Id, quest, state) end
     if state == 1 then
-        return data.GetNearestEndpoint(quest.Finisher, origin)
+        return data.GetNearestEndpoint(data.GetQuestFinishers(quest.Id, quest), origin)
     end
     local search = NewSearch(origin)
     ScanObjectives(search, quest.Objectives)

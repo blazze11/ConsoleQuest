@@ -1199,9 +1199,9 @@ dragHeader:SetScript("OnHide", FinishDrag)
 
 local function QuestTurnInDestination(id)
     if not id or not addon.IsQuestInLog(id) or not addon.IsQuestReadyForTurnIn(id) then return end
-    local finishers = questData.Quest(id, "finishedBy")
+    local finishers = questData.GetQuestFinishers(id)
     if not (finishers and questData.GetNearestEndpoint and questData.GetUiMapIdByAreaId) then return end
-    local spawn, area = questData.GetNearestEndpoint({NPC = finishers[1], GameObject = finishers[2]})
+    local spawn, area = questData.GetNearestEndpoint(finishers)
     local map = spawn and area and questData.GetUiMapIdByAreaId(area)
     -- FlashFinisher only needs the ID to locate the quest's existing pins.
     if map and map > 0 then return map, {Id = id}, spawn, true end
@@ -2369,7 +2369,8 @@ local function ShowFallbackTurnIn(id, expected)
     if InCombatLockdown() then return end
     local _, actions = addon.GetQuestActionContext(id, true)
     if not actions or not actions.canShowFinisher or actions.quest ~= expected then return end
-    local point, area = questData.GetNearestEndpoint(expected.Finisher)
+    local finishers = questData.GetQuestFinishers(id, expected)
+    local point, area = questData.GetNearestEndpoint(finishers)
     local map = point and area and questData.GetUiMapIdByAreaId(area)
     if not map or map <= 0 or not OpenQuestMap(map) then return end
     if trackerUtils.FlashFinisher then trackerUtils:FlashFinisher(expected) end
