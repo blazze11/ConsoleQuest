@@ -79,7 +79,7 @@ end
 local indexedIDs, objects
 local logChanged = true
 
-local function IndexGroup(index, id, kind, group)
+local function IndexGroup(index, id, kind, group, read)
     if not IsPublicTable(group) then return end
     local item = kind == "item"
     local names
@@ -87,13 +87,13 @@ local function IndexGroup(index, id, kind, group)
         local reader = item and questData.Item or questData.Object
         names = {}
         for i, entry in ipairs(group) do
-            names[i] = PublicText(entry[2]) or PublicText(ReadValue(reader, entry[1], "name"))
+            names[i] = PublicText(entry[2]) or PublicText(read(reader, entry[1], "name"))
         end
     end
     for i, entry in ipairs(group) do
         local sources
         if item then
-            sources = ReadValue(questData.Item, entry[1], "objectDrops")
+            sources = read(questData.Item, entry[1], "objectDrops")
         else
             sources = {entry[1]}
         end
@@ -118,15 +118,21 @@ local function ObjectRecords(objectID)
         local ids = addon.GetJournalQuestLogIDs()
         if not ids then return end
         if not SameQuests(ids) then
-            local index = {}
+            local index, complete = {}, true
+            local function ReadSource(reader, ...)
+                local ok, value = pcall(reader, ...)
+                if ok and not IsSecret(value) and (type(value) ~= "table" or IsPublicTable(value)) then return value end
+                complete = false
+            end
             for id in pairs(ids) do
-                local groups = ReadValue(questData.Quest, id, "objectives")
+                local groups = ReadSource(questData.Quest, id, "objectives")
                 if IsPublicTable(groups) then
-                    IndexGroup(index, id, "object", groups[2])
-                    IndexGroup(index, id, "item", groups[3])
+                    IndexGroup(index, id, "object", groups[2], ReadSource)
+                    IndexGroup(index, id, "item", groups[3], ReadSource)
                 end
             end
-            objects, indexedIDs = index, ids
+            -- Keep usable records. Retry failed reads on the next log event, not on each frame.
+            objects, indexedIDs = index, complete and ids or nil
         end
         logChanged = false
     end
