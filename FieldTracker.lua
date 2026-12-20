@@ -147,7 +147,7 @@ end
 
 function field:IsAvailable()
     return not not (Questie.IsForever and questLog and questLog.GetQuestWatchType and questLog.AddQuestWatch and questLog.RemoveQuestWatch
-        and trackerData.Refresh and trackerData.GetQuest)
+        and trackerData.Refresh)
 end
 
 local function GetNumericLayoutSetting(key)
@@ -690,11 +690,23 @@ end
 function field:GetPartyProgress(id, allowUntracked, nativeRows, journalRows)
     if not id or InCombatLockdown() or not IsInGroup() or not addon.IsQuestieReady()
         or not Questie.db.profile.enableTooltips or not (C_TooltipInfo and C_TooltipInfo.GetQuestPartyProgress) then return end
-    local quest = trackerData.GetQuest(id)
-    -- A nearby party pin may refer to a quest absent from the local tracker.
-    if not quest and not allowUntracked then return end
+    -- A nearby pin can belong to a party member alone. A stale local row
+    -- must never supply player progress for that pin.
+    local accepted = addon.IsQuestInLog(id, true)
+    if accepted == nil and not allowUntracked then return nil, nil, nil, 0 end
+    if not accepted and not allowUntracked then return end
     local members, native = VisiblePartyMembers(id)
-    if not members then return nil, quest, native end
+    -- Keep an accepted hover alive through the roster delay without
+    -- querying quest state until there is something to draw.
+    if not members and not native then return nil, nil, nil, accepted and 0 or nil end
+    local quest = accepted and addon.GetCachedTrackerQuest(id)
+    if not PublicTable(quest) or IsSecret(quest.Id) or quest.Id ~= id then quest = nil end
+    local state
+    if accepted then
+        local ok, status = pcall(addon.GetQuestLogState, id, quest)
+        state = ok and status or 0
+    end
+    if not members then return nil, quest, native, state end
 
     local groups, byIndex, statuses = {}, {}, {}
     local progress = {playerIndices = {}}
@@ -702,7 +714,7 @@ function field:GetPartyProgress(id, allowUntracked, nativeRows, journalRows)
     local journalIndices
     for _, member in ipairs(members) do
         local name = member.classColor .. member.name .. "|r"
-        if member.complete or (member.isPlayer and quest and (quest:IsComplete() == 1 or quest.isComplete)) then
+        if (member.complete and not (member.isPlayer and state == -1)) or (member.isPlayer and state == 1) then
             statuses[#statuses + 1] = {name = name, value = "|cFF28FF28" .. addon.TranslateQuestLabel("Quest Complete!") .. "|r"}
         else
             local objectives = member.objectives
@@ -758,7 +770,7 @@ function field:GetPartyProgress(id, allowUntracked, nativeRows, journalRows)
     end
     progress.objectiveCount = #progress
     if #statuses > 0 then progress[#progress + 1] = statuses end
-    if #progress == 0 then return nil, quest end
+    if #progress == 0 then return nil, quest, nil, state end
 
     -- The polling views only reflow when a visible cell or the local fallback changes.
     local key = {progress.hasPlayerObjectives and "1" or "0"}
@@ -768,7 +780,7 @@ function field:GetPartyProgress(id, allowUntracked, nativeRows, journalRows)
         for _, row in ipairs(group) do key[#key + 1] = row.name .. "\t" .. (row.value or "") end
     end
     progress.key = table.concat(key, "\n")
-    return progress, quest
+    return progress, quest, nil, state
 end
 
 function field:PartyOverflowText(progress, firstHidden)
@@ -867,14 +879,16 @@ local function RefreshPartyTooltip()
     local row = hoveredRow
     if not row or not row:IsVisible() or not row:IsMouseOver() then return field:HidePartyTooltip() end
     local id = row.entry and row.entry.id
-    local progress, quest, native = field:GetPartyProgress(id)
-    nativePartyQuest = native and not progress and quest or nil
-    if not quest then return field:HidePartyTooltip() end
+    local progress, source, native, state = field:GetPartyProgress(id)
+    nativePartyQuest = nil
+    if state == nil then return field:HidePartyTooltip() end
     if not progress and not native then
         -- Keep checking while the pointer is still over a newly formed party's quest.
         if partyTooltip then partyTooltip:Hide() end
         return
     end
+    local quest = addon.GetPartyQuestLabel(id, source, state)
+    if native and not progress then nativePartyQuest = quest end
     if not partyTooltip then
         partyTooltip = addon.CreateFrame("GameTooltip", "FieldQuestTooltip", UIParent, "GameTooltipTemplate")
         partyTooltip:SetClampedToScreen(true)

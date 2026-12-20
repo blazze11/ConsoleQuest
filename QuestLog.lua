@@ -16,17 +16,22 @@ local function IsQuestID(id)
     return not IsSecret(id) and type(id) == "number" and id > 0
 end
 
--- Actions must check live membership, even before the next tracker refresh.
-function addon.IsQuestInLog(id)
+-- Actions require confirmed membership. A hovering display can distinguish
+-- an unreadable log from a confirmed removal and retry on its next update.
+function addon.IsQuestInLog(id, distinguishUnknown)
     if not IsQuestID(id) then return false end
+    local readable
     if log.GetLogIndexForQuestID then
         local ok, index = pcall(log.GetLogIndexForQuestID, id)
-        if ok and not IsSecret(index) and type(index) == "number" and index > 0 then return true end
+        readable = ok and not IsSecret(index)
+        if readable and type(index) == "number" and index > 0 then return true end
     end
     if log.IsOnQuest then
         local ok, active = pcall(log.IsOnQuest, id)
-        return ok and not IsSecret(active) and active == true
+        if ok and not IsSecret(active) and type(active) == "boolean" then return active end
+        readable = false
     end
+    if distinguishUnknown and not readable then return nil end
     return false
 end
 
@@ -89,7 +94,7 @@ local function LiveQuestTitle(id)
     local row = log.GetInfo(index)
     -- The log may have shifted between finding the index and reading it.
     if IsReadableTable(row) and not IsSecret(row.isHeader) and not row.isHeader
-        and not IsSecret(row.questID) and row.questID == id then return ReadTitle(row.title) end
+        and not IsSecret(row.questID) and row.questID == id then return ReadTitle(row.title), row.level end
 end
 
 function addon.GetLiveQuestTitle(id)
@@ -524,6 +529,20 @@ end
 
 local function LabelCompletion(label)
     return label.completionState
+end
+
+-- A hover can precede the tracker refresh. Read only the hovered log row,
+-- then fill missing fields from the display snapshot and corrected database.
+function addon.GetPartyQuestLabel(id, source, state)
+    local ok, name, level = pcall(LiveQuestTitle, id)
+    if not ok then name, level = nil, nil end
+    return {
+        Id = id, name = name or ReadTitle(source and source.name) or ReadTitle(ReadStoredField(id, "name")),
+        level = ReadLevel(level, addon.lastLevelUp) or ReadLevel(source and source.level, addon.lastLevelUp)
+            or addon.GetEffectiveQuestLevel(id),
+        completionState = state, IsComplete = LabelCompletion, isComplete = state == 1,
+        enrichment = source and source.enrichment,
+    }
 end
 
 -- Resolve once per displayed row. Keep the numeric and additional completion
