@@ -285,14 +285,18 @@ local function IsRepeatable(id)
     return type(flags) == "number" and flags % 2 == 1
 end
 
+local function ReadHistory(id)
+    local db = Questie and Questie.db
+    local char = IsReadableTable(db) and db.char
+    local completed = IsReadableTable(char) and char.complete
+    if IsReadableTable(completed) then return completed[id] end
+end
+
 local function IsQuestFlaggedComplete(id, exclusive)
     -- Questie records early turn-ins and marks some alternatives explicitly
     -- false when they become available again despite WoW's completed flag.
-    local completed = Questie.db and Questie.db.char and Questie.db.char.complete
-    if IsReadableTable(completed) then
-        local history = completed[id]
-        if not IsSecret(history) and (history == true or exclusive and history == false) then return history end
-    end
+    local history = Read(ReadHistory, id)
+    if history == true or exclusive and history == false then return history end
     local flagged = Read(C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted or IsQuestFlaggedCompleted, id)
     return flagged == true
 end
