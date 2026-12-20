@@ -30,6 +30,53 @@ function addon.IsQuestInLog(id)
     return false
 end
 
+local function HasEntries(rows)
+    return IsReadableTable(rows) and next(rows) ~= nil
+end
+
+-- Map actions must use the original objects matched to the live tracker
+-- rows. One known target is enough for X. Focus hides other quests, so
+-- every ordinary objective must be matched before we offer it.
+function addon.GetQuestMapActions(id, quest)
+    if not IsReadableTable(quest) or not IsReadableTable(quest.enrichment) then return end
+    local original = quest.enrichment
+    if not IsQuestID(id) or IsSecret(quest.Id) or quest.Id ~= id
+        or IsSecret(original.Id) or original.Id ~= id then return end
+    local ok, state = pcall(quest.IsComplete, quest)
+    if not ok or IsSecret(state) or type(state) ~= "number" or IsSecret(quest.isComplete) then return end
+    local actions = {quest = original}
+    if state == 1 or (state ~= -1 and quest.isComplete == true) then
+        local finish = original.Finisher
+        local available = IsReadableTable(finish) and (HasEntries(finish.NPC) or HasEntries(finish.GameObject))
+        actions.canShowFinisher = available
+        actions.canNavigateQuest = available
+        actions.canFocusQuest = available
+        return actions
+    end
+
+    local matched, located = true, false
+    if not IsReadableTable(quest.Objectives) then return actions end
+    for _, row in pairs(quest.Objectives) do
+        local target = IsReadableTable(row) and row.enrichment
+        if not IsReadableTable(target) then
+            matched = false
+        elseif HasEntries(target.spawnList) then
+            located = true
+        end
+    end
+    if not located and IsReadableTable(quest.SpecialObjectives) then
+        for _, target in pairs(quest.SpecialObjectives) do
+            if IsReadableTable(target) and HasEntries(target.spawnList) then
+                located = true
+                break
+            end
+        end
+    end
+    actions.canNavigateQuest = located
+    actions.canFocusQuest = matched and located
+    return actions
+end
+
 local function ReadTitle(value)
     if not IsSecret(value) and type(value) == "string" and value ~= "" then return value end
 end

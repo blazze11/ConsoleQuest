@@ -12,7 +12,6 @@ local trackerMenu = QuestieLoader:ImportModule("TrackerMenu")
 local trackerData = QuestieLoader:ImportModule("TrackerData")
 local questData = addon.QuestData
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
-local mapEligibility = QuestieLoader:ImportModule("TrackerMapEligibility")
 local questieAPI = Questie.API
 
 local sorts = {
@@ -1028,7 +1027,7 @@ local function GetFocusTarget(id)
     local quest = trackerData.GetQuest(id)
     if not quest then return end
     if GetQuestieFocusId() == id then return quest, true end
-    local capabilities = mapEligibility.GetCapabilities and mapEligibility.GetCapabilities(quest)
+    local capabilities = quest and addon.GetQuestMapActions(id, quest)
     if capabilities and capabilities.canFocusQuest then return capabilities.quest, false end
 end
 
@@ -1211,7 +1210,7 @@ local function QuestMapDestination(id)
     local turnInMap, turnInQuest, turnInSpawn = QuestTurnInDestination(id)
     if turnInMap then return turnInMap, turnInQuest, turnInSpawn, true end
     local quest = trackerData.GetQuest(id)
-    local capabilities = mapEligibility.GetCapabilities and mapEligibility.GetCapabilities(quest)
+    local capabilities = quest and addon.GetQuestMapActions(id, quest)
     if capabilities and capabilities.canNavigateQuest then
         local spawn, areaId = questData.GetNearestQuestLocation(quest)
         local mapId = spawn and areaId and questData.GetUiMapIdByAreaId(areaId)
@@ -1754,9 +1753,10 @@ local function FocusProgressQuest(id)
 
     -- The displayed quest differs, but Questie already focuses this one.
     -- Its setter skips both eligibility and Blizzard supertracking in this case.
-    if not (questieAPI.isReady and mapEligibility.RefreshAndGetCapabilities
-        and C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID) then return false end
-    local _, capabilities = mapEligibility.RefreshAndGetCapabilities(id)
+    if not (questieAPI.isReady and C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID) then return false end
+    local snapshot = addon.GetTrackerQuestSnapshot(false, true)
+    local quest = snapshot and snapshot[id]
+    local capabilities = quest and addon.GetQuestMapActions(id, quest)
     if not (capabilities and capabilities.canFocusQuest and GetQuestieFocusId() == id
         and SetQuestieFocus(id)) then return false end
     C_SuperTrack.SetSuperTrackedQuestID(id)
@@ -2632,7 +2632,7 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
     local options, id = {}, entry.id
     local accepted = addon.IsQuestInLog(id)
     local quest = accepted and trackerData and trackerData.GetQuest and trackerData.GetQuest(id)
-    local capabilities = quest and mapEligibility and mapEligibility.GetCapabilities and mapEligibility.GetCapabilities(quest)
+    local capabilities = quest and addon.GetQuestMapActions(id, quest)
     if (accepted or entry.fromPin) and not fromDetails then
         options[#options + 1] = {
             text = "Open Quest Details",

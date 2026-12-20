@@ -30,11 +30,16 @@ local function SourcesChanged()
     end
 end
 
-function addon.GetTrackerQuestSnapshot(withLabels)
-    if not questSnapshot then
+function addon.GetTrackerQuestSnapshot(withLabels, requireFresh)
+    if not questSnapshot or requireFresh then
         -- Questie also reads the log and can encounter restricted rows.
         local ok, snapshot = pcall(trackerData.Refresh)
-        questSnapshot = ok and type(snapshot) == "table" and snapshot or questSources or {}
+        local valid = ok and type(snapshot) == "table" and not (issecretvalue and issecretvalue(snapshot))
+            and not (issecrettable and issecrettable(snapshot))
+        -- A display fallback may outlive a removed quest. Never authorize a
+        -- focus change from it when the live read failed.
+        if requireFresh and not valid then return end
+        questSnapshot = valid and snapshot or questSources or {}
         questLabels = nil
         snapshotRevision = snapshotRevision + 1
     end
