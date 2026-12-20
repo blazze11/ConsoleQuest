@@ -1268,14 +1268,39 @@ local function GetTooltipQuests(tooltip, owner)
 end
 
 local function HookMapTooltip(tooltip)
-    local processedOwner, refreshing
-    tooltip:HookScript("OnTooltipCleared", function() processedOwner = nil end)
+    local mapOwner, processed, refreshing
+    tooltip:HookScript("OnTooltipCleared", function() mapOwner, processed = nil, nil end)
+    local function IsMapOwner(owner)
+        if not IsMapValue(owner, "table") or (owner.IsForbidden and owner:IsForbidden()) then return false end
+        if owner == mapOwner then return true end
+        -- GameTooltip is shared. An unrelated frame can have protected parents.
+        local ok, within = pcall(IsWithin, owner, map)
+        return ok and within
+    end
+    -- X can place a pin under the cursor while pan mode owns input. Its
+    -- normal tooltip then has no matching cursor leave on map close. A
+    -- released icon may already have been detached from the map.
+    function addon.HideMapTooltip()
+        if tooltip:IsForbidden() or not tooltip:IsShown() then return end
+        local owner = tooltip:GetOwner()
+        if issecretvalue and issecretvalue(owner) then return end
+        if not owner and tooltip.ShownAsMapIcon and tooltip._owner == mapOwner then owner = mapOwner end
+        if not IsMapOwner(owner) then return end
+        -- A native pin can take over before Questie's OnLeave runs. Keep
+        -- Shift from redrawing that previous map icon on the shared tooltip.
+        if tooltip.ShownAsMapIcon and (tooltip._owner == owner or IsMapOwner(tooltip._owner)) then
+            tooltip._Rebuild, tooltip.ShownAsMapIcon = nil, false
+        end
+        mapOwner, processed = nil, nil
+        tooltip:Hide()
+    end
     hooksecurefunc(tooltip, "Show", function(self)
-        if refreshing or not map:IsShown() or InCombatLockdown() or self:IsForbidden()
-            or not self:IsShown() or not addon.IsQuestieReady() then return end
+        if refreshing or not map:IsShown() or self:IsForbidden() or not self:IsShown() then return end
         local owner = self:GetOwner()
-        if not owner or owner == processedOwner or not IsWithin(owner, map) then return end
-        processedOwner = owner
+        if not IsMapOwner(owner) then return end
+        if mapOwner ~= owner then mapOwner, processed = owner, nil end
+        if processed or InCombatLockdown() or not addon.IsQuestieReady() then return end
+        processed = true
         local dungeons = GetPinDungeons(owner)
         local added
         if dungeons then
@@ -2351,6 +2376,19 @@ map:HookScript("OnUpdate", function(_, elapsed)
     UpdateHint()
 end)
 map:HookScript("OnShow", UpdateHint)
+local function CloseMapTooltip()
+    if not addon.HideMapTooltip then return end
+    addon.HideMapTooltip()
+    -- Cursor restoration can show a tooltip later in the same frame.
+    C_Timer.After(0, function()
+        if not map:IsShown() or (GameMenuFrame and GameMenuFrame:IsShown()) then addon.HideMapTooltip() end
+    end)
+end
+if GameMenuFrame then
+    GameMenuFrame:HookScript("OnShow", function()
+        if map:IsShown() then CloseMapTooltip() end
+    end)
+end
 if InputDeviceIconSetManager and InputDeviceIconSetManager.RegisterActiveInputDeviceIconSetUpdatedCallback then
     InputDeviceIconSetManager:RegisterActiveInputDeviceIconSetUpdatedCallback(function()
         mapPromptSignature = nil
@@ -2369,6 +2407,7 @@ map:HookScript("OnHide", function()
     panShortcut:Hide()
     hint:Hide()
     addon.CancelCenteredQuestPin()
+    CloseMapTooltip()
 end)
 
 local SetupQuestDetails
