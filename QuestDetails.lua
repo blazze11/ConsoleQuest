@@ -2360,7 +2360,7 @@ local function WatchQuestParty(self, id)
     end
 end
 
--- Navigation can carry the log's old localized status into a past quest.
+-- The log's localized status belongs to the row. The page has a live icon.
 local function WithoutLogStatus(name)
     local translate = addon.TranslateQuestLabel
     for _, state in ipairs({"Complete", "Failed"}) do
@@ -2372,15 +2372,53 @@ local function WithoutLogStatus(name)
     return name
 end
 
+local function PreviewStatus(id)
+    if not questData.IsReady() or not addon.IsDungeonCharacterReady() then return end
+    local name = questData.Quest(id, "name")
+    if (issecretvalue and issecretvalue(name)) or type(name) ~= "string" or name == "" then return end
+    local state = addon.GetQuestListState(id)
+    if not state then return "available" end
+    if state == "locked" then return state end
+end
+
+-- The native ready flag can lag behind the last objective. A cached turn-in
+-- alone cannot promote a partial list or an intermediate quest stage.
+local function FinishedLogObjectives(id)
+    if ReadAPIResult(questLog.IsFailed, id) ~= false then return end
+    local rows, slots = addon.ReadLocationObjectives(id)
+    if not rows or slots == 0 then return end
+    for i = 1, slots do
+        local row = rows[i]
+        if not row or (issecretvalue and (issecretvalue(row.finished) or issecretvalue(row.numFulfilled)
+            or issecretvalue(row.numRequired))) or row.finished ~= true then return end
+        if (row.numFulfilled ~= nil or row.numRequired ~= nil)
+            and (type(row.numFulfilled) ~= "number" or type(row.numRequired) ~= "number") then return end
+    end
+    return addon.IsQuestReadyForTurnIn(id)
+end
+
+local function QuestPageTitle(name, id, quest, accepted, credit)
+    local state
+    if accepted then
+        local status = addon.GetQuestLogState(id, quest, true)
+        if status == 0 and ReadAPIResult(FinishedLogObjectives, id) then status = 1 end
+        state = status == -1 and "locked" or status == 1 and "ready" or "active"
+    elseif credit then
+        state = "completed"
+    elseif accepted == false then
+        state = ReadAPIResult(PreviewStatus, id)
+    end
+    if not state then return name end
+    local icon = addon.QuestStatusIconMarkup(state)
+    if credit and credit ~= id then icon = icon .. addon.QuestStatusIconMarkup("chain") end
+    return icon .. " " .. name
+end
+
 local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     local quest, accepted = DisplayQuest(id)
     -- Never label an active repeat or an unreadable log as a past hand-in.
     local credit = accepted == false and addon.GetTurnedInQuestID(id)
-    local title = self.plainName
-    if credit then
-        self.plainName = WithoutLogStatus(title)
-        title = self.plainName .. (credit == id and " (Turned in)" or " (Completed via another quest)")
-    end
+    local title = QuestPageTitle(self.plainName, id, quest, accepted, credit)
     if title and nameText:GetText() ~= title then nameText:SetText(title) end
     local dungeonRoute, chainRoot = self:GetQuestChain()
     local minimumLevel = addon.GetQuestMinimumLevel(id, dungeonRoute)
@@ -3217,6 +3255,7 @@ function card:LoadQuest(id, name, previous)
         self.pending = not self.loaded and questLog.RequestLoadQuestByID ~= nil
     end
     self.plainName = name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    if self:IsQuestPage() and not self.questList then self.plainName = WithoutLogStatus(self.plainName) end
     nameText:SetText(self.chain and self.chain.name or self.plainName)
     nameText:SetPoint("TOPRIGHT", self.boss and -103 or self:IsQuestPage() and -33 or -34, -16)
     self:Show()
