@@ -83,6 +83,17 @@ function addon.GetQuestMapActions(id, quest)
     return actions
 end
 
+-- Controller menus share the tracker's event-driven snapshot. Native
+-- actions remain available during gaps in the matched objective data.
+-- Never use the last display copy to authorize a map or focus command.
+function addon.GetQuestActionContext(id, requireFresh)
+    if not addon.IsQuestInLog(id) then return nil, nil, false end
+    local rows, _, _, current = addon.GetTrackerQuestSnapshot(false, requireFresh)
+    local quest = current and rows and rows[id]
+    if not IsReadableTable(quest) or IsSecret(quest.Id) or quest.Id ~= id then return nil, nil, true end
+    return quest, addon.GetQuestMapActions(id, quest), true
+end
+
 local function ReadTitle(value)
     if not IsSecret(value) and type(value) == "string" and value ~= "" then return value end
 end

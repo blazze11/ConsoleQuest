@@ -5,7 +5,7 @@ local weeklyQuests = addon.foreverDungeonWeeklies or {}
 local questLog = C_QuestLog
 local field = {}
 addon.FieldTracker = field
-local questSnapshot, snapshotRevision = nil, 0
+local questSnapshot, snapshotRevision, snapshotCurrent = nil, 0, false
 local questLabels, questSources
 local cachedQuestStates, trackedChains, trackedAttunements
 local collapsed = {}
@@ -33,13 +33,16 @@ end
 function addon.GetTrackerQuestSnapshot(withLabels, requireFresh)
     if not questSnapshot or requireFresh then
         -- Questie also reads the log and can encounter restricted rows.
-        local ok, snapshot = pcall(trackerData.Refresh)
-        local valid = ok and type(snapshot) == "table" and not (issecretvalue and issecretvalue(snapshot))
+        local ok, snapshot = pcall(trackerData and trackerData.Refresh)
+        snapshotCurrent = ok and type(snapshot) == "table" and not (issecretvalue and issecretvalue(snapshot))
             and not (issecrettable and issecrettable(snapshot))
         -- A display fallback may outlive a removed quest. Never authorize a
         -- focus change from it when the live read failed.
-        if requireFresh and not valid then return end
-        questSnapshot = valid and snapshot or questSources or {}
+        if requireFresh and not snapshotCurrent then
+            questSnapshot = nil
+            return
+        end
+        questSnapshot = snapshotCurrent and snapshot or questSources or {}
         questLabels = nil
         snapshotRevision = snapshotRevision + 1
     end
@@ -48,7 +51,7 @@ function addon.GetTrackerQuestSnapshot(withLabels, requireFresh)
         for id, quest in pairs(questSnapshot) do questSources[id] = quest end
         questLabels = addon.ReadQuestLogLabels(questSnapshot, addon.lastLevelUp)
     end
-    return questSnapshot, snapshotRevision, questLabels
+    return questSnapshot, snapshotRevision, questLabels, snapshotCurrent
 end
 
 function addon.GetCachedTrackerZone(id)
@@ -145,9 +148,13 @@ local function SectionStates()
     return layout.collapsedSections
 end
 
+function field:HasQuestSource()
+    return trackerData and type(trackerData.Refresh) == "function"
+end
+
 function field:IsAvailable()
     return not not (Questie.IsForever and questLog and questLog.GetQuestWatchType and questLog.AddQuestWatch and questLog.RemoveQuestWatch
-        and trackerData.Refresh)
+        and self:HasQuestSource())
 end
 
 local function GetNumericLayoutSetting(key)

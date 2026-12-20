@@ -9,7 +9,6 @@ BINDING_NAME_QUESTIE_CONTROLLER_TRACKER = "Tracker"
 BINDING_NAME_QUESTIE_CONTROLLER_JOURNAL = "Open Field Journal"
 
 local trackerMenu = QuestieLoader:ImportModule("TrackerMenu")
-local trackerData = QuestieLoader:ImportModule("TrackerData")
 local questData = addon.QuestData
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
 local questieAPI = Questie.API
@@ -1023,12 +1022,15 @@ end
 local function GetFocusTarget(id)
     if not (questieAPI and questieAPI.isReady and type(questieAPI.SetFocusQuest) == "function"
         and type(questieAPI.ClearFocusQuest) == "function"
-        and type(id) == "number" and id > 0 and addon.IsQuestInLog(id)) then return end
-    local quest = trackerData.GetQuest(id)
-    if not quest then return end
-    if GetQuestieFocusId() == id then return quest, true end
-    local capabilities = quest and addon.GetQuestMapActions(id, quest)
-    if capabilities and capabilities.canFocusQuest then return capabilities.quest, false end
+        and type(id) == "number" and id > 0) then return end
+    -- Unfocus needs confirmed ownership, even if objective data is unavailable.
+    -- Otherwise the map could clear only Blizzard's highlight.
+    if GetQuestieFocusId() == id then
+        if addon.IsQuestInLog(id) then return true, true end
+        return
+    end
+    local _, capabilities = addon.GetQuestActionContext(id)
+    if capabilities and capabilities.canFocusQuest then return true, false end
 end
 
 function addon.GetQuestieFocusState(id)
@@ -1209,8 +1211,7 @@ local function QuestMapDestination(id)
     if not id then return end
     local turnInMap, turnInQuest, turnInSpawn = QuestTurnInDestination(id)
     if turnInMap then return turnInMap, turnInQuest, turnInSpawn, true end
-    local quest = trackerData.GetQuest(id)
-    local capabilities = quest and addon.GetQuestMapActions(id, quest)
+    local quest, capabilities = addon.GetQuestActionContext(id)
     if capabilities and capabilities.canNavigateQuest then
         local spawn, areaId = questData.GetNearestQuestLocation(quest)
         local mapId = spawn and areaId and questData.GetUiMapIdByAreaId(areaId)
@@ -1671,8 +1672,8 @@ end
 
 local function ChangeFocus(id)
     if InCombatLockdown() then return end
-    local quest, wasFocused = GetFocusTarget(id)
-    if not quest then return end
+    local canToggle, wasFocused = GetFocusTarget(id)
+    if not canToggle then return end
     if wasFocused then
         -- ClearFocusQuest takes no ID. Recheck ownership immediately before calling.
         if GetQuestieFocusId() ~= id or not questieAPI.ClearFocusQuest() then return end
@@ -1754,9 +1755,7 @@ local function FocusProgressQuest(id)
     -- The displayed quest differs, but Questie already focuses this one.
     -- Its setter skips both eligibility and Blizzard supertracking in this case.
     if not (questieAPI.isReady and C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID) then return false end
-    local snapshot = addon.GetTrackerQuestSnapshot(false, true)
-    local quest = snapshot and snapshot[id]
-    local capabilities = quest and addon.GetQuestMapActions(id, quest)
+    local _, capabilities = addon.GetQuestActionContext(id, true)
     if not (capabilities and capabilities.canFocusQuest and GetQuestieFocusId() == id
         and SetQuestieFocus(id)) then return false end
     C_SuperTrack.SetSuperTrackedQuestID(id)
@@ -2367,9 +2366,8 @@ end
 -- Some delivery quests have a finisher before WoW confirms the turn-in.
 -- Revalidate the exact record the player selected before opening its map.
 local function ShowFallbackTurnIn(id, expected)
-    if InCombatLockdown() or not addon.IsQuestInLog(id) then return end
-    local snapshot = addon.GetTrackerQuestSnapshot(false, true)
-    local actions = snapshot and addon.GetQuestMapActions(id, snapshot[id])
+    if InCombatLockdown() then return end
+    local _, actions = addon.GetQuestActionContext(id, true)
     if not actions or not actions.canShowFinisher or actions.quest ~= expected then return end
     local point, area = questData.GetNearestEndpoint(expected.Finisher)
     local map = point and area and questData.GetUiMapIdByAreaId(area)
@@ -2648,9 +2646,7 @@ end
 local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
     if not (entry and entry.id) then return end
     local options, id = {}, entry.id
-    local accepted = addon.IsQuestInLog(id)
-    local quest = accepted and trackerData and trackerData.GetQuest and trackerData.GetQuest(id)
-    local capabilities = quest and addon.GetQuestMapActions(id, quest)
+    local quest, capabilities, accepted = addon.GetQuestActionContext(id)
     if (accepted or entry.fromPin) and not fromDetails then
         options[#options + 1] = {
             text = "Open Quest Details",
@@ -3353,8 +3349,7 @@ OpenTracker = function(state, journal, returnToMenu)
     local directJournal = journal ~= nil or state and state.directJournal
     if InCombatLockdown() then
         if not state then print("Console Quest: Open tracker controls out of combat.") end
-    elseif not (trackerData.GetQuest and trackerData.Refresh
-        and (directJournal or field:IsAvailable())) then
+    elseif not (field:HasQuestSource() and (directJournal or field:IsAvailable())) then
         if not state then print("Console Quest: Tracker controls require a compatible Questie version.") end
     else
         local attunement = journal == "attunements" and addon.GetAccessIndexView()
