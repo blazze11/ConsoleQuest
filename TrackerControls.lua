@@ -2449,24 +2449,49 @@ end
 
 -- Questie owns persistent objective pin visibility and the map redraw.
 -- Only this action still needs its menu builder.
-local function AddQuestPinAction(options, quest)
+local function AddQuestPinAction(options, id, actions)
     if not trackerMenu then return end
-    -- Isolate a missing or partially built Questie option from our RB menu.
-    local ok, toggle = pcall(function()
+    local quest = actions.quest
+    local function PinOption(current)
+        if not current or not rawequal(current.quest, quest) or quest.Id ~= id or Questie.API.isReady ~= true then return end
+        local hidden = quest.HideIcons
+        if (issecretvalue and issecretvalue(hidden)) or (hidden ~= nil and type(hidden) ~= "boolean") then return end
+        -- Show is a recovery action even if the quest has lost its map targets.
+        if not hidden and not current.canFocusQuest then return end
         local add = trackerMenu.addShowHideQuestsOption
         if type(add) ~= "function" then return end
         local menu = {}
         add(menu, quest)
-        return menu[1] and menu[1].func
-    end)
-    if not ok or type(toggle) ~= "function" then return end
-    local hidden = quest.HideIcons
+        local toggle = menu[1] and menu[1].func
+        if type(toggle) ~= "function" or (issecretvalue and issecretvalue(toggle)) or quest.HideIcons ~= hidden then return end
+        -- Questie changes the live flag before writing the saved flag. A missing
+        -- store would leave a partial change. Focus can make the flags differ.
+        local saved = Questie.db.char.TrackerHiddenQuests
+        if (issecretvalue and issecretvalue(saved)) or type(saved) ~= "table"
+            or (issecrettable and issecrettable(saved)) then return end
+        local flag = saved[id]
+        if (issecretvalue and issecretvalue(flag)) or (flag ~= nil and type(flag) ~= "boolean") then return end
+        -- New keys can be blocked even in a readable store. Never probe by writing.
+        local meta = getmetatable(saved)
+        if meta ~= nil and rawget(saved, id) == nil
+            and (type(meta) ~= "table" or rawget(meta, "__newindex") ~= nil) then return end
+        return toggle, hidden == true
+    end
+    local ok, toggle, hidden = pcall(PinOption, actions)
+    if not ok or not toggle then return end
+    local function Apply()
+        if InCombatLockdown() then return end
+        -- The menu can outlive a tracker refresh or a change to icon visibility.
+        local _, current = addon.GetQuestActionContext(id, true)
+        local apply, nowHidden = PinOption(current)
+        if apply and hidden == nowHidden and not InCombatLockdown() then apply() end
+    end
     options[#options + 1] = {
         text = hidden and "Show Questie Objective Pins" or "Hide Questie Objective Pins",
         icon = hidden and "focus" or "conceal",
         description = hidden and "Allow Questie to show this quest's objective pins again."
             or "Hides this quest's objective pins on the map and minimap. Turn-in pins stay visible.",
-        func = function() pcall(toggle) end,
+        func = function() pcall(Apply) end,
     }
 end
 
@@ -2868,10 +2893,7 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
             func = function() addon.ShareQuests(addon.GetDungeonShareQuests(route)) end,
         }
     end
-    local original = capabilities and capabilities.quest
-    if original and (capabilities.canFocusQuest or original.HideIcons) then
-        AddQuestPinAction(options, original)
-    end
+    if capabilities and capabilities.quest then AddQuestPinAction(options, id, capabilities) end
     if accepted then AddQuestLinkActions(options, quest or {Id = id}) end
     if accepted or fromDetails or fromMap or entry.step then AddWowheadAction(options, id) end
     if accepted and addon.CanRequestAbandon(id) then
