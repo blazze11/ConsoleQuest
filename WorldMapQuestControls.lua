@@ -30,7 +30,10 @@ do
         if not QuestieIcons.registered then QuestieIcons.legacy = ReadField("worldmapPins", "table") end
         -- The index must hook the original module. The restricted loader
         -- offers only the iterators, so it must always use the live scan.
-        if QuestieIcons.placed and QuestieIcons.registered then QuestieIcons.indexSource = pins end
+        if QuestieIcons.placed and QuestieIcons.registered then
+            QuestieIcons.indexSource = pins
+            QuestieIcons.scanViewport = not ReadField("AddWorldMapIconMap", "function")
+        end
     end
 end
 local cursorNodes = LibStub and LibStub("ConsolePortNode", true)
@@ -1315,6 +1318,60 @@ function QuestieIcons.ScanOtherMapLayers(scroll, canvas, pinRoot, art)
     return cursorNodes(unpack(roots))
 end
 
+-- The shared layer fills the canvas. Check both rectangles in screen pixels
+-- before using its live projections, since a resize can still be in progress.
+local function ScreenRect(frame)
+    local left, bottom, width, height = frame:GetRect()
+    local scale = frame:GetEffectiveScale()
+    if not (IsMapValue(left, "number") and IsMapValue(bottom, "number") and IsMapValue(width, "number")
+        and IsMapValue(height, "number") and IsMapValue(scale, "number") and width > 0 and height > 0 and scale > 0) then return end
+    local x, y, w, h = left * scale, (bottom + height) * scale, width * scale, height * scale
+    if math.abs(x) < math.huge and math.abs(y) < math.huge and w > 0 and w < math.huge
+        and h > 0 and h < math.huge then return x, y, w, h, scale end
+end
+
+local function LayerBounds(layer, minX, minY, maxX, maxY)
+    if not IsMapValue(layer, "table") or (issecrettable and issecrettable(layer))
+        or layer.pinTemplate ~= questiePinTemplate or layer:GetMap() ~= map then return end
+    local x, y, w, h, scale = ScreenRect(layer)
+    local cx, cy, cw, ch, canvasScale = ScreenRect(map:GetCanvas())
+    if not (x and cx and scale == canvasScale and math.abs(x - cx) <= 1 and math.abs(y - cy) <= 1
+        and math.abs(w - cw) <= 1 and math.abs(h - ch) <= 1) then return end
+    -- When the whole map fits there's little to gain from projecting each pin.
+    if x >= minX and x + w <= maxX and y <= maxY and y - h >= minY then return end
+    -- HBD anchors centers from the top left. Leave a few pixels for rounding.
+    return (minX - x - 4) / w, (maxX - x + 4) / w, (y - maxY - 4) / h, (y - minY + 4) / h
+end
+
+local function OutsideView(data, left, right, top, bottom)
+    if type(data) ~= "table" or (issecretvalue and issecretvalue(data)) or (issecrettable and issecrettable(data))
+        or getmetatable(data) ~= nil then return false end
+    local x, y = data.layerX, data.layerY
+    return type(x) == "number" and type(y) == "number" and not (issecretvalue and (issecretvalue(x) or issecretvalue(y)))
+        and math.abs(x) < math.huge and math.abs(y) < math.huge
+        and (x < left or x > right or y < top or y > bottom)
+end
+
+-- Without registration hooks a persistent grid can miss recycled pins.
+-- Visit in placement order and only discard centers AddNode would clip.
+local function VisitPanIcons(visit, minX, minY, maxX, maxY)
+    local iterate, registered = QuestieIcons.registered()
+    if not IsMapValue(iterate, "function") or not IsMapValue(registered, "table")
+        or (issecrettable and issecrettable(registered)) then return VisitQuestieIcons(visit) end
+    local source, left, right, top, bottom
+    for icon, layer in QuestieIcons.placed() do
+        if not icon.hidden then
+            if issecretvalue and issecretvalue(layer) then layer = nil end
+            if layer and not source then
+                source = layer
+                left, right, top, bottom = LayerBounds(layer, minX, minY, maxX, maxY)
+            end
+            local outside = left and layer == source and OutsideView(rawget(registered, icon), left, right, top, bottom)
+            if (not outside or icon:GetParent() ~= source) and QuestieIcons.IsVisible(icon) then visit(icon) end
+        end
+    end
+end
+
 local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId, inPan)
     local viewLeft, viewBottom, viewWidth, viewHeight = scroll:GetRect()
     if not (viewLeft and viewBottom and viewWidth and viewHeight) or viewWidth <= 0 or viewHeight <= 0 then return end
@@ -1428,7 +1485,9 @@ local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId
             local pin = stitch and stitch.PinAt and stitch.PinAt(targetX, targetY, 24 * viewScale)
             if pin and (not questId or GetPinQuest(pin) == questId) then AddNode(pin) end
         end
-        QuestieIcons.ForEach(AddQuestieIcon)
+        local clipped = sharedPan and not padPan and questiePinTemplate and QuestieIcons.scanViewport
+            and pcall(VisitPanIcons, AddQuestieIcon, minX, minY, maxX, maxY)
+        if not clipped then QuestieIcons.ForEach(AddQuestieIcon) end
     end
     if inPan and padPan then return candidates end
     if cursorNodes and (inPan or not questId or #candidates == 0) then
