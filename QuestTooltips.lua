@@ -292,9 +292,14 @@ local function PanEntries(hover, showParty)
         end
         return entry
     end
+    local selected
     if not hover.questie then
-        Add(hover.id, hover.name, hover.target, hover.offer).native = true
-        return entries
+        local turnIn = hover.match and not hover.offer and addon.IsQuestInLog(hover.id)
+            and addon.IsQuestReadyForTurnIn(hover.id)
+        local giver = (hover.offer or turnIn) and hover.match and PublicText(hover.match.Name)
+        selected = Add(hover.id, hover.name, giver or hover.target, hover.offer, turnIn)
+        selected.native = true
+        if not hover.pins or #hover.pins == 0 then return entries end
     end
     for i, data in ipairs(hover.pins) do
         local id, target = data.Id, PublicText(data.Name)
@@ -302,7 +307,11 @@ local function PanEntries(hover, showParty)
         local objective = data.ObjectiveData
         local remote = objective and objective.IsPartyObjective
         if not (offer or turnIn) and inLog[id] == nil then inLog[id] = addon.IsQuestInLog(id) end
-        if i == 1 or offer or turnIn or (remote and showParty) or inLog[id] then
+        -- A native log pin represents the whole quest. Merge its nearby
+        -- objective names without adding a second copy beside a giver.
+        local stale = selected and selected.id == id and (selected.offer or selected.turnIn)
+        local include = (hover.questie and i == 1) or offer or turnIn or (remote and showParty) or inLog[id]
+        if include and not stale then
             local giver = (offer or turnIn) and target or nil
             local entry = Add(id, data.QuestData.name, giver, offer, turnIn)
             if not (offer or turnIn) then
@@ -429,7 +438,7 @@ local function PanObjectiveText(entry, expanded, useWaypoint, objectives)
         local names = entry.names[index]
         local text = IsPublicTable(row) and PublicText(row.text)
         local key = text and ((names or "") .. "\t" .. text)
-        if (not next(entry.indices) or entry.indices[index]) and not (entry.party and entry.party.playerIndices[index])
+        if (entry.native or not next(entry.indices) or entry.indices[index]) and not (entry.party and entry.party.playerIndices[index])
             and key and not IsSecret(row.finished)
             and (row.finished == false or (expanded and row.finished == true)) then
             entry.covered[index] = "native"
@@ -455,7 +464,7 @@ local function AddPanPartyRows(tooltip, entry, expanded)
     local remaining = math.max(3, math.floor(UIParent:GetHeight() * UIParent:GetEffectiveScale()
         / tooltip:GetEffectiveScale() / 18) - 12)
     for i, group in ipairs(progress) do
-        if not group.index or not next(indices) or indices[group.index] then
+        if entry.native or not group.index or not next(indices) or indices[group.index] then
             local needed = #group + (group.title and 1 or 0)
             if needed > remaining then
                 AddColoredLine(tooltip, addon.FieldTracker:PartyOverflowText(progress, i), colors.secondary)
@@ -473,11 +482,11 @@ local function AddPanPartyRows(tooltip, entry, expanded)
     end
 end
 
-local function PanTitle(entry, questie, profile)
+local function PanTitle(entry, expanded, profile)
     local id = entry.id
     local log = C_QuestLog
     local title = PublicText(log and log.GetTitleForQuestID and log.GetTitleForQuestID(id))
-    if title and not questie then
+    if title and entry.native and not expanded then
         local decorated = SetQuestTitleLevelAndDifficultyColor and SetQuestTitleLevelAndDifficultyColor(id, title)
         return PublicText(decorated) or title
     end
@@ -588,7 +597,7 @@ local function ReadPanEntry(entry, expanded, questie, profile, settings, showPar
     local active = addon.IsQuestInLog(id)
     local complete = active and C_QuestLog.IsComplete and C_QuestLog.IsComplete(id)
     entry.complete = entry.turnIn or (not IsSecret(complete) and complete == true)
-    local counters = not entry.extras or next(entry.indices)
+    local counters = entry.native or not entry.extras or next(entry.indices)
     local showProgress = settings.panProgress ~= false and not entry.complete
     local rows = counters and active and showProgress and C_QuestLog.GetQuestObjectives and C_QuestLog.GetQuestObjectives(id)
     if not IsPublicTable(rows) then rows = nil end
@@ -637,7 +646,7 @@ local function ReadPanEntry(entry, expanded, questie, profile, settings, showPar
             end
         end
     end
-    return table.concat({id, entry.giver or "", tostring(entry.offer), tostring(active), tostring(entry.complete),
+    return table.concat({id, entry.giver or "", tostring(entry.offer), tostring(entry.turnIn), tostring(active), tostring(entry.complete),
         table.concat(targets, "\n"), entry.objectives or "", entry.party and entry.party.key or "", table.concat(indices, ","),
         table.concat(extras, "\n"), entry.xp or "", entry.money or ""}, "\t")
 end
@@ -667,7 +676,7 @@ function addon.ShowPanQuestTooltip(hover)
             tooltip:AddLine(entry.giver, 0.2, 1, 0.2)
         end
         giver = entry.giver
-        local title = PanTitle(entry, hover.questie, profile)
+        local title = PanTitle(entry, expanded, profile)
         if not title then
             hover.key = nil
             title = "Quest #" .. entry.id

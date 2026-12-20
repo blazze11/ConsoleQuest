@@ -1452,10 +1452,33 @@ end
 -- and all actions. Questie uses area coordinates (0 to 100), not pixels.
 local function UpdatePanPins(hover, now)
     local pin = hover.pin
-    if not hover.questie then return end
+    local native = not hover.questie
+    if native and hover.mode ~= "expanded" then return end
     local settings = QuestieControllerDetailsSettings
-    if settings and settings.panGroupPins == false then
-        hover.pins, hover.nearby, hover.scanAt = {pin.data}, nil, nil
+    local grouped = not settings or settings.panGroupPins ~= false
+    local point
+    if native and grouped then
+        local ok, location = pcall(GetPinWaypoint, hover.node)
+        if ok then point = location end
+    end
+    if not grouped or (native and not point) then
+        local changed = hover.match ~= nil or (hover.pins and #hover.pins > 0)
+        hover.pins = native and {} or {pin.data}
+        -- Positions may load after the badge. Keep the usual late-pin retry.
+        hover.match, hover.nearby, hover.scanAt = nil, nil, grouped and now + 2 or nil
+        return changed
+    end
+    -- Native and OpenMap pins have a UI map and normalized position, but
+    -- no Questie area ID. Never compare coordinates from different maps.
+    local x, y, area = pin.x, pin.y, pin.AreaID
+    if native then
+        x, y, area = point.x * 100, point.y * 100, point.mapID
+        if x ~= hover.x or y ~= hover.y or area ~= hover.area then
+            hover.x, hover.y, hover.area, hover.nearby = x, y, area, nil
+        end
+    end
+    if not (IsMapValue(x, "number") and IsMapValue(y, "number") and IsMapValue(area, "number")) then
+        hover.pins = {pin.data}
         return
     end
     local mapID = map:GetMapID()
@@ -1463,34 +1486,42 @@ local function UpdatePanPins(hover, now)
     local kind = info and info.mapType
     local range = (kind == 0 or kind == 1) and 6 or kind == 2 and 4 or 1
     local function Near(other)
-        return other ~= pin and other.AreaID == pin.AreaID and not (other.texture and other.texture.a == 0)
+        local sameMap = native and other.UiMapID == area or not native and other.AreaID == area
+        return other ~= pin and sameMap and not (other.texture and other.texture.a == 0)
             and IsMapValue(other.x, "number")
-            and IsMapValue(other.y, "number") and math.abs(other.x - pin.x) < range
-            and math.abs(other.y - pin.y) < range
+            and IsMapValue(other.y, "number") and math.abs(other.x - x) < range
+            and math.abs(other.y - y) < range
     end
 
-    local pins = {pin.data}
-    if IsMapValue(pin.x, "number") and IsMapValue(pin.y, "number") and IsMapValue(pin.AreaID, "number") then
-        -- Only scan while a tooltip is open. Revalidate the few nearby buttons
-        -- on progress refreshes in between scans, as Questie pools them.
-        if not hover.nearby or now >= hover.scanAt or hover.range ~= range then
-            hover.nearby, hover.scanAt, hover.range = {}, now + 2, range
-            QuestieIcons.ForEach(function(other)
-                if Near(other) then hover.nearby[#hover.nearby + 1] = other end
-            end)
-        end
-        for _, other in ipairs(hover.nearby) do
-            if QuestieIcons.IsMapIcon(other) and Near(other) then
-                local data = other.data
-                if data.QuestData and IsMapValue(data.Id, "number") and data.Id > 0 then
+    -- Only scan while a tooltip is open. Revalidate the few nearby buttons
+    -- on progress refreshes in between scans, as Questie pools them.
+    if not hover.nearby or now >= hover.scanAt or hover.range ~= range then
+        hover.nearby, hover.scanAt, hover.range = {}, now + 2, range
+        QuestieIcons.ForEach(function(other)
+            if Near(other) then hover.nearby[#hover.nearby + 1] = other end
+        end)
+    end
+    local pins = native and {} or {pin.data}
+    local match, distance
+    for _, other in ipairs(hover.nearby) do
+        if QuestieIcons.IsMapIcon(other) and Near(other) then
+            local data = other.data
+            if data.QuestData and IsMapValue(data.Id, "number") and data.Id > 0 then
+                if native and data.Id == hover.id and (data.Type == "available" or data.Type == "complete") then
+                    -- Keep the native quest once, with its closest matching giver.
+                    if data.Type == (hover.offer and "available" or "complete") then
+                        local d = (other.x - x)^2 + (other.y - y)^2
+                        if not distance or d < distance then match, distance = data, d end
+                    end
+                else
                     pins[#pins + 1] = data
                 end
             end
         end
     end
-    local old = hover.pins
-    hover.pins = pins
-    if not old or #old ~= #pins then return true end
+    local old, previous = hover.pins, hover.match
+    hover.pins, hover.match = pins, match
+    if not old or #old ~= #pins or match ~= previous then return true end
     for i, data in ipairs(pins) do
         if old[i] ~= data then return true end
     end
