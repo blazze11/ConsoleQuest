@@ -441,36 +441,6 @@ local function OpenRowDetails(self)
     if not InCombatLockdown() and field.OnClickRow then field.OnClickRow(self.entry) end
 end
 
-local l10n = QuestieLoader:ImportModule("l10n")
-
-function addon.GetQuestLabelLocale()
-    if type(l10n) == "table" and l10n.GetUILocale then
-        local ok, language = pcall(l10n.GetUILocale, l10n)
-        if ok and type(language) == "string" then return language end
-    end
-end
-
-function addon.TranslateQuestLabel(name)
-    if not l10n then return end
-    local ok, translated = pcall(l10n, name)
-    if ok and not (issecretvalue and issecretvalue(translated))
-        and type(translated) == "string" and translated ~= "" then return translated end
-end
-
--- Keep Questie's translations for areas absent from the client's map data.
-function addon.TranslateZoneName(area, name)
-    if not l10n then return name end
-    if not name then
-        for _, zones in pairs(l10n.zoneLookup or {}) do
-            if zones[area] then name = zones[area] break end
-        end
-        local categories = l10n.zoneCategoryLookup and l10n.zoneCategoryLookup[9]
-        name = name or (categories and categories[area]) or "Unknown Zone"
-    end
-    local ok, translated = pcall(l10n, name)
-    return ok and translated or name
-end
-
 -- A quick layer invite shouldn't change the objective layout. Track each join
 -- independently of the open quest and keep the order of continuing members.
 local partyJoinDelay = 10
@@ -722,7 +692,7 @@ function field:GetPartyProgress(id, allowUntracked, nativeRows, journalRows)
     for _, member in ipairs(members) do
         local name = member.classColor .. member.name .. "|r"
         if member.complete or (member.isPlayer and quest and (quest:IsComplete() == 1 or quest.isComplete)) then
-            statuses[#statuses + 1] = {name = name, value = "|cFF28FF28" .. l10n("Quest Complete!") .. "|r"}
+            statuses[#statuses + 1] = {name = name, value = "|cFF28FF28" .. addon.TranslateQuestLabel("Quest Complete!") .. "|r"}
         else
             local objectives = member.objectives
             local companionIndices

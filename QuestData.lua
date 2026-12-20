@@ -82,6 +82,41 @@ local function ReadableTable(value)
         and not (issecrettable and issecrettable(value))
 end
 
+local function HasText(value)
+    return not (issecretvalue and issecretvalue(value)) and type(value) == "string" and value ~= ""
+end
+
+-- Questie forwards its selected UI language to the contract 6 provider
+-- during startup. Read the active locale without changing the shared DB.
+function addon.GetQuestLabelLocale()
+    local localization = data.IsReady() and db.l10n
+    local locale = ReadableTable(localization) and localization.currentLocale
+    if HasText(locale) then return locale end
+    return GetLocale and GetLocale() or "enUS"
+end
+
+function addon.TranslateQuestLabel(key)
+    local labels = addon.foreverQuestLabels
+    local entry = labels and labels[key]
+    if not entry then return key end
+    local locale = addon.GetQuestLabelLocale()
+    -- External language packs supply UI labels separately from entity names.
+    local pack = QUESTIE_LOCALES_OVERRIDE
+    if ReadableTable(pack) and HasText(pack.locale) and pack.locale == locale and ReadableTable(pack.translations) then
+        local text = pack.translations[key]
+        if not HasText(text) then return key end
+        local ok, formatted = pcall(string.format, text)
+        if ok and HasText(formatted) then return formatted end
+        return key
+    end
+    return entry[locale] or key
+end
+
+function addon.TranslateZoneName(area, name)
+    local fallback = addon.foreverAreaNames
+    return addon.TranslateQuestLabel(name or (fallback and fallback[area]) or "Unknown Zone")
+end
+
 function data.GetProfessionKeys()
     if not data.IsReady() or not ReadableTable(db.Enum) then return end
     local professions, specs = db.Enum.professionKeys, db.Enum.specializationKeys
