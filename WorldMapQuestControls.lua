@@ -457,20 +457,50 @@ panButtonBorder:SetSize(54, 54)
 panButton:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight", "ADD")
 panButton:Hide()
 
-local panButtonAnchor
-local function AnchorPanButton()
-    local questieButton = Questie and Questie.WorldMap and Questie.WorldMap.Button
-    local belowQuestie = questieButton and questieButton:IsShown()
-    local anchor = belowQuestie and questieButton
-        or (map.GetCanvasContainer and map:GetCanvasContainer()) or map.ScrollContainer or map
-    if anchor == panButtonAnchor then return end
-    panButtonAnchor = anchor
-    panButton:ClearAllPoints()
-    if belowQuestie then
-        panButton:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT")
-    else
-        panButton:SetPoint("TOPLEFT", anchor, "TOPLEFT", 3, -32)
+-- Forever stacks 32px buttons directly on the map, anchored to its canvas.
+-- Cache candidates across hint updates, including buttons currently hidden.
+local panButtonPeers, occupiedSlots = {}, {}
+local function ButtonSize(size)
+    return IsMapValue(size, "number") and math.abs(size - 32) < 0.5
+end
+
+local function IsMapButton(child)
+    return IsMapValue(child, "table") and child ~= panButton and not (issecrettable and issecrettable(child))
+        and not child:IsForbidden() and child:IsObjectType("Button")
+end
+
+local function MapButtonSlot(button, canvas)
+    if button:IsForbidden() or not button:IsShown() or button:GetParent() ~= map
+        or not ButtonSize(button:GetWidth()) or not ButtonSize(button:GetHeight()) then return end
+    local point, relative, corner, x, y = button:GetPoint(1)
+    if point == "TOPLEFT" and relative == canvas and corner == "TOPLEFT"
+        and IsMapValue(x, "number") and math.abs(x - 3) < 0.5 and IsMapValue(y, "number") then
+        local slot = math.floor(y / 32 + 0.5) * 32
+        if math.abs(y - slot) < 0.5 then return slot end
     end
+end
+
+local function AnchorPanButton()
+    local canvas = (map.GetCanvasContainer and map:GetCanvasContainer()) or map.ScrollContainer or map
+    local count = map.GetNumChildren and map:GetNumChildren()
+    if count ~= panButtonPeers.count then
+        panButtonPeers = {count = count, anchor = panButtonPeers.anchor, y = panButtonPeers.y}
+        for _, child in ipairs({map:GetChildren()}) do
+            local ok, eligible = pcall(IsMapButton, child)
+            if ok and eligible then panButtonPeers[#panButtonPeers + 1] = child end
+        end
+    end
+    for slot in pairs(occupiedSlots) do occupiedSlots[slot] = nil end
+    for _, button in ipairs(panButtonPeers) do
+        local ok, y = pcall(MapButtonSlot, button, canvas)
+        if ok and y then occupiedSlots[y] = true end
+    end
+    local y = -32
+    while occupiedSlots[y] do y = y - 32 end
+    if panButtonPeers.anchor == canvas and panButtonPeers.y == y then return end
+    panButtonPeers.anchor, panButtonPeers.y = canvas, y
+    panButton:ClearAllPoints()
+    panButton:SetPoint("TOPLEFT", canvas, "TOPLEFT", 3, y)
 end
 
 local function CanOpenPanSettings()
@@ -2405,6 +2435,7 @@ end
 local resizePending = false
 local function QueueMapLayout()
     resizePending = true
+    panButtonPeers.count = nil
 end
 map:HookScript("OnSizeChanged", QueueMapLayout)
 if coordinateCanvas ~= map then coordinateCanvas:HookScript("OnSizeChanged", QueueMapLayout) end
@@ -2473,6 +2504,7 @@ if InputDeviceIconSetManager and InputDeviceIconSetManager.RegisterActiveInputDe
     end)
 end
 map:HookScript("OnHide", function()
+    panButtonPeers.count = nil
     readouts.SuppressOpenMap(false)
     playerCoordinates:Hide()
     panZoneLabel:Hide()
