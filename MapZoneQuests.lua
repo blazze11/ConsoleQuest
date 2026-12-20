@@ -95,11 +95,11 @@ local function BuildCounts(quests, dataReady)
                     if (finishers and not AddFinishers(maps, finishers)) or retry then complete = false end
                 end
             else
-                local rows, locations, retry = data.GetActiveObjectiveLocations(id, quest)
-                local special, retrySpecial = data.GetSpecialObjectiveLocations(id, quest.SpecialObjectives)
+                local rows, locations, retry, _, match = data.GetActiveObjectiveLocations(id, quest)
+                local extra, special, retrySpecial = data.GetActiveSpecialLocations(id, quest, match)
                 if retry or retrySpecial then complete = false end
                 AddObjectives(maps, rows, locations)
-                AddObjectives(maps, quest.SpecialObjectives, special, true)
+                AddObjectives(maps, extra, special, true)
             end
             -- For database-unknown quests use the client's quest map. An active quest
             -- can also fall back to its log zone. A log header alone cannot locate a turn-in.

@@ -198,7 +198,8 @@ function addon.ReadLocationObjectives(id)
     if IsQuestSequenced and ReadAPIResult(IsQuestSequenced, id) ~= false then return end
     local rows, _, slots = addon.ReadLoadedObjectives(id)
     if not rows then return nil, nil, true end
-    if slots and next(rows) then return rows, slots end
+    -- Some quests have only unlisted targets and no ordinary slots.
+    if slots then return rows, slots end
 end
 
 function addon.GetLoadedMapObjectives(id)
