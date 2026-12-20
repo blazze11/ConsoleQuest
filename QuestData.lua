@@ -143,17 +143,13 @@ local firstKeys = {object = "objectObjectiveFirst", item = "itemObjectiveFirst",
 
 local function ReadObjectiveTargets(id, directOnly)
     local groups = data.Quest(id, "objectives")
-    -- In location lookups, false means there are no NPC, object or item targets.
+    -- In location lookups, false means there is no objective definition.
     -- Reserve nil for incomplete reads so the zone summary can retry.
     if issecretvalue and issecretvalue(groups) then return end
     if directOnly and groups == nil then return false end
     if not ReadableTable(groups) then return end
-    if directOnly then
-        if issecretvalue and (issecretvalue(groups[1]) or issecretvalue(groups[2]) or issecretvalue(groups[3])) then return end
-        if groups[1] == nil and groups[2] == nil and groups[3] == nil then return false end
-    end
     local targets = {}
-    local function Add(kind, target, text, key)
+    local function Add(kind, target, text, key, location)
         if issecretvalue and (issecretvalue(target) or issecretvalue(text)) then return end
         if kind ~= "killcredit" and kind ~= "event"
             and (type(target) ~= "number" or target <= 0 or target % 1 ~= 0) then return end
@@ -168,12 +164,15 @@ local function ReadObjectiveTargets(id, directOnly)
             -- Each corrected row is inserted at the front, even within a group.
             if first then position = 1 end
         end
-        table.insert(targets, position, {Type = kind, Id = target, Text = text})
+        local entry = {Type = kind, Id = target, Text = text}
+        if directOnly then entry.Location = location end
+        table.insert(targets, position, entry)
         return true
     end
 
     for index, kind in ipairs(objectiveTypes) do
         local rows = groups[index]
+        if issecretvalue and issecretvalue(rows) then return end
         if rows ~= nil then
             if kind == "reputation" then
                 if not ReadableTable(rows) or not Add(kind, rows[1]) then return end
@@ -182,14 +181,17 @@ local function ReadObjectiveTargets(id, directOnly)
                 for _, row in ipairs(rows) do
                     if kind == "killcredit" then
                         -- A credit group has multiple NPCs and no single target ID.
-                        if not Add(kind, nil, row[3], firstKeys[kind]) then return end
+                        if not Add(kind, nil, row[3], firstKeys[kind], row[1]) then return end
+                    elseif kind == "spell" then
+                        if not Add(kind, row[1], row[2], firstKeys[kind], row[3]) then return end
                     elseif not Add(kind, row[1], row[2], firstKeys[kind]) then return end
                 end
             end
         end
     end
     local event = data.Quest(id, "triggerEnd")
-    if event ~= nil and (not ReadableTable(event) or not Add("event", nil, event[1], firstKeys.event)) then return end
+    if issecretvalue and issecretvalue(event) then return end
+    if event ~= nil and (not ReadableTable(event) or not Add("event", nil, event[1], firstKeys.event, event[2])) then return end
     -- Promoted extras can combine several targets under a single object ID.
     if directOnly then return targets end
 
@@ -559,23 +561,26 @@ local filteredItems = {
     [33470]=true, [42780]=true, [43013]=true, [231313]=true,
 }
 
+local function ValidSpawns(spawns)
+    if not ReadableTable(spawns) then return false end
+    for area, points in pairs(spawns) do
+        if not PositiveInteger(area) or not ReadableTable(points) or not next(points) then return false end
+        for _, point in pairs(points) do
+            if not ReadableTable(point) or not Coordinate(point[1]) or not Coordinate(point[2]) then return false end
+        end
+    end
+    return true
+end
+
 local function ReadSource(reader, id, itemId, suppressed)
     local name = reader(id, "name")
     if issecretvalue and issecretvalue(name) then return nil, true end
     if name == nil then return end
     local spawns = suppressed and {} or reader(id, "spawns")
     if issecretvalue and issecretvalue(spawns) then return nil, true end
-    -- Named loot sources can have no coordinates. Keep their siblings.
-    if itemId and spawns == nil then spawns = {} end
-    if spawns == nil then return end
-    if not HasText(name) or not ReadableTable(spawns) then return nil, true end
-    if not itemId and not next(spawns) then return end
-    for area, points in pairs(spawns) do
-        if not PositiveInteger(area) or not ReadableTable(points) or not next(points) then return nil, true end
-        for _, point in pairs(points) do
-            if not ReadableTable(point) or not Coordinate(point[1]) or not Coordinate(point[2]) then return nil, true end
-        end
-    end
+    -- Named loot and kill-credit sources can have no coordinates. Keep their siblings.
+    if spawns == nil then spawns = {} end
+    if not HasText(name) or not ValidSpawns(spawns) then return nil, true end
     return {Id = id, Name = name, Spawns = spawns, ItemId = itemId}
 end
 
@@ -652,14 +657,66 @@ local function ReadItemLocations(id)
     return list
 end
 
-local function ReadTargetLocation(target, list)
+local function ReadCreditLocations(ids, tracked)
+    if not ReadableTable(ids) or not next(ids) then return nil, true end
+    if issecretvalue and issecretvalue(tracked) then return nil, true end
+    if tracked ~= nil and not ReadableTable(tracked) then return nil, true end
+    local sources, count = {}, 0
+    for index, npc in pairs(ids) do
+        count = count + 1
+        if not PositiveInteger(index) or index ~= count or not PositiveInteger(npc) then return nil, true end
+        if seasonalNPCs[npc] then return end
+        local entry = tracked and tracked[npc]
+        local suppressed = filteredNPCs[npc]
+        if issecretvalue and issecretvalue(entry) then return nil, true end
+        if entry ~= nil then
+            if not ReadableTable(entry) or (issecretvalue and issecretvalue(entry.Spawns)) then return nil, true end
+            if entry.Spawns ~= nil then
+                if not ReadableTable(entry.Spawns) then return nil, true end
+                if not next(entry.Spawns) then suppressed = true end
+            end
+        end
+        local source, retry = ReadSource(data.Npc, npc, nil, suppressed)
+        if not source then return nil, retry end
+        sources[npc] = source
+    end
+    return sources
+end
+
+-- Events and credit groups have no single target ID. An absent ID alone
+-- cannot distinguish a real match from a tracker row awaiting enrichment.
+local function ReadMatchedGroup(target, row)
+    local original = row.enrichment
+    if not ReadableTable(original) or not PositiveInteger(original.Index) or original.Index ~= row.NativeIndex
+        or not PositiveInteger(original.questId) or original.questId ~= row.questId
+        or (issecretvalue and (issecretvalue(original.Id) or issecretvalue(original.isSpecial)))
+        or original.Id ~= nil or original.isSpecial then return end
+    if target.Type == "killcredit" then return ReadCreditLocations(target.Location, row.spawnList) end
+    local name = original.Description
+    if issecretvalue and issecretvalue(name) then return nil, true end
+    if name ~= nil and type(name) ~= "string" then return end
+    if not ValidSpawns(target.Location) then return nil, true end
+    return {{Id = 0, Name = name or "Event Trigger", Spawns = target.Location}}
+end
+
+local function ReadTargetLocation(target, row)
     local id, reader = target.Id, data.Object
+    if target.Type == "event" or target.Type == "killcredit" then return ReadMatchedGroup(target, row) end
+    if target.Type == "spell" then
+        local item = target.Location
+        if issecretvalue and issecretvalue(item) then return nil, true end
+        if item == 0 then return {} end
+        if not PositiveInteger(item) then return nil, true end
+        return ReadItemLocations(item)
+    end
     if target.Type == "item" then return ReadItemLocations(id) end
+    if target.Type ~= "object" and target.Type ~= "monster" then return end
     if target.Type == "monster" then
         if filteredNPCs[id] or seasonalNPCs[id] then return end
         reader = data.Npc
         -- An explicit empty Spawns table means Questie suppressed this NPC.
         -- An unpopulated list, on the other hand, has no target record yet.
+        local list = row.spawnList
         if issecretvalue and issecretvalue(list) then return nil, true end
         if list ~= nil then
             if not ReadableTable(list) then return nil, true end
@@ -671,7 +728,7 @@ local function ReadTargetLocation(target, list)
         end
     end
     local source, retry = ReadSource(reader, id)
-    if source then return {source} end
+    if source and next(source.Spawns) then return {source} end
     return nil, retry
 end
 
@@ -685,13 +742,12 @@ function data.GetObjectiveLocations(id, objectives)
     if not targets then return end
     local lists, retry = {}, false
     for index, row in pairs(objectives) do
-        if ReadableTable(row) and not (issecretvalue and issecretvalue(row.isSpecial))
-            and PositiveInteger(row.NativeIndex) and PositiveInteger(row.Id)
+        if ReadableTable(row) and not (issecretvalue and (issecretvalue(row.isSpecial) or issecretvalue(row.Id)))
+            and PositiveInteger(row.NativeIndex)
             and PositiveInteger(row.questId) and row.questId == id and not row.isSpecial then
             local target = targets[row.NativeIndex]
-            if target and target.Id == row.Id
-                and (target.Type == "object" or target.Type == "monster" or target.Type == "item") then
-                local loaded, list, partial = pcall(ReadTargetLocation, target, row.spawnList)
+            if target and target.Id == row.Id then
+                local loaded, list, partial = pcall(ReadTargetLocation, target, row)
                 if loaded then lists[index] = list end
                 if not loaded or partial then retry = true end
             end
