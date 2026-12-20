@@ -1203,7 +1203,7 @@ local function BuildQuests(sort)
                 -- Keep ordinary quest identity for location caching. A proxy
                 -- can deny individual location fields, so use the guarded label.
                 local target = quest and getmetatable(quest) == nil and quest or label
-                local _, _, _, range = addon.QuestData.GetNearestQuestLocation(target, origin)
+                local _, _, _, range = addon.QuestData.GetNearestQuestLocation(target, origin, completion)
                 entry.range = range or math.huge
             end
             watched[#watched + 1] = entry

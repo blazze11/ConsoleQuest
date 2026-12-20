@@ -1122,12 +1122,17 @@ function data.GetNearestLogObjective(id, quest)
     return search.point, search.area
 end
 
-function data.GetNearestQuestLocation(quest, origin)
+function data.GetNearestQuestLocation(quest, origin, state)
     if not ReadableTable(quest) or not data.IsReady() or not data.IsZoneDataReady() then return end
-    local ok, state = pcall(quest.IsComplete, quest)
-    if not ok or (issecretvalue and (issecretvalue(state) or issecretvalue(quest.isComplete))) then return end
-    if state ~= -1 and quest.isComplete then state = 1 end
-    if addon.ResolveDeliveryState then state = addon.ResolveDeliveryState(quest.Id, quest, state) end
+    -- Nearest already resolved the displayed state against WoW's quest log.
+    -- Map actions still resolve their own target from the matched record.
+    if state == nil then
+        local ok
+        ok, state = pcall(quest.IsComplete, quest)
+        if not ok or (issecretvalue and (issecretvalue(state) or issecretvalue(quest.isComplete))) then return end
+        if state ~= -1 and quest.isComplete then state = 1 end
+        if addon.ResolveDeliveryState then state = addon.ResolveDeliveryState(quest.Id, quest, state) end
+    end
     if state == 1 then
         return data.GetNearestEndpoint(data.GetQuestFinishers(quest.Id, quest), origin)
     end
