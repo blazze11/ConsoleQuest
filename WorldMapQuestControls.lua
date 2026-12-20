@@ -223,17 +223,21 @@ local function GetPinDungeons(node)
     end
 end
 
-local function GetQuestFocusState(id)
-    if not (id and C_QuestLog and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id)) then return end
+local function GetQuestFocusState(id, nativeOnly)
+    if (issecretvalue and issecretvalue(id)) or type(id) ~= "number" or id <= 0 or id % 1 ~= 0
+        or not (C_QuestLog and C_QuestLog.IsOnQuest) then return end
+    local ok, active = pcall(C_QuestLog.IsOnQuest, id)
+    if not ok or (issecretvalue and issecretvalue(active)) or active ~= true then return end
     local questieFocused
-    if addon.IsQuestieReady() and addon.GetQuestieFocusState and addon.ToggleQuestieFocus then
+    if not nativeOnly and addon.GetQuestieFocusState and addon.ToggleQuestieFocus then
         questieFocused = addon.GetQuestieFocusState(id)
         if questieFocused then return true, true end
     end
     local superTracking = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID and C_SuperTrack.SetSuperTrackedQuestID
     if superTracking then
-        local focusedId = C_SuperTrack.GetSuperTrackedQuestID()
-        if issecretvalue and issecretvalue(focusedId) then return end
+        local readable, focusedId = pcall(C_SuperTrack.GetSuperTrackedQuestID)
+        if not readable or (issecretvalue and issecretvalue(focusedId)) then return end
+        if focusedId ~= nil and (type(focusedId) ~= "number" or focusedId < 0 or focusedId % 1 ~= 0) then return end
         if focusedId == id then return true end
     end
     if questieFocused == false then return false, true end
@@ -241,15 +245,24 @@ local function GetQuestFocusState(id)
 end
 
 local function ToggleQuestFocus(id, focused, useQuestie)
-    if InCombatLockdown() then return end
+    if focused == nil or InCombatLockdown() then return end
     addon.CancelCenteredQuestPin()
-    if useQuestie then return addon.ToggleQuestieFocus(id) end
-    if not focused and C_QuestLog.AddQuestWatch and C_QuestLog.GetQuestWatchType
-        and C_QuestLog.GetQuestWatchType(id) == nil then
-        C_QuestLog.AddQuestWatch(id)
-    end
+    if useQuestie then return addon.ToggleQuestieFocus(id, focused) end
+    local current, questie = GetQuestFocusState(id)
+    if current ~= focused or questie or InCombatLockdown() then return end
     -- Match the quest pin's focus without running its native mouse or quest-log handlers.
-    C_SuperTrack.SetSuperTrackedQuestID(focused and 0 or id)
+    local ok, result = pcall(C_SuperTrack.SetSuperTrackedQuestID, focused and 0 or id)
+    if not ok or (issecretvalue and issecretvalue(result)) or result == false
+        or GetQuestFocusState(id, true) ~= (not focused) then return end
+    if addon.CancelPendingAutoFocus then addon.CancelPendingAutoFocus() end
+    if focused or InCombatLockdown() or not (C_QuestLog.AddQuestWatch and C_QuestLog.GetQuestWatchType) then return end
+    -- Watch only after Blizzard confirms the new target. Watch callbacks
+    -- may change focus again, and must not be overwritten by this action.
+    local readable, watch = pcall(C_QuestLog.GetQuestWatchType, id)
+    if readable and not (issecretvalue and issecretvalue(watch)) and watch == nil
+        and GetQuestFocusState(id, true) and not InCombatLockdown() then
+        pcall(C_QuestLog.AddQuestWatch, id)
+    end
 end
 
 local function QuestFocusLabel(focused)
@@ -1154,7 +1167,10 @@ panInput:SetScript("OnGamePadButtonDown", function(self, key)
     end
     if panQuestKeys[key] then
         UpdatePanPreview(true)
-        panQuestPresses[key] = GetPanQuestTarget(key)
+        -- A progress update can change Focus to Unfocus or switch the
+        -- provider while X is held, even when the pin itself stays put.
+        local id, _, focused, useQuestie = GetPanQuestTarget(key)
+        panQuestPresses[key] = id and {id = id, focused = focused, useQuestie = useQuestie}
         return PanCancelDown(self, true)
     end
     PanCancelDown(self, key == mapBackKey or key == panKey or key == panMarkerKey
@@ -1186,7 +1202,7 @@ panInput:SetScript("OnGamePadButtonUp", function(self, key)
         self:SetPropagateKeyboardInput(false)
         if not pressed then return end
         local id, name, focused, useQuestie = GetPanQuestTarget(key)
-        if id ~= pressed then return end
+        if id ~= pressed.id or focused ~= pressed.focused or useQuestie ~= pressed.useQuestie then return end
         if key == questFocusKey then
             if lastPanScan and (lastPanScan.focusId == id or AnchorQuestGlow(panTargetNode)) then
                 lastPanScan.focusId, lastPanScan.focusUntil = id, GetTime() + 0.8

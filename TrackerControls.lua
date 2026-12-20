@@ -994,17 +994,43 @@ end
 
 -- Questie has public focus commands but no focused-ID getter. Blizzard
 -- supertracking can point at a different quest and must never authorize a clear.
+local function ReadFocusField(source, key)
+    return source[key]
+end
+
+local function FocusField(source, key)
+    if (issecretvalue and issecretvalue(source)) or type(source) ~= "table"
+        or (issecrettable and issecrettable(source)) then return end
+    local ok, value = pcall(ReadFocusField, source, key)
+    if ok and not (issecretvalue and issecretvalue(value)) then return value, true end
+end
+
+local function ValidFocusId(id)
+    return not (issecretvalue and issecretvalue(id)) and type(id) == "number" and id > 0 and id % 1 == 0
+end
+
 local function GetQuestieFocusId()
-    local character = Questie.db and Questie.db.char
-    return character and character.TrackerFocus
+    local character = FocusField(FocusField(Questie, "db"), "char")
+    local id, known = FocusField(character, "TrackerFocus")
+    -- A readable nil is the normal unfocused state. A blocked read is not.
+    if known and (id == nil or ValidFocusId(id)) then return id, true end
+end
+
+local function FocusReady()
+    return FocusField(questieAPI, "isReady") == true and questieAPI == FocusField(Questie, "API")
+end
+
+local function FocusMethod(key)
+    local method = FocusField(questieAPI, key)
+    if type(method) == "function" then return method end
 end
 
 local function GetDisplayedFocusId()
-    local id = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID and C_SuperTrack.GetSuperTrackedQuestID()
-    if not (issecretvalue and issecretvalue(id)) and type(id) == "number" and id > 0 then
-        return id
+    if C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID then
+        local ok, id = pcall(C_SuperTrack.GetSuperTrackedQuestID)
+        if ok and ValidFocusId(id) then return id end
     end
-    return GetQuestieFocusId()
+    return (GetQuestieFocusId())
 end
 addon.GetDisplayedTrackerFocusID = GetDisplayedFocusId
 
@@ -1028,17 +1054,18 @@ TrackerSort = function(direction)
 end
 
 local function GetFocusTarget(id)
-    if not (questieAPI and questieAPI.isReady and type(questieAPI.SetFocusQuest) == "function"
-        and type(questieAPI.ClearFocusQuest) == "function"
-        and type(id) == "number" and id > 0) then return end
+    if not (ValidFocusId(id) and FocusReady() and FocusMethod("SetFocusQuest")
+        and FocusMethod("ClearFocusQuest")) then return end
+    local current, known = GetQuestieFocusId()
+    if not known then return end
     -- Unfocus needs confirmed ownership, even if objective data is unavailable.
     -- Otherwise the map could clear only Blizzard's highlight.
-    if GetQuestieFocusId() == id then
-        if addon.IsQuestInLog(id) then return true, true end
+    if current == id then
+        if addon.IsQuestInLog(id) then return true, true, current end
         return
     end
-    local _, capabilities = addon.GetQuestActionContext(id)
-    if capabilities and capabilities.canFocusQuest then return true, false end
+    local ok, _, capabilities = pcall(addon.GetQuestActionContext, id)
+    if ok and capabilities and capabilities.canFocusQuest then return true, false, current end
 end
 
 function addon.GetQuestieFocusState(id)
@@ -1682,32 +1709,51 @@ local function ChangeVisibility(id)
     RefreshAfterLayout()
 end
 
-local function SetQuestieFocus(id)
-    if not (questieAPI.isReady and type(questieAPI.SetFocusQuest) == "function"
-        and type(id) == "number" and id > 0) then return false end
-    return questieAPI.SetFocusQuest(id)
+local function SetQuestieFocus(id, expected, clear)
+    if not (ValidFocusId(id) and FocusReady() and addon.IsQuestInLog(id)) then return false end
+    local command = FocusMethod(clear and "ClearFocusQuest" or "SetFocusQuest")
+    -- ClearFocusQuest takes no ID. Recheck ownership immediately before
+    -- either operation, then verify the result before watching or syncing.
+    local current, known = GetQuestieFocusId()
+    if not command or not known or current ~= expected or InCombatLockdown() then return false end
+    local ok, result
+    if clear then ok, result = pcall(command) else ok, result = pcall(command, id) end
+    if not ok or (issecretvalue and issecretvalue(result)) or result ~= true then return false end
+    current, known = GetQuestieFocusId()
+    return known and current == (not clear and id or nil)
 end
 
-local function ChangeFocus(id)
+local progressSnapshots, changedQuests = {}, {}
+
+function addon.CancelPendingAutoFocus()
+    pendingAutoFocus = nil
+    -- Older callbacks still need to update the baseline. Only a later
+    -- progress notification can supersede a successful manual selection.
+    for _, change in pairs(changedQuests) do change.silent = true end
+end
+
+local function ChangeFocus(id, expectedFocused)
     if InCombatLockdown() then return end
-    local canToggle, wasFocused = GetFocusTarget(id)
-    if not canToggle then return end
-    if wasFocused then
-        -- ClearFocusQuest takes no ID. Recheck ownership immediately before calling.
-        if GetQuestieFocusId() ~= id or not questieAPI.ClearFocusQuest() then return end
-    else
-        if not SetQuestieFocus(id) or GetQuestieFocusId() ~= id then return end
-        if not field:IsWatched(id) then field:ToggleWatch(id) end
-    end
+    local canToggle, wasFocused, current = GetFocusTarget(id)
+    if not canToggle or (expectedFocused ~= nil and wasFocused ~= expectedFocused) then return end
+    if not SetQuestieFocus(id, current, wasFocused) then return end
+    addon.CancelPendingAutoFocus()
+    if not wasFocused and addon.IsQuestInLog(id) then pcall(field.ToggleWatch, field, id, true) end
     RefreshAfterLayout()
 end
 
 addon.ToggleQuestieFocus = ChangeFocus
 
-local updateReasons = questieAPI and questieAPI.Enums and questieAPI.Enums.QuestUpdateTriggerReason
-local canAutoFocus = updateReasons and updateReasons.QUEST_UPDATED
-    and questieAPI.RegisterForQuestUpdates and questieAPI.RegisterOnReady
-    and type(questieAPI.SetFocusQuest) == "function" and C_QuestLog and C_QuestLog.GetInfo
+local reasons = FocusField(FocusField(questieAPI, "Enums"), "QuestUpdateTriggerReason")
+local updateReasons = {
+    QUEST_UPDATED = FocusField(reasons, "QUEST_UPDATED"),
+    QUEST_ACCEPTED = FocusField(reasons, "QUEST_ACCEPTED"),
+    QUEST_ABANDONED = FocusField(reasons, "QUEST_ABANDONED"),
+    QUEST_TURNED_IN = FocusField(reasons, "QUEST_TURNED_IN"),
+}
+local canAutoFocus = updateReasons.QUEST_UPDATED
+    and FocusMethod("RegisterForQuestUpdates") and FocusMethod("RegisterOnReady")
+    and FocusMethod("SetFocusQuest") and C_QuestLog and C_QuestLog.GetInfo
     and C_QuestLog.GetQuestObjectives and C_QuestLog.IsComplete and C_QuestLog.IsFailed
 
 GetSettingValue = function(key)
@@ -1767,17 +1813,17 @@ local function IsTrackedQuest(id)
     return addon.IsQuestInLog(id) and addon.IsControllerQuestTracked(id)
 end
 
-local function FocusProgressQuest(id)
-    if GetQuestieFocusId() ~= id then return SetQuestieFocus(id) end
+local function FocusProgressQuest(id, current, displayed)
+    if current ~= id then return SetQuestieFocus(id, current) end
 
     -- The displayed quest differs, but Questie already focuses this one.
     -- Its setter skips both eligibility and Blizzard supertracking in this case.
-    if not (questieAPI.isReady and C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID) then return false end
-    local _, capabilities = addon.GetQuestActionContext(id, true)
-    if not (capabilities and capabilities.canFocusQuest and GetQuestieFocusId() == id
-        and SetQuestieFocus(id)) then return false end
-    C_SuperTrack.SetSuperTrackedQuestID(id)
-    return true
+    if not (C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID) then return false end
+    local ok, _, capabilities = pcall(addon.GetQuestActionContext, id, true)
+    if not (ok and capabilities and capabilities.canFocusQuest and SetQuestieFocus(id, current)
+        and not InCombatLockdown() and IsTrackedQuest(id) and GetDisplayedFocusId() == displayed) then return false end
+    local synced, result = pcall(C_SuperTrack.SetSuperTrackedQuestID, id)
+    return synced and not (issecretvalue and issecretvalue(result)) and result ~= false
 end
 
 local function ScheduleAutoFocus()
@@ -1790,13 +1836,15 @@ local function ScheduleAutoFocus()
         pendingAutoFocus = nil
         if not candidates or not GetSettingValue("autoFocusOnProgress") then return end
 
+        local owner, known = GetQuestieFocusId()
+        if not known then return end
         local current = GetDisplayedFocusId()
         for _, id in ipairs(candidates) do
             if id == current and IsTrackedQuest(id) then return end
         end
         table.sort(candidates)
         for _, id in ipairs(candidates) do
-            if IsTrackedQuest(id) and FocusProgressQuest(id) then
+            if IsTrackedQuest(id) and FocusProgressQuest(id, owner, current) then
                 field:QueueRefresh()
                 return
             end
@@ -1804,7 +1852,6 @@ local function ScheduleAutoFocus()
     end)
 end
 
-local progressSnapshots, changedQuests = {}, {}
 local scanScheduled
 
 local function ForgetQuestProgress(id)
@@ -1820,16 +1867,20 @@ local function ScanQuestProgress()
     scanScheduled = nil
     local changed, candidates = changedQuests, {}
     changedQuests = {}
-    if not (questieAPI.isReady and GetSettingValue("autoFocusOnProgress")) then return end
-    for id, retries in pairs(changed) do
+    if not (FocusReady() and GetSettingValue("autoFocusOnProgress")) then return end
+    for id, change in pairs(changed) do
         local current = addon.IsQuestInLog(id) and addon.ReadQuestProgress(id, progressSnapshots[id])
         if not current then
             -- A restricted or late read cannot replace the last usable counts.
-            if retries > 0 then changedQuests[id] = retries - 1 end
+            if change.retries > 0 then
+                change.retries = change.retries - 1
+                changedQuests[id] = change
+            end
         elseif current.failed then
             ForgetQuestProgress(id)
         else
-            if addon.HasQuestProgress(progressSnapshots[id], current) and addon.IsControllerQuestTracked(id) then
+            if not change.silent and addon.HasQuestProgress(progressSnapshots[id], current)
+                and addon.IsControllerQuestTracked(id) then
                 candidates[#candidates + 1] = id
             end
             progressSnapshots[id] = current
@@ -1847,7 +1898,7 @@ end
 
 local function QueueQuestProgress(id)
     -- Questie can send one callback per objective for the same change.
-    changedQuests[id] = 2
+    changedQuests[id] = {retries = 2}
     if not scanScheduled then
         scanScheduled = true
         C_Timer.After(0, ScanQuestProgress)
@@ -1860,7 +1911,7 @@ local function SeedQuestProgress(id)
 end
 
 local function SeedQuestLog(snapshots, retries)
-    if snapshots ~= progressSnapshots or not questieAPI.isReady or not GetSettingValue("autoFocusOnProgress") then return end
+    if snapshots ~= progressSnapshots or not FocusReady() or not GetSettingValue("autoFocusOnProgress") then return end
     local ids = addon.GetJournalQuestLogIDs()
     if ids then
         for id in pairs(ids) do
@@ -1877,10 +1928,9 @@ local function ResetQuestProgress()
 end
 
 if canAutoFocus then
-    questieAPI.RegisterOnReady(ResetQuestProgress)
-    questieAPI.RegisterForQuestUpdates(function(id, _, reason)
-        if not questieAPI.isReady or not GetSettingValue("autoFocusOnProgress")
-            or (issecretvalue and issecretvalue(id)) or type(id) ~= "number" or id <= 0 then return end
+    local function OnUpdate(id, _, reason)
+        if (issecretvalue and issecretvalue(reason)) or reason == nil or not FocusReady()
+            or not GetSettingValue("autoFocusOnProgress") or not ValidFocusId(id) then return end
         if reason == updateReasons.QUEST_TURNED_IN or reason == updateReasons.QUEST_ABANDONED then
             ForgetQuestProgress(id)
         elseif reason == updateReasons.QUEST_ACCEPTED then
@@ -1889,7 +1939,9 @@ if canAutoFocus then
         elseif reason == updateReasons.QUEST_UPDATED then
             QueueQuestProgress(id)
         end
-    end)
+    end
+    canAutoFocus = pcall(FocusMethod("RegisterOnReady"), ResetQuestProgress)
+        and pcall(FocusMethod("RegisterForQuestUpdates"), OnUpdate)
 end
 
 local function ChangeExpansion(entry)

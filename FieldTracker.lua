@@ -327,13 +327,15 @@ function field:IsWatched(id)
     if not self:IsAvailable() then return false end
     local scoped = addon.GetFieldDungeonQuestVisibility and addon.GetFieldDungeonQuestVisibility(id)
     if scoped ~= nil then return scoped end
-    local watch = questLog.GetQuestWatchType(id)
-    return not (issecretvalue and issecretvalue(watch)) and watch ~= nil
+    local ok, watch = pcall(questLog.GetQuestWatchType, id)
+    if ok and not (issecretvalue and issecretvalue(watch)) then return watch ~= nil end
 end
 
-function field:ToggleWatch(id)
+function field:ToggleWatch(id, showOnly)
     if InCombatLockdown() or not self:IsAvailable() then return end
-    local desired = not self:IsWatched(id)
+    local watched = self:IsWatched(id)
+    if watched == nil or (showOnly and watched) then return end
+    local desired = not watched
     if not (addon.SetFieldDungeonQuestVisibility and addon.SetFieldDungeonQuestVisibility(id, desired)) then
         if desired then questLog.AddQuestWatch(id) else questLog.RemoveQuestWatch(id) end
     end
