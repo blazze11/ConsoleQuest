@@ -106,7 +106,7 @@ local function BuildCounts(quests, dataReady)
                     if (finishers and not AddFinishers(maps, finishers)) or retry then complete = false end
                 end
             else
-                local locations, retry = data.GetObjectLocations(id, quest.Objectives)
+                local locations, retry = data.GetObjectiveLocations(id, quest.Objectives)
                 if retry then complete = false end
                 AddObjectives(maps, quest.Objectives, nil, locations)
                 AddObjectives(maps, quest.SpecialObjectives, id)
