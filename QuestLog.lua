@@ -238,7 +238,7 @@ local function ReadQuestIDs(labels, levelUp)
         end
         -- Headers count as visible entries too. Matching the quest total
         -- alone cannot prove we reached the end of a rebuilding log.
-        return ids, not duplicate and count == total and validVisible and visible < index
+        return ids, not duplicate and not ambiguousHeader and count == total and validVisible and visible < index
     end
     return ids
 end

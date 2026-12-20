@@ -93,6 +93,14 @@ local function GetCurrentDungeonObjectives(dungeon, exact)
     return family, ids
 end
 
+-- A rebuilding log can lose rows and lower both counts together. Check only
+-- before discarding a filter or a manual choice, never during normal display.
+local function MayStillBeActive(id)
+    if questLog.IsOnQuest or questLog.GetLogIndexForQuestID then
+        return addon.IsQuestInLog(id, true) ~= false
+    end
+end
+
 local function UpdateDungeonTracking()
     if not CanTrackDungeonQuests() then return end
     local settings = QuestieControllerDetailsSettings
@@ -137,9 +145,14 @@ local function UpdateDungeonTracking()
         end
         trackingSession.objectives = objectives
         for id in pairs(trackingSession.quests) do
-            if not accepted[id] then trackingSession.quests[id] = nil end
+            if not accepted[id] and not MayStillBeActive(id) then trackingSession.quests[id] = nil end
         end
     else
+        if manual or (scope and trackingSession and trackingSession.area == scope.id) then
+            for id in pairs(objectives) do
+                if MayStillBeActive(id) then return end
+            end
+        end
         trackingSession = nil
         if manual then saved.dungeon, saved.instance = nil, nil end
     end
