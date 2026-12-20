@@ -380,7 +380,8 @@ function addon.ResolveDeliveryState(id, quest, state)
     return delivery or state, pending or (item ~= nil and delivery == nil)
 end
 
-local function PlayerLevel()
+-- PLAYER_LEVEL_UP can reach the tracker before UnitLevel catches up.
+function addon.GetPlayerLevel()
     return math.max(addon.lastLevelUp or 0, NumberFrom(UnitLevel, "player") or 0)
 end
 
@@ -390,7 +391,7 @@ function addon.GetEffectiveQuestLevel(id)
     if level ~= -1 then return level end
     local minimum = ReadStoredField(id, "requiredLevel")
     if IsSecret(minimum) or type(minimum) ~= "number" then minimum = 0 end
-    return math.max(minimum, PlayerLevel())
+    return math.max(minimum, addon.GetPlayerLevel())
 end
 
 local difficultyColors = {Trivial = "|cFFC0C0C0", Easy = "|cFF40C040", Fair = "|cFFFFFF00",
@@ -407,7 +408,7 @@ local function DifficultyColor(id, level)
         local difficulty = NumberFrom(C_PlayerInfo.GetContentDifficultyQuestForPlayer, id)
         if nativeColors[difficulty] then return nativeColors[difficulty] end
     end
-    local delta = level - PlayerLevel()
+    local delta = level - addon.GetPlayerLevel()
     if delta >= 5 then return difficultyColors.Impossible end
     if delta >= 3 then return difficultyColors.Difficult end
     if delta >= -2 then return difficultyColors.Fair end

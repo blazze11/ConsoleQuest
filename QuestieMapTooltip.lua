@@ -116,7 +116,9 @@ for _, event in ipairs({"QUEST_WATCH_UPDATE", "QUEST_LOG_UPDATE", "UNIT_QUEST_LO
     listener:RegisterEvent(event)
 end
 listener:SetScript("OnEvent", function(_, event, key)
-    if event ~= "MODIFIER_STATE_CHANGED" then
+    if event == "PLAYER_LEVEL_UP" or event == "UPDATE_FACTION" then
+        if addon.InvalidatePanQuestTooltip then addon.InvalidatePanQuestTooltip() end
+    elseif event ~= "MODIFIER_STATE_CHANGED" then
         ProgressChanged()
         if event == "UNIT_QUEST_LOG_CHANGED" or event == "GROUP_ROSTER_UPDATE" or event == "GROUP_LEFT" then
             addon.RefreshCursorQuestTooltip()

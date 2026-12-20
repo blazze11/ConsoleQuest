@@ -571,8 +571,7 @@ local function AddPanSummary(tooltip, entry, profile, detail, settings)
             end
         end
         local minimum = settings.mapQuestNotes ~= false and addon.QuestData.Quest(id, "requiredLevel")
-        local level = UnitLevel and PublicNumber(UnitLevel("player"))
-        if type(minimum) == "number" and minimum > 1 and (not level or level < minimum) then
+        if type(minimum) == "number" and minimum > 1 and addon.GetPlayerLevel() < minimum then
             local label = "Requires level " .. minimum
             if not detail or detail.status ~= label then AddColoredLine(tooltip, inset .. label, colors.muted) end
         end

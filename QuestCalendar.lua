@@ -112,7 +112,7 @@ function addon.RefreshQuestCalendar()
     end
     if Changed(active, nextActive) or Changed(nextActive, active) then
         active = nextActive
-        if addon.RefreshPanQuestProgress then addon.RefreshPanQuestProgress() end
+        if addon.InvalidatePanQuestTooltip then addon.InvalidatePanQuestTooltip() end
         if addon.RefreshJournalFollowUps then addon.RefreshJournalFollowUps() end
     end
 end

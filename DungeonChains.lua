@@ -1108,10 +1108,7 @@ local function GetQuestStatus(id, level, races, classes, any, all, override)
     if IsUnavailable(id) then return unavailableStatus, "locked" end
     local restricted = CharacterRestriction(races, classes)
     if restricted then return restricted, "locked" end
-    if level and level > 1 then
-        local playerLevel = Read(UnitLevel, "player")
-        if type(playerLevel) ~= "number" or playerLevel < level then return "Requires level " .. level, "locked" end
-    end
+    if level and level > 1 and addon.GetPlayerLevel() < level then return "Requires level " .. level, "locked" end
     local requirement = GetRequirementStatus(id, override)
     if requirement then return requirement, "locked" end
     local missing = GetMissingPrerequisiteText(any, all)
@@ -1350,7 +1347,7 @@ local function RetryDungeonTags()
         if ReadDungeonTag(id) then changed = true end
     end
     if changed then
-        if addon.RefreshPanQuestProgress then addon.RefreshPanQuestProgress() end
+        if addon.InvalidatePanQuestTooltip then addon.InvalidatePanQuestTooltip() end
         if addon.RefreshCursorQuestTooltip then addon.RefreshCursorQuestTooltip() end
         if addon.RefreshNPCTooltip then addon.RefreshNPCTooltip() end
     end

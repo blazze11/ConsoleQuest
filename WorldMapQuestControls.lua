@@ -1791,7 +1791,8 @@ function addon.RefreshPanQuestProgress()
     if panHover and panHover.tooltip then panHover.dirty = true end
 end
 
-function addon.RefreshPanTooltipSettings()
+-- Settings, tags, requirements and follow-ups are outside the progress key.
+function addon.InvalidatePanQuestTooltip()
     if panHover and panHover.tooltip then
         panHover.key, panHover.dirty = nil, true
     end

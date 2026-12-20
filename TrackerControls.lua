@@ -273,7 +273,7 @@ local function TooltipMode(label, key)
         if InCombatLockdown() or not options[index] then return end
         local settings = GetJournalSettings()
         if index == 1 then settings[key] = nil else settings[key] = index == 2 end
-        if addon.RefreshPanTooltipSettings then addon.RefreshPanTooltipSettings() end
+        if addon.InvalidatePanQuestTooltip then addon.InvalidatePanQuestTooltip() end
     end
     return {label, key = key, icon = "tools", action = "Next mode", modes = options, selectMode = Select,
         value = function() return options[Index()] end,
@@ -286,7 +286,7 @@ local function TooltipCategory(title, preview, choices)
         if preview == addon.PreviewNPCTooltip then
             if addon.RefreshNPCTooltip then addon.RefreshNPCTooltip() end
         else
-            if addon.RefreshPanTooltipSettings then addon.RefreshPanTooltipSettings() end
+            if addon.InvalidatePanQuestTooltip then addon.InvalidatePanQuestTooltip() end
             if (not key or key == "mapQuestTags" or key == "mapQuestNotes") and addon.RefreshCursorQuestTooltip then
                 addon.RefreshCursorQuestTooltip()
             end
