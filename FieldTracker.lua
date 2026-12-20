@@ -7,7 +7,7 @@ local questLog = C_QuestLog
 local field = {}
 addon.FieldTracker = field
 local questSnapshot, snapshotRevision = nil, 0
-local questLabels, questSources, levelUp
+local questLabels, questSources
 local cachedQuestStates, trackedChains, trackedAttunements
 local collapsed = {}
 local expandedCompletedQuests = {}
@@ -42,7 +42,7 @@ function addon.GetTrackerQuestSnapshot(withLabels)
     if withLabels and (not questLabels or SourcesChanged()) then
         questSources = {}
         for id, quest in pairs(questSnapshot) do questSources[id] = quest end
-        questLabels = addon.ReadQuestLogLabels(questSnapshot, levelUp)
+        questLabels = addon.ReadQuestLogLabels(questSnapshot, addon.lastLevelUp)
     end
     return questSnapshot, snapshotRevision, questLabels
 end
@@ -443,6 +443,13 @@ end
 
 local questieTooltips = QuestieLoader:ImportModule("QuestieTooltips")
 local l10n = QuestieLoader:ImportModule("l10n")
+
+function addon.GetQuestLabelLocale()
+    if type(l10n) == "table" and l10n.GetUILocale then
+        local ok, language = pcall(l10n.GetUILocale, l10n)
+        if ok and type(language) == "string" then return language end
+    end
+end
 
 function addon.TranslateQuestTag(name)
     if not l10n then return end
@@ -2100,7 +2107,7 @@ events:SetScript("OnEvent", function(_, event, name)
     if questDataEvents[event] then questSnapshot = nil end
     if type(name) == "number" and not (issecretvalue and issecretvalue(name)) and name > 0 then
         if event == "PLAYER_LEVEL_UP" then
-            levelUp = name
+            addon.lastLevelUp = name
         elseif event == "QUEST_ACCEPTED" and field:IsAvailable() then
             pendingAcceptedQuests[name] = {remaining = acceptanceCheckAttempts}
             if not acceptanceCheckQueued then

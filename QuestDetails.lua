@@ -2,7 +2,6 @@ local addonName, addon = ...
 
 local colors, colorCodes = addon.JournalColors, addon.JournalColorCodes
 local questData = addon.QuestData
-local questLib = QuestieLoader:ImportModule("QuestieLib")
 local trackerData = QuestieLoader:ImportModule("TrackerData")
 local weeklyQuests = addon.foreverDungeonWeeklies or {}
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
@@ -61,7 +60,7 @@ end
 
 function addon.GetFollowUps(questId)
     local query = questData.Quest
-    if not (questLib.GetColoredQuestName and query(questId, "name")) then
+    if not query(questId, "name") then
         return {}
     end
 
@@ -72,7 +71,7 @@ function addon.GetFollowUps(questId)
             break
         end
         seen[id] = true
-        list[#list + 1] = {id = id, text = questLib:GetColoredQuestName(id, true, false)}
+        list[#list + 1] = {id = id, text = addon.GetDatabaseQuestTitle(id, true)}
         id = query(id, "nextQuestInChain")
     end
     return list
@@ -647,8 +646,7 @@ function addon.GetMapQuestPreview(id, waypoint, loadedObjectives)
     local weekly = weeklyQuests[id]
     local zoneName = (type(map) == "table" and map.name) or ZoneName(id, quest) or (weekly and "Booty Bay")
     local override = addon.foreverDungeonQuestOverrides[id]
-    local level = (override and override.questLevel) or ReadAPIResult(questLib.GetEffectiveQuestLevel, id)
-        or ReadAPIResult(questData.Quest, id, "questLevel")
+    local level = (override and override.questLevel) or addon.GetEffectiveQuestLevel(id)
     local minimum = addon.GetQuestMinimumLevel(id)
     local questType = ReadAPIResult(addon.GetMapQuestTag, id)
     local facts = {}

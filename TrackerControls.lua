@@ -12,7 +12,6 @@ local trackerMenu = QuestieLoader:ImportModule("TrackerMenu")
 local questiePopup = QuestieLoader:ImportModule("QuestiePopup")
 local trackerData = QuestieLoader:ImportModule("TrackerData")
 local questData = addon.QuestData
-local questLib = QuestieLoader:ImportModule("QuestieLib")
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
 local compat = QuestieLoader:ImportModule("QuestieCompat")
 local mapEligibility = QuestieLoader:ImportModule("TrackerMapEligibility")
@@ -3156,7 +3155,7 @@ function addon.OpenWorldMapQuestChoices(quests, onClose, actions)
         local id = quest.id
         local storedName = questData.Quest(id, "name")
         quest.text = WorldMapQuestName(id, quest.text) or storedName or ("Quest #" .. id)
-        local formatted = storedName and questLib.GetColoredQuestName and questLib:GetColoredQuestName(id, true, false)
+        local formatted = storedName and addon.GetDatabaseQuestTitle(id, true)
         quest.label = formatted and addon.ColorJournalQuestPrefix(formatted) or quest.text
     end
     OpenWorldMapPanel(onClose)

@@ -2,7 +2,6 @@ local _, addon = ...
 local questData = addon.QuestData
 local trackerData = QuestieLoader:ImportModule("TrackerData")
 local distanceUtils = QuestieLoader:ImportModule("DistanceUtils")
-local questLib = QuestieLoader:ImportModule("QuestieLib")
 local professions = QuestieLoader:ImportModule("QuestieProfessions")
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
 local questInfo = addon.foreverQuestInfo or {}
@@ -965,21 +964,12 @@ end
 
 local function QuestTitle(id, name, grouped)
     if not grouped then
-        local text = questLib.GetColoredQuestName and questLib:GetColoredQuestName(id, true, false) or name
-        return addon.ColorJournalQuestPrefix(text)
+        return addon.ColorJournalQuestPrefix(addon.GetDatabaseQuestTitle(id, true))
     end
     local override = questOverrides[id]
-    local level = override and override.questLevel or questLib.GetEffectiveQuestLevel and questLib.GetEffectiveQuestLevel(id)
-        or questData.Quest(id, "questLevel")
+    local level = override and override.questLevel or addon.GetEffectiveQuestLevel(id)
     if not level or level <= 0 then return name end
-    local prefix = dungeonQuests[id] and ("[%dD] "):format(level)
-        or addon.GetLocalQuestPrefix and addon.GetLocalQuestPrefix(id, level)
-        or questLib.GetLevelString and questLib:GetLevelString(id, level) or ("[%d] "):format(level)
-    if override and override.outsideDungeon then prefix = prefix:gsub("D%]", "]") end
-    prefix = prefix:gsub("%s+$", "")
-    if questLib.PrintDifficultyColor then
-        prefix = questLib:PrintDifficultyColor(level, prefix, nil, nil, nil, id)
-    end
+    local prefix = addon.GetChainLevelPrefix(id, level, dungeonQuests[id], override and override.outsideDungeon)
     return prefix .. " " .. name, prefix
 end
 

@@ -177,6 +177,99 @@ local function ReadFlag(api, id)
     if ok and not IsSecret(value) and type(value) == "boolean" then return value end
 end
 
+-- Quests with no visibility override can still have seasonal title colors.
+-- These four Darkmoon quests are always visible in the Forever data.
+local seasonalTitles = {[7907] = true, [7927] = true, [7928] = true, [7929] = true}
+local correctedTags = {Elite = 1, PvP = 41, Raid = 62, Dungeon = 81, ["World Event"] = 82}
+local fixedSuffix = {[1] = "+", [21] = "", [41] = "", [83] = "++", [84] = ""}
+local shortSuffix = {[62] = "R", [81] = "D", [82] = "W", [85] = "H", [88] = "R", [89] = "R",
+    [98] = "S", [102] = "A", [294] = "C"}
+local shortLocales = {zhCN = true, zhTW = true, koKR = true, ruRU = true}
+
+local function TitleTag(id)
+    local tag = questInfo[id] and questInfo[id].tag
+    if tag then
+        -- Questie's UI language can differ from the client's native tag language.
+        return correctedTags[tag], (addon.TranslateQuestTag and addon.TranslateQuestTag(tag)) or tag
+    end
+    return addon.ReadNativeQuestTag(id)
+end
+
+local function TitlePrefix(level, tag, name)
+    local suffix = ""
+    if tag and name then
+        local language = addon.GetQuestLabelLocale and addon.GetQuestLabelLocale() or locale
+        -- Never split a UTF-8 character, even in a Latin locale (e.g. Événement).
+        suffix = fixedSuffix[tag] or (shortLocales[language] and (shortSuffix[tag] or ""))
+            or name:match("^.[\128-\191]*") or ""
+    end
+    return "[" .. level .. suffix .. "]"
+end
+
+local function NumberFrom(api, ...)
+    if not api then return end
+    local ok, number = pcall(api, ...)
+    if ok and not IsSecret(number) and type(number) == "number" then return number end
+end
+
+local function PlayerLevel()
+    return math.max(addon.lastLevelUp or 0, NumberFrom(UnitLevel, "player") or 0)
+end
+
+function addon.GetEffectiveQuestLevel(id)
+    local level = ReadStoredField(id, "questLevel")
+    if IsSecret(level) or type(level) ~= "number" then return end
+    if level ~= -1 then return level end
+    local minimum = ReadStoredField(id, "requiredLevel")
+    if IsSecret(minimum) or type(minimum) ~= "number" then minimum = 0 end
+    return math.max(minimum, PlayerLevel())
+end
+
+local difficultyColors = {Trivial = "|cFFC0C0C0", Easy = "|cFF40C040", Fair = "|cFFFFFF00",
+    Difficult = "|cFFFF8040", Impossible = "|cFFFF1A1A"}
+local nativeColors = {}
+for key, color in pairs(difficultyColors) do
+    local value = Enum and Enum.RelativeContentDifficulty and Enum.RelativeContentDifficulty[key]
+    if value then nativeColors[value] = color end
+end
+
+-- An uncached quest can report Fair regardless of its actual difficulty.
+local function DifficultyColor(id, level)
+    if id and C_PlayerInfo and C_PlayerInfo.GetContentDifficultyQuestForPlayer and ReadFlag(HaveQuestData, id) then
+        local difficulty = NumberFrom(C_PlayerInfo.GetContentDifficultyQuestForPlayer, id)
+        if nativeColors[difficulty] then return nativeColors[difficulty] end
+    end
+    local delta = level - PlayerLevel()
+    if delta >= 5 then return difficultyColors.Impossible end
+    if delta >= 3 then return difficultyColors.Difficult end
+    if delta >= -2 then return difficultyColors.Fair end
+    local green = NumberFrom(log.GetTrivialRange) or NumberFrom(GetQuestGreenRange) or 10
+    return -delta <= green and difficultyColors.Easy or difficultyColors.Trivial
+end
+
+-- Grouped steps color just the level, even for repeatable and event quests.
+function addon.GetChainLevelPrefix(id, level, dungeon, outside)
+    local prefix = dungeon and ("[%dD]"):format(level) or TitlePrefix(level, TitleTag(id))
+    if outside then prefix = prefix:gsub("D%]", "]") end
+    return DifficultyColor(id, level) .. prefix .. "|r"
+end
+
+local function TitleColor(id, level, tag)
+    if seasonalTitles[id] or (questInfo[id] and questInfo[id].status == "event") then return "|cFF6ce314" end
+    if tag == 41 then return "|cFFE35639" end
+    local flags = ReadStoredField(id, "specialFlags")
+    if not IsSecret(flags) and type(flags) == "number" and flags % 2 == 1 then return "|cFF21CCE7" end
+    return DifficultyColor(id, level)
+end
+
+function addon.GetDatabaseQuestTitle(id, showLevel)
+    local name = ReadTitle(ReadStoredField(id, "name")) or ("[Missing name: " .. id .. "]")
+    local level = addon.GetEffectiveQuestLevel(id) or 0
+    local tag, text = TitleTag(id)
+    if showLevel then name = TitlePrefix(level, tag, text) .. " " .. name end
+    return TitleColor(id, level, tag) .. name .. "|r"
+end
+
 -- WoW can confirm failure or readiness before Questie refreshes the row.
 -- False completion flags alone are inconclusive for deliveries, source items,
 -- finished objectives and the first log update after a loading screen.
