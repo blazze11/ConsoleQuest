@@ -4,30 +4,6 @@ local questInfo = addon.foreverQuestInfo or {}
 local locale = GetLocale and GetLocale() or "enUS"
 local suffixes = {Dungeon = "D", Elite = "+", Raid = "R", PvP = "", ["World Event"] = "W"}
 
--- Questie's translated tag names also determine the level suffix in many locales.
-function addon.GetLocalQuestTag(id)
-    if locale == "enUS" or locale == "enGB" then
-        local info = questInfo[id]
-        return info and info.tag
-    end
-end
-
-function addon.GetLocalQuestPrefix(id, level)
-    local suffix = suffixes[addon.GetLocalQuestTag(id)]
-    if suffix and level then return "[" .. level .. suffix .. "] " end
-end
-
--- Ask the existing formatter for the colored name and completion state only
--- when the snapshot supplies the prefix. Keep the prefix inside its color span.
-function addon.GetQuestLogTitle(label, showLevel, formatter)
-    local prefix = showLevel and addon.GetLocalQuestPrefix(label.Id, label.level)
-    if not prefix then return formatter(label, showLevel, true) end
-    local name = formatter(label, false, true)
-    local color = name:match("^|c%x%x%x%x%x%x%x%x")
-    if color then return color .. prefix .. name:sub(#color + 1) end
-    return prefix .. name
-end
-
 local function IsSecret(value)
     return issecretvalue and issecretvalue(value)
 end
@@ -165,6 +141,11 @@ function addon.ReadQuestLogLabels(quests, levelUp)
             or ReadTitle(ReadStoredField(id, "name")) or ("Quest #" .. id)
         label.level = label.level or ReadLevel(quest and quest.level, levelUp)
             or ReadLevel(ReadStoredField(id, "questLevel"), levelUp) or 0
+        -- English log rows use our corrected suffix even when Questie has
+        -- a different UI language. Party tooltips use Questie's language.
+        if (locale == "enUS" or locale == "enGB") and questInfo[id] then
+            label.logSuffix = suffixes[questInfo[id].tag]
+        end
         label.zoneName = label.header or ReadTitle(quest and quest.zoneName) or "Other quests"
         labels[id] = quest and setmetatable(label, {__index = quest}) or label
     end
@@ -254,12 +235,11 @@ function addon.GetChainLevelPrefix(id, level, dungeon, outside)
     return DifficultyColor(id, level) .. prefix .. "|r"
 end
 
-local function TitleColor(id, level, tag)
+local function QuestTypeColor(id, tag)
     if seasonalTitles[id] or (questInfo[id] and questInfo[id].status == "event") then return "|cFF6ce314" end
     if tag == 41 then return "|cFFE35639" end
     local flags = ReadStoredField(id, "specialFlags")
     if not IsSecret(flags) and type(flags) == "number" and flags % 2 == 1 then return "|cFF21CCE7" end
-    return DifficultyColor(id, level)
 end
 
 local function LabelText(key)
@@ -270,18 +250,52 @@ local function Parentheses(text)
     return LabelText("(") .. text .. LabelText(")")
 end
 
-function addon.GetDatabaseQuestTitle(id, showLevel, showId, state)
-    local name = ReadTitle(ReadStoredField(id, "name")) or ("[Missing name: " .. id .. "]")
-    local level = addon.GetEffectiveQuestLevel(id) or 0
-    local tag, text = TitleTag(id)
-    if showLevel then name = TitlePrefix(level, tag, text) .. " " .. name end
+local function FormatTitle(id, name, prefix, showId, state, color)
+    if prefix then name = prefix .. " " .. name end
     if showId then name = name .. " " .. Parentheses(id) end
     if state == 1 then
         name = name .. " |cFF00ff00" .. Parentheses(LabelText("Complete")) .. "|r"
     elseif state == -1 then
         name = name .. " |cFFff0000" .. Parentheses(LabelText("Failed")) .. "|r"
     end
-    return TitleColor(id, level, tag) .. name .. "|r"
+    return color .. name .. "|r"
+end
+
+function addon.GetDatabaseQuestTitle(id, showLevel, showId, state)
+    local name = ReadTitle(ReadStoredField(id, "name")) or ("[Missing name: " .. id .. "]")
+    local level = addon.GetEffectiveQuestLevel(id) or 0
+    local tag, text = TitleTag(id)
+    local prefix = showLevel and TitlePrefix(level, tag, text)
+    local color = QuestTypeColor(id, tag) or DifficultyColor(id, level)
+    return FormatTitle(id, name, prefix, showId, state, color)
+end
+
+-- Tracker difficulty follows the displayed level, even when WoW has cached
+-- a different difficulty for the quest ID. Only enriched rows get type colors.
+function addon.GetQuestLogTitle(label, showLevel, showId)
+    if not IsReadableTable(label) or not IsQuestID(label.Id) then return "" end
+    local id = label.Id
+    local name = ReadTitle(label.name) or ("Quest #" .. id)
+    local level = ReadLevel(label.level, addon.lastLevelUp) or 0
+    local enriched = IsReadableTable(label.enrichment)
+    local tag, text
+    local suffix = questInfo[id] and label.logSuffix
+    if IsSecret(suffix) or type(suffix) ~= "string" then suffix = nil end
+    if suffix then
+        tag = correctedTags[questInfo[id].tag]
+    elseif enriched or showLevel then
+        tag, text = TitleTag(id)
+    end
+    local prefix
+    if showLevel then
+        prefix = suffix and ("[" .. level .. suffix .. "]") or TitlePrefix(level, tag, text)
+    end
+    local state = label.completionState
+    if IsSecret(state) then state = nil end
+    if state == nil and not IsSecret(label.IsComplete) then state = NumberFrom(label.IsComplete, label) end
+    if state ~= -1 and not IsSecret(label.isComplete) and label.isComplete then state = 1 end
+    local color = enriched and QuestTypeColor(id, tag) or DifficultyColor(nil, level)
+    return FormatTitle(id, name, prefix, showId, state, color)
 end
 
 -- WoW can confirm failure or readiness before Questie refreshes the row.
@@ -313,8 +327,8 @@ local function LabelCompletion(label)
     return label.completionState
 end
 
--- Resolve once per displayed row. Questie's formatter reads both the numeric
--- method and the extra completion flag, so shadow both on our label only.
+-- Resolve once per displayed row. Keep the numeric and additional completion
+-- flags in sync without changing the source record.
 function addon.UpdateQuestLogLabelState(label)
     local state = addon.GetQuestLogState(label.Id, label.source)
     label.IsComplete, label.completionState, label.isComplete = LabelCompletion, state, state == 1

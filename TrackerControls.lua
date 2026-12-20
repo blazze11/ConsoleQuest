@@ -3205,7 +3205,7 @@ OpenTracker = function(state, journal, returnToMenu)
     local directJournal = journal ~= nil or state and state.directJournal
     if InCombatLockdown() then
         if not state then print("Console Quest: Open tracker controls out of combat.") end
-    elseif not (trackerData.GetQuest and trackerData.GetColoredQuestName and trackerData.Refresh
+    elseif not (trackerData.GetQuest and trackerData.Refresh
         and (directJournal or field:IsAvailable())) then
         if not state then print("Console Quest: Tracker controls require a compatible Questie version.") end
     else

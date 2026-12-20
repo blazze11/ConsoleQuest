@@ -136,7 +136,7 @@ end
 
 function field:IsAvailable()
     return not not (Questie.IsForever and questLog and questLog.GetQuestWatchType and questLog.AddQuestWatch and questLog.RemoveQuestWatch
-        and trackerData.Refresh and trackerData.GetColoredQuestName and trackerData.GetQuest)
+        and trackerData.Refresh and trackerData.GetQuest)
 end
 
 local function GetNumericLayoutSetting(key)
@@ -829,7 +829,7 @@ local function RefreshPartyTooltip()
     partyTooltip:SetOwner(row, onLeft and "ANCHOR_RIGHT" or "ANCHOR_LEFT")
     if progress then
         local profile = Questie.db.profile
-        partyTooltip:SetText(trackerData.GetColoredQuestName(quest, profile.enableTooltipsQuestLevel, true,
+        partyTooltip:SetText(addon.GetQuestLogTitle(quest, profile.enableTooltipsQuestLevel,
             type(profile.showQuestIDs) == "table" and profile.showQuestIDs.tooltip))
         local screenHeight = UIParent:GetHeight() * UIParent:GetEffectiveScale() / partyTooltip:GetEffectiveScale()
         local remaining = math.floor((screenHeight - 60) / 18)
@@ -1072,7 +1072,7 @@ local function BuildQuests(sort)
             local autoCollapsible = autoCollapse and ready and not timed
             local entry = {
                 id = id, key = id, name = label.name,
-                text = addon.GetQuestLogTitle(label, Questie.db.profile.trackerShowQuestLevel, trackerData.GetColoredQuestName),
+                text = addon.GetQuestLogTitle(label, Questie.db.profile.trackerShowQuestLevel),
                 level = label.level, groupName = QuestZone(label),
                 isCollapsed = collapsed[id] == true or (autoCollapsible and not expandedCompletedQuests[id]) or false,
                 autoCollapsible = autoCollapsible, expandable = true,

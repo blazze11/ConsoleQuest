@@ -2047,7 +2047,7 @@ local function AddQuestLogRows(addRow)
             state = "ready"
             ready = ready + 1
         end
-        local text = addon.ColorJournalQuestPrefix(addon.GetQuestLogTitle(quest, true, trackerData.GetColoredQuestName))
+        local text = addon.ColorJournalQuestPrefix(addon.GetQuestLogTitle(quest, true))
         local weekly = weeklyQuests[quest.Id]
         local label = weekly and (text .. " " .. colorCodes.active .. "(Weekly)|r") or text
         addRow(label, "quest", weekly and symbols.weekly or QuestStatusIcon(state), quest.Id, nil,
