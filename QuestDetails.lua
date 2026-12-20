@@ -153,7 +153,7 @@ local function IsObjectiveTable(value)
         and not (issecrettable and issecrettable(value))
 end
 
-function addon.GetLoadedMapObjectives(id)
+function addon.ReadLoadedObjectives(id, forTurnIn)
     local ready = ReadAPIResult(HaveQuestData or questLog.HaveQuestData, id)
     -- Reading the rows also primes Blizzard's cache for unaccepted quests.
     local rows = ReadAPIResult(questLog.GetQuestObjectives, id)
@@ -163,13 +163,19 @@ function addon.GetLoadedMapObjectives(id)
         if (issecretvalue and issecretvalue(index)) or type(index) ~= "number" or index < 1 or index % 1 ~= 0
             or not IsObjectiveTable(row) or (issecretvalue and issecretvalue(row.text)) then return end
         if row.text ~= "" then
-            -- A counter by itself would be dropped by the preview. Keep waiting for its name.
-            if (issecretvalue and issecretvalue(row.type)) or not row.type
-                or not HasObjectiveText(row.text, row.type) then return end
+            -- The preview needs a visible name. Completion only needs a loaded row.
+            if (issecretvalue and issecretvalue(row.type)) or not row.type then return end
+            if forTurnIn then
+                if not ObjectiveReady(row.text, row.type) then return end
+            elseif not HasObjectiveText(row.text, row.type) then return end
             loaded[index] = row
         end
     end
-    return loaded
+    return loaded, next(rows) ~= nil
+end
+
+function addon.GetLoadedMapObjectives(id)
+    return (addon.ReadLoadedObjectives(id))
 end
 
 local function BlizzardQuestText(id)

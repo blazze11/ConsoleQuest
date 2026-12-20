@@ -2085,13 +2085,18 @@ local questDataEvents = {
     QUEST_TURNED_IN = true,
     PLAYER_LEVEL_UP = true,
 }
-for _, event in ipairs({"ADDON_LOADED", "PLAYER_ENTERING_WORLD", "GROUP_ROSTER_UPDATE", "GROUP_LEFT", "QUEST_ACCEPTED", "QUEST_LOG_UPDATE",
+for _, event in ipairs({"ADDON_LOADED", "PLAYER_ENTERING_WORLD", "PLAYER_LEAVING_WORLD", "LOADING_SCREEN_ENABLED",
+    "GROUP_ROSTER_UPDATE", "GROUP_LEFT", "QUEST_ACCEPTED", "QUEST_LOG_UPDATE",
     "QUEST_WATCH_UPDATE", "QUEST_WATCH_LIST_CHANGED", "QUEST_REMOVED", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP", "UPDATE_FACTION",
     "BAG_UPDATE_DELAYED", "ZONE_CHANGED_NEW_AREA", "SUPER_TRACKING_CHANGED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "PLAYER_REGEN_DISABLED",
     "PLAYER_REGEN_ENABLED", "EDIT_MODE_LAYOUTS_UPDATED"}) do
     pcall(events.RegisterEvent, events, event)
 end
 events:SetScript("OnEvent", function(_, event, name)
+    if event == "PLAYER_LEAVING_WORLD" or event == "LOADING_SCREEN_ENABLED" then
+        addon.ProtectQuestTurnIns()
+        return
+    end
     if event == "GROUP_ROSTER_UPDATE" or event == "GROUP_LEFT" then
         UpdatePartyRoster()
         return
@@ -2105,6 +2110,11 @@ events:SetScript("OnEvent", function(_, event, name)
         return
     end
     if questDataEvents[event] then questSnapshot = nil end
+    if event == "QUEST_ACCEPTED" or event == "QUEST_REMOVED" or event == "QUEST_TURNED_IN" then
+        addon.ResetQuestTurnIn(name)
+    elseif event == "PLAYER_ENTERING_WORLD" or event == "QUEST_LOG_UPDATE" then
+        addon.RecoverQuestTurnIns()
+    end
     if type(name) == "number" and not (issecretvalue and issecretvalue(name)) and name > 0 then
         if event == "PLAYER_LEVEL_UP" then
             addon.lastLevelUp = name

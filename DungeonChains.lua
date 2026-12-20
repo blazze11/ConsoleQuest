@@ -1,6 +1,5 @@
 local _, addon = ...
 local questData = addon.QuestData
-local trackerData = QuestieLoader:ImportModule("TrackerData")
 local distanceUtils = QuestieLoader:ImportModule("DistanceUtils")
 local professions = QuestieLoader:ImportModule("QuestieProfessions")
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
@@ -1063,9 +1062,7 @@ local function GetQuestStatus(id, level, races, classes, any, all, override)
     local repeating = inLog and (override and override.repeatable or IsRepeatable(id))
     if not repeating and IsTurnedIn(id) then return "Turned in", "completed" end
     if inLog then
-        local ready = Read(C_QuestLog and C_QuestLog.ReadyForTurnIn, id)
-        local quest = not ready and Read(trackerData and trackerData.GetQuest, id)
-        if ready == true or (type(quest) == "table" and Read(quest.IsComplete, quest) == 1) then
+        if addon.IsQuestReadyForTurnIn(id) then
             return "Ready to turn in", "ready"
         end
         return "In progress", "active"

@@ -1198,17 +1198,13 @@ dragHeader:SetScript("OnDragStop", FinishDrag)
 dragHeader:SetScript("OnHide", FinishDrag)
 
 local function QuestTurnInDestination(id)
-    if not id then return end
-    local quest = trackerData.GetQuest(id)
-    local inLog = addon.IsQuestInLog(id)
-    local ready = inLog and ((C_QuestLog and C_QuestLog.ReadyForTurnIn and C_QuestLog.ReadyForTurnIn(id))
-        or (quest and quest.IsComplete and quest:IsComplete() == 1))
-    if not ready then return end
+    if not id or not addon.IsQuestInLog(id) or not addon.IsQuestReadyForTurnIn(id) then return end
     local finishers = questData.Quest(id, "finishedBy")
     if not (finishers and distanceUtils.GetNearestFinisherOrStarter and questData.GetUiMapIdByAreaId) then return end
     local spawn, area = distanceUtils.GetNearestFinisherOrStarter({NPC = finishers[1], GameObject = finishers[2]})
     local map = spawn and area and questData.GetUiMapIdByAreaId(area)
-    if map and map > 0 then return map, quest, spawn, true end
+    -- FlashFinisher only needs the ID to locate the quest's existing pins.
+    if map and map > 0 then return map, {Id = id}, spawn, true end
 end
 
 local function QuestMapDestination(id)

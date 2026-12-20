@@ -362,6 +362,80 @@ function addon.GetQuestLogState(id, quest)
     return 0
 end
 
+-- The chain list and map must agree even if the tracker hasn't refreshed.
+-- Only keep native observations for accepted quests we've actually visited.
+local turnIns, recovering = {}, {}
+
+function addon.ResetQuestTurnIn(id)
+    if IsQuestID(id) then turnIns[id], recovering[id] = nil, nil end
+end
+
+function addon.ProtectQuestTurnIns()
+    for id in pairs(turnIns) do recovering[id] = true end
+end
+
+local function ReadTurnIn(id, previous)
+    local failed = ReadFlag(log.IsFailed, id)
+    if failed then return {ready = false} end
+    local complete = ReadFlag(log.ReadyForTurnIn, id) or ReadFlag(log.IsComplete, id)
+    if complete then return {ready = true} end
+    if failed == nil or complete == nil then return end
+    local rows, hasRows = addon.ReadLoadedObjectives(id, true)
+    if not rows then return end
+    -- A delivery can have no objectives. Blank rows are different (e.g.
+    -- Test of Faith), and rows can disappear briefly during a zone change.
+    -- A positive native flag may have skipped the row read. In that case
+    -- an empty list alone cannot confirm recovery from a loading screen.
+    if not hasRows and previous and (previous.hasRows
+        or (recovering[id] and previous.hasRows == nil)) then return end
+    local sequenced = IsQuestSequenced and IsQuestSequenced(id)
+    if IsSecret(sequenced) then return end
+    local state = {hasRows = hasRows, ready = not sequenced and (not hasRows or next(rows) ~= nil)}
+    if hasRows then state.counts, state.unfinished = {}, {} end
+    for index, row in pairs(rows) do
+        local count = row.numFulfilled
+        if IsSecret(count) or (count ~= nil and type(count) ~= "number")
+            or IsSecret(row.finished) or type(row.finished) ~= "boolean" then return end
+        state.counts[index] = count
+        if not row.finished then
+            state.ready = false
+            state.unfinished[index] = true
+        end
+    end
+    -- Let finished rows confirm recovery even if the native flag lags.
+    -- Reject stale counts and missing steps only while the zone reloads.
+    if recovering[id] and previous.ready and not state.ready then return end
+    if recovering[id] and previous.hasRows then
+        for index, count in pairs(previous.counts) do
+            if state.counts[index] and state.counts[index] < count then return end
+        end
+        if not sequenced then
+            for index in pairs(previous.unfinished) do
+                if not rows[index] then return end
+            end
+        end
+    end
+    return state
+end
+
+-- Call only for a quest already known to be in the character's log.
+function addon.IsQuestReadyForTurnIn(id)
+    if not IsQuestID(id) then return false end
+    local previous = turnIns[id]
+    local ok, state = pcall(ReadTurnIn, id, previous)
+    if not ok or not state then return previous ~= nil and previous.ready end
+    turnIns[id], recovering[id] = state, nil
+    return state.ready
+end
+
+-- Finish recovery while the journal is closed, before the next genuine
+-- decrease (for example, banking a quest item). No polling or full log scan.
+function addon.RecoverQuestTurnIns()
+    for id in pairs(recovering) do
+        if addon.IsQuestInLog(id) then addon.IsQuestReadyForTurnIn(id) end
+    end
+end
+
 local function LabelCompletion(label)
     return label.completionState
 end
