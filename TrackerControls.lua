@@ -1248,12 +1248,12 @@ local function QuestMapDestination(id)
     if turnInMap then return turnInMap, turnInQuest, turnInSpawn, true end
     local quest, capabilities, accepted = addon.GetQuestActionContext(id)
     if capabilities and capabilities.canNavigateQuest then
-        local spawn, areaId = questData.GetNearestQuestLocation(quest)
-        local mapId = spawn and areaId and questData.GetUiMapIdByAreaId(areaId)
+        local ok, spawn, areaId = pcall(questData.GetNearestQuestLocation, quest)
+        local mapId = ok and spawn and areaId and questData.GetUiMapIdByAreaId(areaId)
         if mapId and mapId > 0 then return mapId, capabilities.quest, spawn end
     elseif accepted then
-        local spawn, areaId = questData.GetNearestLogObjective(id, quest)
-        local mapId = spawn and areaId and questData.GetUiMapIdByAreaId(areaId)
+        local ok, spawn, areaId = pcall(questData.GetNearestLogObjective, id, quest)
+        local mapId = ok and spawn and areaId and questData.GetUiMapIdByAreaId(areaId)
         -- Highlighting only needs the ID. A native location grants no
         -- Questie focus or pin-toggle permissions.
         if mapId and mapId > 0 then return mapId, capabilities and capabilities.quest or {Id = id}, spawn end
@@ -2509,9 +2509,14 @@ local function ShowFallbackTurnIn(id, expected)
     if opened then HighlightQuestPins(id, expected, opening) end
 end
 
-local function AddQuestLinkActions(options, quest)
+local function AddQuestLinkActions(options, id, quest)
     if not (C_ChatInfo and C_ChatInfo.SendChatMessage) then return end
-    local link, isHyperlink = addon.GetQuestChatLink(quest.Id, quest.name, true)
+    local link, isHyperlink = addon.GetQuestChatLink(id, nil, true)
+    if not link and quest then
+        -- The accepted ID is known even when Questie withholds its title.
+        local ok, name = pcall(function() return quest.name end)
+        if ok then link, isHyperlink = addon.GetQuestChatLink(id, name, true) end
+    end
     if not link then return end
     local labelPrefix = isHyperlink and "Post Quest Link in " or "Post Quest Reference in "
     local content = isHyperlink and "quest link" or "quest name and ID"
@@ -2894,7 +2899,7 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
         }
     end
     if capabilities and capabilities.quest then AddQuestPinAction(options, id, capabilities) end
-    if accepted then AddQuestLinkActions(options, quest or {Id = id}) end
+    if accepted then AddQuestLinkActions(options, id, quest) end
     if accepted or fromDetails or fromMap or entry.step then AddWowheadAction(options, id) end
     if accepted and addon.CanRequestAbandon(id) then
         options[#options + 1] = {

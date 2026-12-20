@@ -86,12 +86,20 @@ end
 -- Controller menus share the tracker's event-driven snapshot. Native
 -- actions remain available during gaps in the matched objective data.
 -- Never use the last display copy to authorize a map or focus command.
+local function ReadTrackerActions(id, requireFresh)
+    local rows, _, _, current = addon.GetTrackerQuestSnapshot(false, requireFresh)
+    if IsSecret(current) or not current or not IsReadableTable(rows) then return end
+    local quest = rows[id]
+    if not IsReadableTable(quest) or IsSecret(quest.Id) or quest.Id ~= id then return end
+    return quest, addon.GetQuestMapActions(id, quest)
+end
+
 function addon.GetQuestActionContext(id, requireFresh)
     if not addon.IsQuestInLog(id) then return nil, nil, false end
-    local rows, _, _, current = addon.GetTrackerQuestSnapshot(false, requireFresh)
-    local quest = current and rows and rows[id]
-    if not IsReadableTable(quest) or IsSecret(quest.Id) or quest.Id ~= id then return nil, nil, true end
-    return quest, addon.GetQuestMapActions(id, quest), true
+    -- Questie can deny a row or a nested field after a successful refresh.
+    local ok, quest, actions = pcall(ReadTrackerActions, id, requireFresh)
+    if not ok then return nil, nil, true end
+    return quest, actions, true
 end
 
 local function ReadTitle(value)
