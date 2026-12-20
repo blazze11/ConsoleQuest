@@ -441,7 +441,6 @@ local function OpenRowDetails(self)
     if not InCombatLockdown() and field.OnClickRow then field.OnClickRow(self.entry) end
 end
 
-local questieTooltips = QuestieLoader:ImportModule("QuestieTooltips")
 local l10n = QuestieLoader:ImportModule("l10n")
 
 function addon.GetQuestLabelLocale()
@@ -528,6 +527,16 @@ local function PublicTable(value)
     return not IsSecret(value) and type(value) == "table" and not (issecrettable and issecrettable(value))
 end
 
+local function PartyClassColor(guid)
+    if not IsSecret(guid) and type(guid) == "string" and GetPlayerInfoByGUID then
+        local ok, _, class = pcall(GetPlayerInfoByGUID, guid)
+        if ok and not IsSecret(class) and type(class) == "string" then
+            return partyColors[class:upper()] or "|cffff0000"
+        end
+    end
+    return ""
+end
+
 local function PartyFields(row)
     if not PublicTable(row) or IsSecret(row.args) then return end
     if row.args and TooltipUtil and TooltipUtil.SurfaceArgs then
@@ -558,14 +567,7 @@ local function ReadPartyMembers(id)
             local name, guid = line.leftText, line.guid
             if IsSecret(name) or type(name) ~= "string" then return end
             if IsSecret(guid) or type(guid) ~= "string" then guid = nil end
-            local color = ""
-            if guid and GetPlayerInfoByGUID then
-                local ok, _, class = pcall(GetPlayerInfoByGUID, guid)
-                if ok and not IsSecret(class) and type(class) == "string" then
-                    color = partyColors[class:upper()] or "|cffff0000"
-                end
-            end
-            member = {guid = guid, name = name, classColor = color, isPlayer = guid == player,
+            member = {guid = guid, name = name, classColor = PartyClassColor(guid), isPlayer = guid == player,
                 complete = false, objectives = {}}
             members[#members + 1] = member
         elseif line.type == types.QuestObjective and member then
@@ -795,10 +797,84 @@ function field:PartyOverflowText(progress, firstHidden)
     return count .. (firstHidden > 1 and " more" or "") .. suffix .. " in Details"
 end
 
-local partyTooltip, hoveredRow, hoverTicker
+local partyTooltip, hoveredRow, hoverTicker, nativePartyQuest
+
+-- SetQuestPartyProgress can still render when the structured read fails.
+-- Limit the line callbacks to this tooltip and keep Blizzard's completion marks.
+local function StyleNativePartyTooltip(tooltip)
+    local processor, types = TooltipDataProcessor, Enum and Enum.TooltipDataLineType
+    if not (processor and processor.AddLinePreCall and processor.AddLinePostCall and tooltip.GetLeftLine
+        and types and types.QuestTitle and types.QuestPlayer and types.QuestObjective) then return end
+
+    local member
+    local function Active(frame)
+        return frame == tooltip and nativePartyQuest and not frame:IsForbidden() and Questie.db.profile.enableTooltips
+    end
+    local function LeftLine(row)
+        local index = row.lineIndex
+        if not IsSecret(index) and type(index) == "number" then return tooltip:GetLeftLine(index) end
+    end
+    local function Title(id, quest)
+        local profile = Questie.db.profile
+        local showId = type(profile.showQuestIDs) == "table" and profile.showQuestIDs.tooltip
+        local name = addon.QuestData.Quest(id, "name")
+        if not IsSecret(name) and type(name) == "string" and name ~= "" then
+            local state = addon.GetQuestLogState(id, quest)
+            return addon.GetDatabaseQuestTitle(id, profile.enableTooltipsQuestLevel, showId, state)
+        end
+        return addon.GetQuestLogTitle(quest, profile.enableTooltipsQuestLevel, showId)
+    end
+    tooltip:HookScript("OnTooltipCleared", function() member = nil end)
+    processor.AddLinePostCall(types.QuestTitle, function(frame, row)
+        if frame ~= tooltip then return end
+        member = nil
+        if not Active(frame) or not PublicTable(row) then return end
+        local quest = nativePartyQuest
+        local id = hoveredRow and hoveredRow.entry and hoveredRow.entry.id
+        if not id or IsSecret(quest.Id) or quest.Id ~= id or (not IsSecret(row.id) and row.id ~= id) then return end
+        local line = LeftLine(row)
+        if not line then return end
+        -- Keep WoW's original line if quest state is unavailable during a rebuild.
+        local ok, title = pcall(Title, id, quest)
+        if ok and not IsSecret(title) and type(title) == "string" and title ~= "" then line:SetText(title) end
+    end)
+    processor.AddLinePreCall(types.QuestPlayer, function(frame, row)
+        if frame ~= tooltip then return end
+        member = nil
+        if not Active(frame) or not PublicTable(row) or IsSecret(row.leftText) or type(row.leftText) ~= "string"
+            or IsSecret(row.rightText) or row.rightText ~= nil then return end
+        member = PartyClassColor(row.guid) .. row.leftText .. "|r"
+        return true
+    end)
+    processor.AddLinePreCall(types.QuestObjective, function(frame, row)
+        if not member or not Active(frame) or not PublicTable(row) or IsSecret(row.completed) or row.completed
+            or IsSecret(row.leftText) or type(row.leftText) ~= "string" or IsSecret(row.rightText)
+            or row.rightText ~= nil or IsSecret(row.numFulfilled) or IsSecret(row.numRequired) then return end
+        local color = addon.GetObjectiveCountColor(row.numFulfilled, row.numRequired)
+        frame:AddLine("   " .. color .. row.leftText .. "|r (" .. member .. ")", 238 / 255, 238 / 255, 238 / 255, false)
+        return true
+    end)
+    processor.AddLinePostCall(types.QuestObjective, function(frame, row)
+        if not member or not Active(frame) or not PublicTable(row) then return end
+        local line = LeftLine(row)
+        if not line then return end
+        local text = row.leftText
+        if not IsSecret(text) and type(text) ~= "string" then return end
+        -- Native completed rows retain their checkmark. Only use public
+        -- counters for progress colors, never parse restricted display text.
+        local mode = Questie.db.profile.trackerColorObjectives
+        local color = mode and mode ~= "white" and mode ~= "minimal"
+            and not IsSecret(row.numFulfilled) and not IsSecret(row.numRequired)
+            and type(row.numFulfilled) == "number" and type(row.numRequired) == "number" and row.numRequired > 0
+            and addon.GetObjectiveCountColor(row.numFulfilled, row.numRequired)
+        local ok, value = pcall(string.format, color and (color .. "%s|r (%s)") or "%s (%s)", text, member)
+        if ok then line:SetText(value) end
+    end)
+end
 
 function field:HidePartyTooltip()
     hoveredRow = nil
+    nativePartyQuest = nil
     if hoverTicker then
         hoverTicker:Cancel()
         hoverTicker = nil
@@ -811,6 +887,7 @@ local function RefreshPartyTooltip()
     if not row or not row:IsVisible() or not row:IsMouseOver() then return field:HidePartyTooltip() end
     local id = row.entry and row.entry.id
     local progress, quest, native = field:GetPartyProgress(id)
+    nativePartyQuest = native and not progress and quest or nil
     if not quest then return field:HidePartyTooltip() end
     if not progress and not native then
         -- Keep checking while the pointer is still over a newly formed party's quest.
@@ -820,9 +897,7 @@ local function RefreshPartyTooltip()
     if not partyTooltip then
         partyTooltip = addon.CreateFrame("GameTooltip", "FieldQuestTooltip", UIParent, "GameTooltipTemplate")
         partyTooltip:SetClampedToScreen(true)
-        if questieTooltips and questieTooltips.RegisterNativeQuestTooltip then
-            questieTooltips.RegisterNativeQuestTooltip(partyTooltip)
-        end
+        StyleNativePartyTooltip(partyTooltip)
     end
     local x = row:GetCenter()
     local onLeft = x and x * row:GetEffectiveScale() < UIParent:GetWidth() * UIParent:GetEffectiveScale() / 2
