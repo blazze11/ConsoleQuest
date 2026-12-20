@@ -80,14 +80,39 @@ local function AddFinishers(maps, finisher)
     return complete
 end
 
-local function BuildCounts(quests, dataReady)
+local function AddQuestZone(maps, id, quest, label)
+    local area, complete = quest.zoneOrSort, true
+    if issecretvalue and issecretvalue(area) then area, complete = nil, false end
+    if type(area) ~= "number" then
+        local ok, stored = pcall(data.Quest, id, "zoneOrSort")
+        if not ok or (issecretvalue and issecretvalue(stored)) then complete = false
+        elseif type(stored) == "number" then area = stored end
+    end
+    if type(area) == "number" and area > 0 then
+        if AddMap(maps, data.GetUiMapIdByAreaId(area)) then return complete end
+    end
+    local name = label.zoneName
+    if issecretvalue and issecretvalue(name) then return false end
+    if type(name) == "string" and name ~= "" then
+        local zone, partial = data.GetAreaIdByName(name)
+        if partial then complete = false end
+        if zone and zone > 0 then AddMap(maps, data.GetUiMapIdByAreaId(zone)) end
+    end
+    return complete
+end
+
+local function BuildCounts(quests, labels, dataReady)
     local counts, complete = {}, true
-    for id, quest in pairs(quests) do
-        local state = quest:IsComplete()
+    for id, label in pairs(labels or quests) do
+        -- Labels carry native membership, never use a display-only completion
+        -- method left on one by the journal. Keep the original source for pins.
+        local source = label
+        if labels then source = label.source end
+        local quest = source or label
+        local state, verified = addon.GetAcceptedQuestState(id, source)
+        if not verified then complete = false end
         if state ~= -1 then
-            local native = C_QuestLog and C_QuestLog.ReadyForTurnIn and C_QuestLog.ReadyForTurnIn(id)
-            local ready = state == 1 or quest.isComplete or (not (issecretvalue and issecretvalue(native)) and native == true)
-            if addon.ResolveDeliveryState then ready = addon.ResolveDeliveryState(id, quest, ready and 1 or 0) == 1 end
+            local ready = state == 1
             local maps = {}
             if ready then
                 if dataReady then
@@ -103,16 +128,12 @@ local function BuildCounts(quests, dataReady)
             end
             -- For database-unknown quests use the client's quest map. An active quest
             -- can also fall back to its log zone. A log header alone cannot locate a turn-in.
-            if not next(maps) and GetQuestUiMapID then AddMap(maps, GetQuestUiMapID(id)) end
-            if not ready and not next(maps) then
-                local area = quest.zoneOrSort
-                if not (area and area > 0) and quest.zoneName then
-                    local partial
-                    area, partial = data.GetAreaIdByName(quest.zoneName)
-                    if partial then complete = false end
-                end
-                if area and area > 0 then AddMap(maps, data.GetUiMapIdByAreaId(area)) end
+            if not next(maps) and GetQuestUiMapID then
+                local ok, map = pcall(GetQuestUiMapID, id)
+                if not ok or (issecretvalue and issecretvalue(map)) then complete = false
+                else AddMap(maps, map) end
             end
+            if not ready and not next(maps) and not AddQuestZone(maps, id, quest, label) then complete = false end
             for mapID in pairs(maps) do
                 local count = counts[mapID] or {0, 0}
                 local i = ready and 2 or 1
@@ -134,16 +155,17 @@ end
 
 function addon.GetZoneQuestText(mapID)
     if (issecretvalue and issecretvalue(mapID)) or type(mapID) ~= "number" or not addon.IsQuestieReady() then return end
-    local quests, revision = addon.GetTrackerQuestSnapshot()
+    local _, revision = addon.GetTrackerQuestSnapshot()
     local ready = data and (not data.IsReady or data.IsReady())
     local zonesReady = data.IsZoneDataReady()
     if not byMap or builtRevision ~= revision or builtReady ~= ready or builtZones ~= zonesReady
         or (retryAt and (not GetTime or GetTime() >= retryAt)) then
-        local lines, complete = BuildCounts(quests, ready)
-        byMap, builtRevision, builtReady, builtZones = lines, revision, ready, zonesReady
+        local quests, current, labels, _, membership = addon.GetTrackerQuestSnapshot(true)
+        local lines, complete = BuildCounts(quests, labels, ready)
+        byMap, builtRevision, builtReady, builtZones = lines, current, ready, zonesReady
         -- Pan can request the same summary every frame. Retry partial reads
         -- only while the map is in use, without a recurring timer.
-        retryAt = not complete and (GetTime and GetTime() + 1 or 0) or nil
+        retryAt = (not complete or membership == false) and (GetTime and GetTime() + 1 or 0) or nil
     end
     return byMap[mapID]
 end

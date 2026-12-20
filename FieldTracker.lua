@@ -6,8 +6,8 @@ local questLog = C_QuestLog
 local field = {}
 addon.FieldTracker = field
 local questSnapshot, snapshotRevision, snapshotCurrent = nil, 0, false
-local questLabels, questSources
-local cachedQuestStates, trackedChains, trackedAttunements
+local questLabels, questSources, labelsComplete, retryLabelsAt
+local cachedQuestStates, cachedStatesComplete, trackedChains, trackedAttunements
 local collapsed = {}
 local expandedCompletedQuests = {}
 local stepObjectivesShown = {}
@@ -43,16 +43,20 @@ function addon.GetTrackerQuestSnapshot(withLabels, requireFresh)
             return
         end
         questSnapshot = snapshotCurrent and snapshot or questSources or {}
-        questLabels = nil
+        questLabels, labelsComplete, retryLabelsAt = nil, nil, nil
         snapshotRevision = snapshotRevision + 1
         if addon.ResetObjectiveLocationCache then addon.ResetObjectiveLocationCache() end
     end
-    if withLabels and (not questLabels or SourcesChanged()) then
+    if withLabels and (not questLabels or (retryLabelsAt and GetTime() >= retryLabelsAt) or SourcesChanged()) then
+        -- An incremental tracker update can replace a source between events.
+        -- Consumers of the previous labels must discard their zone totals too.
+        if questLabels then snapshotRevision = snapshotRevision + 1 end
         questSources = {}
         for id, quest in pairs(questSnapshot) do questSources[id] = quest end
-        questLabels = addon.ReadQuestLogLabels(questSnapshot, addon.lastLevelUp)
+        questLabels, labelsComplete = addon.ReadQuestLogLabels(questSnapshot, addon.lastLevelUp)
+        retryLabelsAt = labelsComplete == false and GetTime and GetTime() + 1 or nil
     end
-    return questSnapshot, snapshotRevision, questLabels, snapshotCurrent
+    return questSnapshot, snapshotRevision, questLabels, snapshotCurrent, labelsComplete
 end
 
 function addon.GetCachedTrackerZone(id)
@@ -1085,12 +1089,6 @@ local function QuestZone(quest)
     return quest.zoneName or "Other quests"
 end
 
-local function IsReadyForTurnIn(id)
-    if not questLog.ReadyForTurnIn then return false end
-    local ok, ready = pcall(questLog.ReadyForTurnIn, id)
-    return ok and not (issecretvalue and issecretvalue(ready)) and ready == true
-end
-
 local function GetQuestProgress(objectives)
     local count = 0
     for _, objective in ipairs(objectives) do count = count + objective.progress end
@@ -1257,11 +1255,11 @@ local function SetChainRow(entry, chain)
 end
 
 local function AddChains(list, combatSection)
+    local _, _, labels, _, complete = addon.GetTrackerQuestSnapshot(true)
     local states, changed = {}, trackedChains == nil
-    for id, quest in pairs(addon.GetTrackerQuestSnapshot()) do
-        local state = quest:IsComplete() or 0
-        if quest.isComplete or IsReadyForTurnIn(id) then state = 1 end
-        state = addon.ResolveDeliveryState(id, quest, state)
+    for id, label in pairs(labels) do
+        local state, verified = addon.GetAcceptedQuestState(id, label.source)
+        if not verified then complete = false end
         states[id] = state
         if not changed and cachedQuestStates[id] ~= state then changed = true end
     end
@@ -1270,8 +1268,11 @@ local function AddChains(list, combatSection)
             if states[id] == nil then changed = true break end
         end
     end
-    if changed then
-        cachedQuestStates = states
+    -- Recheck on recovery even when the displayed state did not change.
+    -- Repeated renders of the same incomplete snapshot can share one build.
+    local verified = complete ~= false
+    if changed or verified ~= cachedStatesComplete then
+        cachedQuestStates, cachedStatesComplete = states, verified
         trackedChains, trackedAttunements = {}, {}
         for _, chain in ipairs(addon.GetTrackedChains()) do
             local target = addon.IsAttunementChain(chain) and trackedAttunements or trackedChains

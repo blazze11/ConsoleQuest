@@ -225,19 +225,22 @@ local function ReadStoredField(id, field)
     if not read then return end
     local ok, value = pcall(read, id, field)
     if ok then return value end
+    return nil, true
 end
 
 -- Only an unambiguous, complete log can replace Questie's membership.
 -- Keep enrichment optional so new quests can appear before Questie catches up.
 function addon.ReadQuestLogLabels(quests, levelUp)
-    local native, labels, members = {}, {}, quests
+    local native, labels, members, complete = {}, {}, quests
     if log.GetInfo then
-        local ok, ids, complete = pcall(ReadQuestIDs, native, levelUp)
+        local ok, ids, verified = pcall(ReadQuestIDs, native, levelUp)
+        if log.GetNumQuestLogEntries then complete = ok and verified == true end
         if not ok or not ids then native = {}
         elseif complete then members = ids end
     end
     for id in pairs(members) do
         local quest, label = quests[id], native[id] or {}
+        if not IsReadableTable(quest) or IsSecret(quest.Id) or (quest.Id ~= nil and quest.Id ~= id) then quest = nil end
         label.Id = id
         label.source = quest
         label.name = label.name or ReadTitle(quest and quest.name)
@@ -252,7 +255,7 @@ function addon.ReadQuestLogLabels(quests, levelUp)
         label.zoneName = label.header or ReadTitle(quest and quest.zoneName) or "Other quests"
         labels[id] = quest and setmetatable(label, {__index = quest}) or label
     end
-    return labels
+    return labels, complete
 end
 
 local function ReadFlag(api, id)
@@ -298,19 +301,29 @@ end
 
 -- A quest can grant a tool as well as a delivery item. Infer a delivery
 -- only when the loaded log and corrected database both have no objectives.
--- A nil state leaves the existing display fallback intact.
+-- A nil state leaves the existing display fallback intact. Distinguish a
+-- pending read from a confirmed non-delivery for cached map and chain views.
 function addon.GetDeliveryState(id, native, readLog)
     if not readLog and (not IsReadableTable(native) or next(native)) then return end
-    local item = ReadStoredField(id, "sourceItemId")
-    if IsSecret(item) or type(item) ~= "number" or item <= 0 or item % 1 ~= 0
-        or not addon.IsQuestInLog(id) or ReadFlag(HaveQuestData or log.HaveQuestData, id) ~= true
-        or ReadFlag(log.IsFailed, id) ~= false
-        or (IsQuestSequenced and ReadFlag(IsQuestSequenced, id) ~= false) then return end
+    local item, pending = ReadStoredField(id, "sourceItemId")
+    if pending or IsSecret(item) then return nil, nil, true end
+    if type(item) ~= "number" or item <= 0 or item % 1 ~= 0 then return end
+    local accepted = addon.IsQuestInLog(id, true)
+    if accepted == false then return end
+    if not accepted or ReadFlag(HaveQuestData or log.HaveQuestData, id) ~= true
+        or ReadFlag(log.IsFailed, id) ~= false then return nil, nil, true end
+    if IsQuestSequenced then
+        local sequenced = ReadFlag(IsQuestSequenced, id)
+        if sequenced == nil then return nil, nil, true end
+        if sequenced then return end
+    end
     local ok, targets = pcall(addon.QuestData.GetObjectiveTargets, id)
-    if not ok or not IsReadableTable(targets) or next(targets) then return end
+    if not ok or not IsReadableTable(targets) then return nil, nil, true end
+    if next(targets) then return end
     if readLog then
         local loaded, rows = pcall(log.GetQuestObjectives, id)
-        if not loaded or not IsReadableTable(rows) or next(rows) then return end
+        if not loaded or not IsReadableTable(rows) then return nil, nil, true end
+        if next(rows) then return end
     end
     local complete, ready = ReadFlag(log.IsComplete, id), ReadFlag(log.ReadyForTurnIn, id)
     if complete or ready then return 1, item end
@@ -325,7 +338,8 @@ function addon.ResolveDeliveryState(id, quest, state)
     if state == -1 or (quest and not IsReadableTable(quest.Objectives)) then return state end
     local first = quest and quest.Objectives[1]
     if IsReadableTable(first) and (IsSecret(first.NativeIndex) or first.NativeIndex) then return state end
-    return addon.GetDeliveryState(id, nil, true) or state
+    local delivery, item, pending = addon.GetDeliveryState(id, nil, true)
+    return delivery or state, pending or (item ~= nil and delivery == nil)
 end
 
 local function PlayerLevel()
@@ -437,25 +451,44 @@ end
 -- False completion flags alone are inconclusive for deliveries, source items,
 -- finished objectives and the first log update after a loading screen.
 -- The second result is true only when WoW confirms a successful outcome.
-function addon.GetQuestLogState(id, quest)
+-- The third indicates whether a summary can wait for the next log event.
+local function ReadQuestState(id, quest)
     if not IsQuestID(id) then return 0 end
     local failed = ReadFlag(log.IsFailed, id)
-    if failed then return -1 end
+    if failed then return -1, nil, true end
     local complete = ReadFlag(log.IsComplete, id)
-    local ready = complete or ReadFlag(log.ReadyForTurnIn, id)
-    if failed == false and ready then return 1, true end
+    local turnIn = complete or ReadFlag(log.ReadyForTurnIn, id)
+    if failed == false and turnIn then return 1, true, true end
+    local verified = (not log.IsFailed or failed ~= nil) and
+        (turnIn or ((not log.IsComplete or complete ~= nil) and (not log.ReadyForTurnIn or turnIn ~= nil)))
 
     local state = quest and quest.IsComplete and quest:IsComplete()
-    if IsSecret(state) then state = nil end
+    if IsSecret(state) then state, verified = nil, false end
+    if quest and (IsSecret(quest.isComplete) or (quest.IsComplete and state == nil)) then verified = false end
     if state == -1 then
         -- A reaccepted quest may still have the old failure in Questie.
-        if failed == false and complete == false and ready == false
-            and (not HaveQuestData or ReadFlag(HaveQuestData, id)) then return 0 end
-        return -1
+        if failed == false and complete == false and turnIn == false then
+            local loaded = HaveQuestData or log.HaveQuestData
+            if not loaded or ReadFlag(loaded, id) then return 0, nil, true end
+            verified = false
+        end
+        return -1, nil, verified
     end
-    if ready then return 1, true end
+    if turnIn then return 1, true, verified end
     local status = state == 1 or (quest and not IsSecret(quest.isComplete) and quest.isComplete)
-    return addon.ResolveDeliveryState(id, quest, status and 1 or 0)
+    local resolved, pending = addon.ResolveDeliveryState(id, quest, status and 1 or 0)
+    return resolved, nil, verified and not pending
+end
+
+function addon.GetQuestLogState(id, quest)
+    local state, ready = ReadQuestState(id, quest)
+    return state, ready
+end
+
+function addon.GetAcceptedQuestState(id, source)
+    local ok, state, _, verified = pcall(ReadQuestState, id, source)
+    if not ok then return 0, false end
+    return state, verified
 end
 
 -- The chain list and map must agree even if the tracker hasn't refreshed.
