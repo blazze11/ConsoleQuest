@@ -512,12 +512,18 @@ function data.GetQuestFinishers(id, quest)
     return nil, retry
 end
 
--- Brotherly Love (7281/7282) is the only direct NPC objective pair affected
--- by Questie's Forever NPC filters in 12.21.0. Leave visibility to Questie.
-local filteredNPCs = {[13320] = true, [13154] = true}
-
--- Forever snapshot of QuestieItemBlacklist (Questie 12.21.0 contributors,
--- GPLv3). Refresh offline with dev/refresh_forever_item_filters.lua.
+-- Forever snapshot of QuestieNPCBlacklist, QuestieEvent and QuestieItemBlacklist
+-- (Questie 12.21.0 contributors, GPLv3). Refresh with dev/refresh_forever_item_filters.lua.
+local filteredNPCs = {
+    [8001]=true, [9046]=true, [13151]=true, [13153]=true, [13154]=true, [13319]=true, [13320]=true,
+    [13377]=true, [13446]=true, [13449]=true, [15799]=true, [21155]=true,
+}
+local seasonalNPCs = {
+    [13418]=true, [13420]=true, [13429]=true, [13430]=true, [13431]=true, [13432]=true, [13433]=true,
+    [13434]=true, [13435]=true, [13436]=true, [14480]=true, [14481]=true, [14844]=true, [14961]=true,
+    [14962]=true, [14963]=true, [14964]=true, [15124]=true, [15125]=true, [15353]=true, [15354]=true,
+    [15732]=true,
+}
 local filteredItems = {
     [765]=true, [774]=true, [783]=true, [785]=true, [929]=true, [1206]=true, [1210]=true,
     [1529]=true, [1705]=true, [2318]=true, [2319]=true, [2447]=true, [2449]=true, [2450]=true,
@@ -553,12 +559,15 @@ local filteredItems = {
     [33470]=true, [42780]=true, [43013]=true, [231313]=true,
 }
 
-local function ReadSource(reader, id, itemId)
-    local name, spawns = reader(id, "name"), reader(id, "spawns")
-    if issecretvalue and (issecretvalue(name) or issecretvalue(spawns)) then return nil, true end
+local function ReadSource(reader, id, itemId, suppressed)
+    local name = reader(id, "name")
+    if issecretvalue and issecretvalue(name) then return nil, true end
+    if name == nil then return end
+    local spawns = suppressed and {} or reader(id, "spawns")
+    if issecretvalue and issecretvalue(spawns) then return nil, true end
     -- Named loot sources can have no coordinates. Keep their siblings.
     if itemId and spawns == nil then spawns = {} end
-    if name == nil or spawns == nil then return end
+    if spawns == nil then return end
     if not HasText(name) or not ReadableTable(spawns) then return nil, true end
     if not itemId and not next(spawns) then return end
     for area, points in pairs(spawns) do
@@ -577,36 +586,68 @@ function addon.ResetObjectiveLocationCache()
     itemLocations = {}
 end
 
+local function AddItemSource(list, itemId, kind, id)
+    local object, vendor = kind == "objectDrops", kind == "vendors"
+    if vendor then
+        local friendly = data.IsFriendlyNPC(id)
+        if friendly == nil then return nil, true end
+        if not friendly then return true end
+    end
+    -- Questie applies holiday filters separately from the calendar.
+    if not object and seasonalNPCs[id] then return end
+    local key = id
+    if list[id] and object and list[id].TooltipKey == "m_" .. id then key = "o_" .. id end
+    local previous = list[key]
+    if previous then
+        if not vendor or not previous.Hostile then return nil, true end
+        -- Questie combines an NPC drop and sale into one non-hostile source,
+        -- appending the same coordinates again. Keep provider rows untouched.
+        local combined = {}
+        for area, points in pairs(previous.Spawns) do
+            local copy = {}
+            for i = 1, 2 do
+                for _, point in pairs(points) do copy[#copy + 1] = point end
+            end
+            combined[area] = copy
+        end
+        previous.Spawns, previous.Hostile = combined, nil
+        return true
+    end
+    local source, retry = ReadSource(object and data.Object or data.Npc, id, itemId, not object and filteredNPCs[id])
+    if not source then return nil, object or retry end
+    source.TooltipKey = (object and "o_" or "m_") .. id
+    if kind == "npcDrops" then source.Hostile = true end
+    list[key] = source
+    return true
+end
+
+-- Use Questie's insertion order and distinct NPC/object keys for equal distances.
+local sourceFields = {"npcDrops", "vendors", "objectDrops"}
 local function ReadItemLocations(id)
     if filteredItems[id] then return end
-    if itemLocations and itemLocations[id] then return itemLocations[id] end
-    local objects = data.Item(id, "objectDrops")
-    if issecretvalue and issecretvalue(objects) then return nil, true end
-    if objects == nil then return end
-    if not ReadableTable(objects) then return nil, true end
-    if not next(objects) then return end
-    -- NPC drops and vendors depend on additional filters. Never return
-    -- just the object subset of a mixed list.
-    for _, key in ipairs({"npcDrops", "vendors"}) do
+    if itemLocations and itemLocations[id] ~= nil then return itemLocations[id] or nil end
+    local list, found = {}, false
+    for _, key in ipairs(sourceFields) do
         local sources = data.Item(id, key)
         if issecretvalue and issecretvalue(sources) then return nil, true end
         if sources ~= nil then
             if not ReadableTable(sources) then return nil, true end
-            if next(sources) then return end
+            local count = 0
+            for index, sourceId in pairs(sources) do
+                count = count + 1
+                if not PositiveInteger(index) or index ~= count or not PositiveInteger(sourceId) then return nil, true end
+                found = true
+                local ok, retry = AddItemSource(list, id, key, sourceId)
+                if not ok then
+                    -- No partial lists. Avoid repeatedly expanding sources for
+                    -- seasonal vendors and NPCs absent from the current DB.
+                    if not retry and itemLocations then itemLocations[id] = false end
+                    return nil, retry
+                end
+            end
         end
     end
-    local list, count = {}, 0
-    -- Questie inserts by object ID in source order. The same key layout
-    -- preserves which name wins when two sources are equally close.
-    for index, objectId in pairs(objects) do
-        count = count + 1
-        if not PositiveInteger(index) or index ~= count or not PositiveInteger(objectId) or list[objectId] then
-            return nil, true
-        end
-        local source = ReadSource(data.Object, objectId, id)
-        if not source then return nil, true end
-        list[objectId] = source
-    end
+    if not found then return end
     if itemLocations then itemLocations[id] = list end
     return list
 end
@@ -615,7 +656,7 @@ local function ReadTargetLocation(target, list)
     local id, reader = target.Id, data.Object
     if target.Type == "item" then return ReadItemLocations(id) end
     if target.Type == "monster" then
-        if filteredNPCs[id] then return end
+        if filteredNPCs[id] or seasonalNPCs[id] then return end
         reader = data.Npc
         -- An explicit empty Spawns table means Questie suppressed this NPC.
         -- An unpopulated list, on the other hand, has no target record yet.
@@ -636,7 +677,7 @@ end
 
 -- TrackerData sets Id only on matched rows. Its display index can differ
 -- from the native slot and the live type can differ from the database type.
--- Keep Questie's lists for filtered NPCs, mixed sources and special targets.
+-- Keep Questie's lists for filtered NPCs, seasonal sources and special targets.
 function data.GetObjectiveLocations(id, objectives)
     if not PositiveInteger(id) or not ReadableTable(objectives) or not next(objectives) or not data.IsReady() then return end
     local ok, targets = pcall(ReadObjectiveTargets, id, true)
