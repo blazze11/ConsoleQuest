@@ -187,7 +187,7 @@ function field:HasQuestSource()
 end
 
 function field:IsAvailable()
-    return not not (Questie.IsForever and questLog and questLog.GetQuestWatchType and questLog.AddQuestWatch and questLog.RemoveQuestWatch
+    return not not (addon.isForever and questLog and questLog.GetQuestWatchType and questLog.AddQuestWatch and questLog.RemoveQuestWatch
         and self:HasQuestSource())
 end
 

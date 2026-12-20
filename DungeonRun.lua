@@ -257,7 +257,7 @@ end
 
 function addon.ToggleDungeonRunDemo()
     if demoRun then StopDemo() return end
-    if not (Questie.IsForever and addon.IsQuestieReady()) then
+    if not (addon.isForever and addon.IsQuestieReady()) then
         print("Console Quest: Wait for Questie to finish loading, then try /cq rundemo again.")
         return
     end
@@ -318,7 +318,7 @@ end
 
 function addon.GetDungeonRunStatus()
     if demoRun then return "Demo · " .. demoRun.dungeon.name, true, demoRun end
-    if not (Questie.IsForever and addon.IsQuestieReady()) then return end
+    if not (addon.isForever and addon.IsQuestieReady()) then return end
     local view = GetSavedRun(GetServerTime())
     if not view then return end
     local _, dungeon = GetRunAreas(view)
@@ -405,7 +405,7 @@ local function UpdateOutsideRun(saved, event, now)
 end
 
 local function SyncDungeonRun(event)
-    if not (Questie.IsForever and addon.IsQuestieReady()) then return end
+    if not (addon.isForever and addon.IsQuestieReady()) then return end
     local saved = GetRunSettings()
     local now = GetServerTime()
     ghostRun = nil

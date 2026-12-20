@@ -3,7 +3,7 @@ local addonName, addon = ...
 local unit = "softinteract"
 local questLog = C_QuestLog
 local getPlate = C_NamePlate and C_NamePlate.GetNamePlateForUnit
-if not (Questie.IsForever and getPlate and questLog) then return end
+if not (addon.isForever and getPlate and questLog) then return end
 
 local questData = addon.QuestData
 

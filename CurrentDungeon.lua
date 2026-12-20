@@ -251,7 +251,7 @@ local function FindDungeonActivity(dungeon)
     return aliasMatch or mapMatch
 end
 
-if Questie and Questie.IsForever then
+if addon.isForever then
     function addon.OpenDungeonGroupBrowser(dungeon)
         if InCombatLockdown() then return false end
         if C_LFGInfo and C_LFGInfo.CanPlayerUsePremadeGroup then
