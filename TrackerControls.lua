@@ -2261,11 +2261,8 @@ end
 
 local function AddQuestLinkActions(options, quest)
     if not (C_ChatInfo and C_ChatInfo.SendChatMessage) then return end
-    local link = C_QuestLog and C_QuestLog.GetQuestLink and C_QuestLog.GetQuestLink(quest.Id)
-    local isHyperlink = not (issecretvalue and issecretvalue(link)) and type(link) == "string"
-        and link:find("|Hquest:", 1, true) ~= nil
-    if not isHyperlink then link = trackerData.GetQuestLink and trackerData.GetQuestLink(quest) end
-    if (issecretvalue and issecretvalue(link)) or type(link) ~= "string" or link == "" then return end
+    local link, isHyperlink = addon.GetQuestChatLink(quest.Id, quest.name, true)
+    if not link then return end
     local labelPrefix = isHyperlink and "Post Quest Link in " or "Post Quest Reference in "
     local content = isHyperlink and "quest link" or "quest name and ID"
     local function Add(channel, label, description)
@@ -2680,9 +2677,8 @@ function field.OnQuestClick(entry, button)
     if not (entry and entry.id) or InCombatLockdown() then return end
     local binding = mouse.GetClickBinding(button)
     if binding == "Shift-LeftButton" and ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow() then
-        local quest = trackerData.GetQuest(entry.id)
-        local link = quest and trackerData.GetQuestLink and trackerData.GetQuestLink(quest)
-            or (C_QuestLog and C_QuestLog.GetQuestLink and C_QuestLog.GetQuestLink(entry.id))
+        local name = addon.IsQuestInLog(entry.id) and (entry.name or (entry.step and entry.step.name))
+        local link = addon.GetQuestChatLink(entry.id, name)
         if link then ChatEdit_InsertLink(link) end
         return
     end
@@ -2726,7 +2722,7 @@ local function OpenDetailsActions()
     if not id then return end
     local weekly = addon.foreverDungeonWeeklies[id]
     local name = id == details.questId and not details.chain and details.questName
-        or (trackerData.GetQuest(id) and trackerData.GetQuest(id).name)
+        or addon.GetLiveQuestTitle(id)
         or questData.Quest(id, "name")
         or (weekly and weekly.name)
     OpenQuestActions({id = id, text = name or ("Quest #" .. id)}, true)
@@ -3144,8 +3140,11 @@ end
 
 local function WorldMapQuestName(id, name)
     if not (issecretvalue and issecretvalue(name)) and type(name) == "string" and name ~= "" then return name end
-    local quest = trackerData.GetQuest and trackerData.GetQuest(id)
-    name = (quest and quest.name) or (C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id))
+    name = addon.GetLiveQuestTitle(id)
+    if not name and C_QuestLog and C_QuestLog.GetTitleForQuestID then
+        local ok, title = pcall(C_QuestLog.GetTitleForQuestID, id)
+        if ok then name = title end
+    end
     if not (issecretvalue and issecretvalue(name)) and type(name) == "string" and name ~= "" then return name end
 end
 

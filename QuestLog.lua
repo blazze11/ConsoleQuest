@@ -34,6 +34,45 @@ local function ReadTitle(value)
     if not IsSecret(value) and type(value) == "string" and value ~= "" then return value end
 end
 
+local function LiveQuestTitle(id)
+    if not (log.GetLogIndexForQuestID and log.GetInfo) then return end
+    local index = log.GetLogIndexForQuestID(id)
+    if IsSecret(index) or type(index) ~= "number" or index <= 0 then return end
+    local row = log.GetInfo(index)
+    -- The log may have shifted between finding the index and reading it.
+    if IsReadableTable(row) and not IsSecret(row.isHeader) and not row.isHeader
+        and not IsSecret(row.questID) and row.questID == id then return ReadTitle(row.title) end
+end
+
+function addon.GetLiveQuestTitle(id)
+    if not IsQuestID(id) then return end
+    local ok, name = pcall(LiveQuestTitle, id)
+    if ok then return name end
+end
+
+local function NativeQuestLink(id)
+    if not log.GetQuestLink then return end
+    local ok, link = pcall(log.GetQuestLink, id)
+    if not ok or not ReadTitle(link) then return end
+    local linkId, fields = link:match("|Hquest:(%d+)([^|]*)|h%[.-%]|h")
+    if tonumber(linkId) == id and (fields == "" or fields:sub(1, 1) == ":") then return link end
+end
+
+-- RB keeps the client link when available. Shift-click uses a level-zero
+-- quest link first, which Forever accepts in General and Trade too.
+function addon.GetQuestChatLink(id, name, preferNative)
+    if not IsQuestID(id) or id % 1 ~= 0 then return end
+    if preferNative then
+        local link = NativeQuestLink(id)
+        if link then return link, true end
+    end
+    name = addon.GetLiveQuestTitle(id) or ReadTitle(name)
+    if name and not name:find("|", 1, true) then
+        return "|cffffff00|Hquest:" .. id .. ":0|h[" .. name .. "]|h|r"
+    end
+    if not preferNative then return NativeQuestLink(id) end
+end
+
 local function NativeTag(id)
     if C_QuestLog and C_QuestLog.GetQuestTagInfo then
         local info = C_QuestLog.GetQuestTagInfo(id)
