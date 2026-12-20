@@ -95,10 +95,10 @@ local function BuildCounts(quests, dataReady)
                     if (finishers and not AddFinishers(maps, finishers)) or retry then complete = false end
                 end
             else
-                local locations, retry = data.GetObjectiveLocations(id, quest.Objectives)
+                local rows, locations, retry = data.GetActiveObjectiveLocations(id, quest)
                 local special, retrySpecial = data.GetSpecialObjectiveLocations(id, quest.SpecialObjectives)
                 if retry or retrySpecial then complete = false end
-                AddObjectives(maps, quest.Objectives, locations)
+                AddObjectives(maps, rows, locations)
                 AddObjectives(maps, quest.SpecialObjectives, special, true)
             end
             -- For database-unknown quests use the client's quest map. An active quest

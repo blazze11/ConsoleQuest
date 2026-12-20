@@ -173,10 +173,12 @@ function addon.ReadLoadedObjectives(id, forTurnIn)
     -- Reading the rows also primes Blizzard's cache for unaccepted quests.
     local rows = ReadAPIResult(questLog.GetQuestObjectives, id)
     if ready ~= true or not IsObjectiveTable(rows) then return end
-    local loaded = {}
+    local loaded, count, last = {}, 0, 0
     for index, row in pairs(rows) do
         if (issecretvalue and issecretvalue(index)) or type(index) ~= "number" or index < 1 or index % 1 ~= 0
             or not IsObjectiveTable(row) or (issecretvalue and issecretvalue(row.text)) then return end
+        count = count + 1
+        if index > last then last = index end
         if row.text ~= "" then
             -- The preview needs a visible name. Completion only needs a loaded row.
             if (issecretvalue and issecretvalue(row.type)) or not row.type then return end
@@ -186,7 +188,17 @@ function addon.ReadLoadedObjectives(id, forTurnIn)
             loaded[index] = row
         end
     end
-    return loaded, next(rows) ~= nil
+    -- Preserve explicit blank slots. A missing slot is not proof of a blank.
+    return loaded, count > 0, count == last and count or nil
+end
+
+function addon.ReadLocationObjectives(id)
+    if not addon.IsQuestInLog(id) then return end
+    -- A sequenced quest can reuse one native slot for different targets.
+    if IsQuestSequenced and ReadAPIResult(IsQuestSequenced, id) ~= false then return end
+    local rows, _, slots = addon.ReadLoadedObjectives(id)
+    if not rows then return nil, nil, true end
+    if slots and next(rows) then return rows, slots end
 end
 
 function addon.GetLoadedMapObjectives(id)

@@ -586,9 +586,10 @@ end
 
 -- Each provider read makes a fresh copy. A mining quest can reference
 -- thousands of points. Share successful results within one tracker snapshot.
-local itemLocations
-function addon.ResetObjectiveLocationCache()
-    itemLocations = {}
+local itemLocations, activeLocations
+function addon.ResetObjectiveLocationCache(progressOnly)
+    if not progressOnly then itemLocations = {} end
+    activeLocations = {}
 end
 
 local function AddItemSource(list, itemId, kind, id)
@@ -628,8 +629,11 @@ end
 
 -- Use Questie's insertion order and distinct NPC/object keys for equal distances.
 local sourceFields = {"npcDrops", "vendors", "objectDrops"}
-local function ReadItemLocations(id)
-    if filteredItems[id] then return end
+local function ReadItemLocations(id, native)
+    if filteredItems[id] then
+        if native then return {} end
+        return
+    end
     if itemLocations and itemLocations[id] ~= nil then return itemLocations[id] or nil end
     local list, found = {}, false
     for _, key in ipairs(sourceFields) do
@@ -652,7 +656,10 @@ local function ReadItemLocations(id)
             end
         end
     end
-    if not found then return end
+    if not found then
+        if native and HasText(data.Item(id, "name")) then return {} end
+        return
+    end
     if itemLocations then itemLocations[id] = list end
     return list
 end
@@ -725,14 +732,14 @@ local function ReadExtraLocations(extra, tracked)
     return sources
 end
 
--- Events and credit groups have no single target ID. An absent ID alone
--- cannot distinguish a real match from a tracker row awaiting enrichment.
-local function ReadMatchedGroup(target, row)
-    local original = row.enrichment
-    if not ReadableTable(original) or not PositiveInteger(original.Index) or original.Index ~= row.NativeIndex
+local function ReadMatchedGroup(target, row, native)
+    local original = native and row or row.enrichment
+    -- Without a complete native match, an absent ID alone cannot distinguish
+    -- an event or credit group from a tracker row awaiting enrichment.
+    if not native and (not ReadableTable(original) or not PositiveInteger(original.Index) or original.Index ~= row.NativeIndex
         or not PositiveInteger(original.questId) or original.questId ~= row.questId
         or (issecretvalue and (issecretvalue(original.Id) or issecretvalue(original.isSpecial)))
-        or original.Id ~= target.Id or original.isSpecial then return end
+        or original.Id ~= target.Id or original.isSpecial) then return end
     if target.Extra then return ReadExtraLocations(target.Extra, row.spawnList) end
     if target.Type == "killcredit" then return ReadCreditLocations(target.Location, row.spawnList) end
     local name = original.Description
@@ -742,20 +749,21 @@ local function ReadMatchedGroup(target, row)
     return {{Id = 0, Name = name or "Event Trigger", Spawns = target.Location}}
 end
 
-local function ReadTargetLocation(target, row)
+local function ReadTargetLocation(target, row, native)
     local id, reader = target.Id, data.Object
-    if target.Extra or target.Type == "event" or target.Type == "killcredit" then return ReadMatchedGroup(target, row) end
+    if target.Extra or target.Type == "event" or target.Type == "killcredit" then return ReadMatchedGroup(target, row, native) end
     if target.Type == "spell" then
         local item = target.Location
         if issecretvalue and issecretvalue(item) then return nil, true end
         if item == 0 then return {} end
         if not PositiveInteger(item) then return nil, true end
-        return ReadItemLocations(item)
+        return ReadItemLocations(item, native)
     end
-    if target.Type == "item" then return ReadItemLocations(id) end
+    if target.Type == "item" then return ReadItemLocations(id, native) end
+    if native and target.Type == "reputation" then return {} end
     if target.Type ~= "object" and target.Type ~= "monster" then return end
     if target.Type == "monster" then
-        if filteredNPCs[id] or seasonalNPCs[id] then return end
+        if seasonalNPCs[id] or (not native and filteredNPCs[id]) then return end
         reader = data.Npc
         -- An explicit empty Spawns table means Questie suppressed this NPC.
         -- An unpopulated list, on the other hand, has no target record yet.
@@ -770,8 +778,8 @@ local function ReadTargetLocation(target, row)
             end
         end
     end
-    local source, retry = ReadSource(reader, id)
-    if source and next(source.Spawns) then return {source} end
+    local source, retry = ReadSource(reader, id, nil, target.Type == "monster" and filteredNPCs[id])
+    if source and (native or next(source.Spawns)) then return {source} end
     return nil, retry
 end
 
@@ -797,6 +805,81 @@ function data.GetObjectiveLocations(id, objectives)
         end
     end
     return lists, retry
+end
+
+-- Corrected definitions use original log slots. Compact the visible rows
+-- only after matching, so a blank slot never shifts a later target.
+local function ReadNativeLocations(id, tracked)
+    local live, slots, retry = addon.ReadLocationObjectives(id)
+    if not live then return nil, nil, retry end
+    local targets = ReadObjectiveTargets(id, true)
+    if targets == nil then return nil, nil, true end
+    if not targets or #targets ~= slots then return end
+    if tracked and not ObjectiveList(tracked) then return end
+    local rows, lists = {}, {}
+    for slot = 1, slots do
+        local objective, target = live[slot], targets[slot]
+        if objective then
+            local kind, finished = objective.type, objective.finished
+            local collected, needed = objective.numFulfilled, objective.numRequired
+            if (issecretvalue and (issecretvalue(kind) or issecretvalue(finished))) or type(finished) ~= "boolean"
+                or not Coordinate(collected) or not Coordinate(needed) or collected < 0 or needed < 0
+                or collected % 1 ~= 0 or needed % 1 ~= 0 then return end
+            if kind ~= target.Type and not (kind == "monster" and target.Type == "killcredit") then return end
+            local index = #rows + 1
+            -- The map uses the finished flag, while Nearest compares counters.
+            -- They can disagree, e.g. unfinished 1/1 actions on Forever.
+            local row = {NativeIndex = slot, Completed = finished, Needed = needed, Collected = collected}
+            if target.Type == "event" then
+                local text = objective.text
+                row.Description = text:match("^%d+/%d+%s*(.*)$") or text:match("^(.*):%s*%d+/%d+$")
+                    or text:match("^(.*)：%s*%d+/%d+$") or text
+            end
+            -- A tracker match is optional. Respect an explicit suppression
+            -- and fall back if an existing row describes a different slot.
+            local previous = tracked and tracked[index]
+            if previous ~= nil then
+                if not PositiveInteger(previous.NativeIndex) or previous.NativeIndex ~= slot
+                    or not PositiveInteger(previous.questId) or previous.questId ~= id
+                    or (issecretvalue and (issecretvalue(previous.Id) or issecretvalue(previous.isSpecial)
+                        or issecretvalue(previous.Completed)))
+                    or previous.isSpecial
+                    or (previous.Id ~= nil and previous.Id ~= target.Id) then return end
+                -- During a zone transition the client can temporarily report
+                -- earlier progress before the tracker confirms a real loss.
+                if previous.Completed and not finished then return end
+                row.spawnList = previous.spawnList
+            end
+            local list, partial = ReadTargetLocation(target, row, true)
+            if not list then return nil, nil, partial end
+            row.spawnList = nil
+            rows[index], lists[index] = row, list
+        end
+    end
+    if tracked and next(tracked) and #tracked ~= #rows then return end
+    return rows, lists
+end
+
+-- Only publish complete matches. Fall back for the entire quest when a
+-- row is still loading or needs Questie's visibility or source policy.
+function data.GetActiveObjectiveLocations(id, quest)
+    if not ReadableTable(quest) then return end
+    local tracked = quest.Objectives
+    local retry
+    if addon.ReadLocationObjectives and PositiveInteger(id) and PositiveInteger(quest.Id)
+        and quest.Id == id and data.IsReady() and not (issecretvalue and issecretvalue(tracked))
+        and (tracked == nil or ReadableTable(tracked)) then
+        local cached = activeLocations and activeLocations[id]
+        if cached and cached.quest == quest and cached.tracked == tracked then return cached.rows, cached.lists, false, true end
+        local ok, rows, lists, partial = pcall(ReadNativeLocations, id, tracked)
+        if ok and rows then
+            if activeLocations then activeLocations[id] = {quest = quest, tracked = tracked, rows = rows, lists = lists} end
+            return rows, lists, false, true
+        end
+        retry = not ok or partial
+    end
+    local lists, partial = data.GetObjectiveLocations(id, tracked)
+    return tracked, lists, retry or partial, false
 end
 
 local function ReadSpecialLocation(id, key, row)
@@ -891,7 +974,8 @@ function data.GetNearestQuestLocation(quest, origin)
         return data.GetNearestEndpoint(data.GetQuestFinishers(quest.Id, quest), origin)
     end
     local search = NewSearch(origin)
-    ScanObjectives(search, quest.Objectives, data.GetObjectiveLocations(quest.Id, quest.Objectives))
+    local rows, locations = data.GetActiveObjectiveLocations(quest.Id, quest)
+    ScanObjectives(search, rows, locations)
     ScanObjectives(search, quest.SpecialObjectives, data.GetSpecialObjectiveLocations(quest.Id, quest.SpecialObjectives))
     return search.point, search.area, search.name, search.distance
 end

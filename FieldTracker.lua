@@ -2192,7 +2192,10 @@ events:SetScript("OnEvent", function(_, event, name)
     end
     if questDataEvents[event] then questSnapshot = nil end
     -- Recheck bag-dependent map totals without refreshing the quest log.
-    if event == "BAG_UPDATE_DELAYED" then snapshotRevision = snapshotRevision + 1 end
+    if event == "BAG_UPDATE_DELAYED" then
+        snapshotRevision = snapshotRevision + 1
+        if addon.ResetObjectiveLocationCache then addon.ResetObjectiveLocationCache(true) end
+    end
     if event == "QUEST_ACCEPTED" or event == "QUEST_REMOVED" or event == "QUEST_TURNED_IN" then
         addon.ResetQuestTurnIn(name)
         -- A repeat acceptance must not inherit the previous objective rows
