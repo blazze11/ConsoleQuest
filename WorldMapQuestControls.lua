@@ -6,8 +6,33 @@ if not map then return end
 local readouts = addon.MapReadouts
 local colors = addon.JournalColors
 local journalTitles = addon.JournalTitles
-local hbdPins = QuestieLoader and QuestieLoader:ImportModule("HBDPins")
-local questiePinTemplate = hbdPins and hbdPins.worldmapPinTemplate
+local QuestieIcons = {}
+local questiePinTemplate
+-- No public API exposes the pins under our crosshair. Discover each optional
+-- capability once. A blocked field must not disable the native map controls.
+do
+    local ok, pins = pcall(function()
+        if QuestieLoader then return QuestieLoader:ImportModule("HBDPins") end
+    end)
+    local function ReadField(key, kind)
+        local readable, value = pcall(function() return pins[key] end)
+        if readable and not (issecretvalue and issecretvalue(value)) and type(value) == kind then return value end
+    end
+    if ok and not (issecretvalue and issecretvalue(pins)) and type(pins) == "table"
+        and not (issecrettable and issecrettable(pins)) then
+        local template = ReadField("worldmapPinTemplate", "string")
+        if template and template ~= "" then
+            questiePinTemplate = template
+            if addon.InitializeObjectiveFilter then addon.InitializeObjectiveFilter(template) end
+        end
+        QuestieIcons.placed = ReadField("EnumerateWorldMapIcons", "function")
+        QuestieIcons.registered = ReadField("EnumerateRegisteredWorldMapIcons", "function")
+        if not QuestieIcons.registered then QuestieIcons.legacy = ReadField("worldmapPins", "table") end
+        -- The index must hook the original module. The restricted loader
+        -- offers only the iterators, so it must always use the live scan.
+        if QuestieIcons.placed and QuestieIcons.registered then QuestieIcons.indexSource = pins end
+    end
+end
 local cursorNodes = LibStub and LibStub("ConsolePortNode", true)
 
 local function GetQuestLog()
@@ -88,15 +113,17 @@ local function AddMapMenuCancel(description, restoreCursor)
 end
 
 local padPan
-local QuestieIcons = {}
-function QuestieIcons.Registered()
-    if not hbdPins then return end
-    if hbdPins.EnumerateRegisteredWorldMapIcons then
-        -- The iterator's state is Questie's live, read-only registration index.
-        local _, icons = hbdPins.EnumerateRegisteredWorldMapIcons()
-        return icons
+function QuestieIcons.LiveIndex()
+    local read, icons = QuestieIcons.placed
+    if padPan then read, icons = QuestieIcons.registered, QuestieIcons.legacy end
+    if read then
+        -- The iterator's state is Questie's live, read-only index.
+        local ok, _, index = pcall(read)
+        if not ok then return end
+        icons = index
     end
-    return hbdPins.worldmapPins
+    if not (issecretvalue and issecretvalue(icons)) and type(icons) == "table"
+        and not (issecrettable and issecrettable(icons)) then return icons end
 end
 
 function QuestieIcons.IsVisible(icon)
@@ -105,29 +132,31 @@ function QuestieIcons.IsVisible(icon)
     return not icon.texture or select(4, icon.texture:GetVertexColor()) ~= 0
 end
 
-function QuestieIcons.IsMapIcon(icon)
+function QuestieIcons.IsMapIcon(icon, index)
     if not QuestieIcons.IsVisible(icon) then return false end
-    if padPan then
-        local icons = QuestieIcons.Registered()
-        return icons and icons[icon] and IsWithin(icon, map)
+    if padPan or not questiePinTemplate then
+        if index == nil then index = QuestieIcons.LiveIndex() end
+        -- Only accept actual entries in the index, never proxy defaults.
+        local entry = index and rawget(index, icon)
+        if (issecretvalue and issecretvalue(entry)) or not entry then return false end
+        return (padPan or entry == icon:GetParent()) and IsWithin(icon, map)
     end
     local parent = icon:GetParent()
     return questiePinTemplate and parent and parent.pinTemplate == questiePinTemplate and parent:GetMap() == map
-        and (parent.icon == icon or hbdPins.EnumerateWorldMapIcons ~= nil)
+        and (parent.icon == icon or QuestieIcons.placed ~= nil)
 end
 
-function QuestieIcons.ForEach(visit)
-    if not hbdPins then return end
+local function VisitQuestieIcons(visit)
     if padPan then
         -- OpenMap detaches these buttons from the Blizzard canvas while its pad view is up.
-        local icons = QuestieIcons.Registered()
+        local icons = QuestieIcons.LiveIndex()
         if not icons then return end
         for icon in pairs(icons) do
             if QuestieIcons.IsVisible(icon) and IsWithin(icon, map) then visit(icon) end
         end
-    elseif hbdPins.EnumerateWorldMapIcons then
+    elseif QuestieIcons.placed then
         -- Questie 12.21 shares one canvas-sized pin among all placed icons.
-        for icon in hbdPins.EnumerateWorldMapIcons() do
+        for icon in QuestieIcons.placed() do
             if QuestieIcons.IsVisible(icon) then visit(icon) end
         end
     elseif questiePinTemplate and map.EnumeratePinsByTemplate then
@@ -135,6 +164,12 @@ function QuestieIcons.ForEach(visit)
             if QuestieIcons.IsVisible(pin.icon) then visit(pin.icon) end
         end
     end
+end
+
+function QuestieIcons.ForEach(visit)
+    -- Either creating or advancing a restricted iterator can fail. Protect
+    -- the traversal once, not every icon, and retry on the next live scan.
+    pcall(VisitQuestieIcons, visit)
 end
 
 local function GetOpenMapQuestPinKind(pin)
@@ -791,6 +826,9 @@ local function GetMapPinNode(node, scroll, canvas)
             if node ~= canvas then return node end
             return
         end
+        if not questiePinTemplate and child and pin.pinTemplate and QuestieIcons.IsMapIcon(child) then
+            return child
+        end
         if questiePinTemplate and pin.pinTemplate == questiePinTemplate then
             local icon = pin.icon or child
             if QuestieIcons.IsMapIcon(icon) then return icon end
@@ -1259,11 +1297,18 @@ function QuestieIcons.ScanOtherMapLayers(scroll, canvas, pinRoot, art)
     -- Give it the remaining roots together so it still resolves overlapping controls,
     -- without processing Questie's entire layer a second time on each pan update.
     local roots = {}
+    local layer
+    if not questiePinTemplate then
+        local index = QuestieIcons.LiveIndex()
+        if index then layer = select(2, next(index)) end
+        if issecretvalue and issecretvalue(layer) then layer = nil end
+    end
     for _, child in ipairs({scroll:GetChildren()}) do
         if child ~= canvas and child ~= pinRoot then roots[#roots + 1] = child end
     end
     for _, child in ipairs({canvas:GetChildren()}) do
-        if child ~= art and not child:IsForbidden() and child.pinTemplate ~= questiePinTemplate and child:IsVisible() then
+        if child ~= art and child ~= layer and not child:IsForbidden()
+            and (not questiePinTemplate or child.pinTemplate ~= questiePinTemplate) and child:IsVisible() then
             roots[#roots + 1] = child
         end
     end
@@ -1278,7 +1323,7 @@ local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId
     local maxX, maxY = minX + viewWidth * viewScale, minY + viewHeight * viewScale
     targetX, targetY = targetX or (minX + maxX) / 2, targetY or (minY + maxY) / 2
     local candidates, seen = {}, {}
-    local sharedPan = inPan and hbdPins and hbdPins.EnumerateWorldMapIcons ~= nil
+    local sharedPan = inPan and QuestieIcons.placed ~= nil
 
     local function AddNode(node, sharedIcon)
         if not sharedIcon and seen[node] then return end
@@ -1328,7 +1373,13 @@ local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId
     end
 
     local function AddQuestieIcon(icon)
-        if questId and GetPinQuest(icon) ~= questId then return end
+        if questId then
+            -- The live scan already checked registration and ancestry.
+            -- Avoid re-reading the registration table for every candidate.
+            if padPan or not questiePinTemplate then
+                if not icon.data.QuestData or not IsMapValue(icon.data.Id, "number") or icon.data.Id ~= questId then return end
+            elseif GetPinQuest(icon) ~= questId then return end
+        end
         if sharedPan then
             -- The iterator already checked visibility. AddNode clips to this viewport.
             AddNode(icon, true)
@@ -1346,7 +1397,7 @@ local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId
         end
     end
     local pinRoot, art
-    if sharedPan and addon.MapPanIndex then
+    if sharedPan and QuestieIcons.indexSource and addon.MapPanIndex then
         local nearest, reach = nil, (24 * viewScale) ^ 2
         local function Visit(icon, questie, near)
             if questie then
@@ -1367,7 +1418,7 @@ local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId
                 end
             end
         end
-        pinRoot, art = addon.MapPanIndex.Search(hbdPins, padPan ~= nil, targetX, targetY,
+        pinRoot, art = addon.MapPanIndex.Search(QuestieIcons.indexSource, padPan ~= nil, targetX, targetY,
             (maxX - minX) / 2, (maxY - minY) / 2, viewScale, candidates, Visit)
         if nearest and (not questId or GetPinQuest(nearest) == questId) then AddNode(nearest) end
     end
@@ -1503,8 +1554,10 @@ local function UpdatePanPins(hover, now)
     end
     local pins = native and {} or {pin.data}
     local match, distance
+    local index
+    if padPan or not questiePinTemplate then index = QuestieIcons.LiveIndex() or false end
     for _, other in ipairs(hover.nearby) do
-        if QuestieIcons.IsMapIcon(other) and Near(other) then
+        if QuestieIcons.IsMapIcon(other, index) and Near(other) then
             local data = other.data
             if data.QuestData and IsMapValue(data.Id, "number") and data.Id > 0 then
                 if native and data.Id == hover.id and (data.Type == "available" or data.Type == "complete") then

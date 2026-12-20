@@ -42,11 +42,19 @@ local function Place(icon, questie, u, v)
     end
 end
 
+local function IsPlaced(icon)
+    if not active.placed then return false end
+    local layer = rawget(active.placed, icon)
+    return not (issecretvalue and issecretvalue(layer)) and layer
+end
+
 local function PlaceQuestie(icon, data)
+    if (issecretvalue and issecretvalue(data)) or type(data) ~= "table"
+        or (issecrettable and issecrettable(data)) then return Place(icon, true) end
     -- Use the actual projection when placed. Include unplaced registrations too.
     -- They can enter the viewport without another add, especially on the pad map.
     local stitch = active.stitch
-    if active.placed and active.placed[icon] and data.layerX and data.layerY then
+    if IsPlaced(icon) and data.layerX and data.layerY then
         local l, r, t, b = stitch.Rect(active.mapID)
         if l then return Place(icon, true, l + data.layerX * (r - l), t + data.layerY * (b - t)) end
     end
@@ -60,10 +68,16 @@ local function PlaceQuestie(icon, data)
     Place(icon, true)
 end
 
+local function UpdateRegistration(icon)
+    local data = rawget(active.registered, icon)
+    if not (issecretvalue and issecretvalue(data)) and data == nil then return Remove(icon) end
+    PlaceQuestie(icon, data)
+end
+
 local function OnRegister(_, _, icon)
-    if not active then return end
-    local data = active.registered[icon]
-    if data then PlaceQuestie(icon, data) end
+    -- Broken registration data must neither escape this hook into Questie
+    -- nor leave a recycled button indexed at its previous position.
+    if active and not pcall(UpdateRegistration, icon) then index.Reset() end
 end
 
 local function OnMove(_, pin)
@@ -72,7 +86,9 @@ end
 
 local function Watch(pins, stitch)
     if hooked then return end
-    hooked = true
+    -- If a hook is denied, never reuse a partial subscription or install
+    -- duplicate hooks on the next pan. The caller can still scan live pins.
+    hooked = false
     hooksecurefunc(pins, "AddWorldMapIconMap", OnRegister)
     hooksecurefunc(pins, "AddWorldMapIconWorld", OnRegister)
     hooksecurefunc(pins, "RemoveWorldMapIcon", function(_, _, icon)
@@ -100,12 +116,24 @@ local function Watch(pins, stitch)
         if active then Remove(pin) end
     end)
     -- ClearPinSet hides and pools the buttons. Reuse goes through AddPin.
+    hooked = true
 end
 
 local function Build(pins, stitch, mapID, pad)
-    local _, registered = pins.EnumerateRegisteredWorldMapIcons()
-    local _, placed = pins.EnumerateWorldMapIcons()
+    if type(pins.AddWorldMapIconMap) ~= "function" or type(pins.AddWorldMapIconWorld) ~= "function"
+        or type(pins.RemoveWorldMapIcon) ~= "function" or type(pins.RemoveAllWorldMapIcons) ~= "function" then return end
+    local registrations, registered = pins.EnumerateRegisteredWorldMapIcons()
+    local placements, placed = pins.EnumerateWorldMapIcons()
+    if type(registrations) ~= "function" or type(placements) ~= "function" then return end
+    if issecretvalue and (issecretvalue(registered) or issecretvalue(placed)) then return end
     if type(registered) ~= "table" or type(placed) ~= "table" then return end
+    if issecrettable and (issecrettable(registered) or issecrettable(placed)) then return end
+    -- Check coverage only at build time. An incomplete registration table
+    -- would otherwise omit real, visible buttons from every later search.
+    for icon in pairs(placed) do
+        local data = rawget(registered, icon)
+        if (issecretvalue and issecretvalue(data)) or data == nil then return end
+    end
     Watch(pins, stitch)
     active = {mapID = mapID, pad = pad, stitch = stitch, columns = {}, locations = {}, unmapped = {},
         registered = registered, placed = not pad and placed or nil}
@@ -121,10 +149,8 @@ end
 -- for OpenMap shifting overlapping townsfolk sideways from their anchors.
 function index.Search(pins, pad, x, y, halfWidth, halfHeight, scale, best, visit)
     local stitch = OpenMap and OpenMap.MapStitch
-    if not (stitch and stitch.Roots and stitch.Size and stitch.Rect and stitch.PinSets
-        and stitch.AddPin and stitch.MovePin and stitch.RemovePin and pins.EnumerateRegisteredWorldMapIcons
-        and pins.AddWorldMapIconMap and pins.AddWorldMapIconWorld and pins.RemoveWorldMapIcon
-        and pins.RemoveAllWorldMapIcons) then return end
+    if hooked == false or not (pins and stitch and stitch.Roots and stitch.Size and stitch.Rect and stitch.PinSets
+        and stitch.AddPin and stitch.MovePin and stitch.RemovePin) then return end
     local art, pinRoot = stitch.Roots()
     local w, h = stitch.Size()
     if not (art and pinRoot and w and h) then return end
@@ -133,7 +159,14 @@ function index.Search(pins, pad, x, y, halfWidth, halfHeight, scale, best, visit
     local mapID = WorldMapFrame:GetMapID()
     if not mapID then return end
     if not active or active.mapID ~= mapID or active.pad ~= pad then
-        if not Build(pins, stitch, mapID, pad) then return end
+        local ok, built = pcall(Build, pins, stitch, mapID, pad)
+        if not ok or not built then
+            active = nil
+            return
+        end
+    elseif issecrettable and (issecrettable(active.registered) or (active.placed and issecrettable(active.placed))) then
+        active = nil
+        return
     end
 
     local u, v = (x / s - left) / w, (top - y / s) / h
@@ -143,7 +176,7 @@ function index.Search(pins, pad, x, y, halfWidth, halfHeight, scale, best, visit
     local oldLeft, oldRight, oldTop, oldBottom
     local function VisitCell(cell, near)
         for icon, questie in pairs(cell) do
-            if not questie or not active.placed or active.placed[icon] then visit(icon, questie, near) end
+            if not questie or not active.placed or IsPlaced(icon) then visit(icon, questie, near) end
         end
     end
     VisitCell(active.unmapped, true)
