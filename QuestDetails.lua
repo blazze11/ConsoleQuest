@@ -2,7 +2,6 @@ local addonName, addon = ...
 
 local colors, colorCodes = addon.JournalColors, addon.JournalColorCodes
 local questData = addon.QuestData
-local trackerData = QuestieLoader:ImportModule("TrackerData")
 local weeklyQuests = addon.foreverDungeonWeeklies or {}
 local questLog = C_QuestLog or {}
 local rewardDataAvailable = HaveQuestRewardData or HaveQuestData or questLog.HaveQuestData
@@ -156,6 +155,17 @@ end
 local function IsObjectiveTable(value)
     return not (issecretvalue and issecretvalue(value)) and type(value) == "table"
         and not (issecrettable and issecrettable(value))
+end
+
+-- Live membership decides whether to show player progress. The tracker's
+-- existing display rows are optional when native text is incomplete.
+local function DisplayQuest(id)
+    if not addon.IsQuestInLog(id) then return nil, false end
+    local quest = ReadAPIResult(addon.GetCachedTrackerQuest, id)
+    if IsObjectiveTable(quest) and not (issecretvalue and issecretvalue(quest.Id)) and quest.Id == id then
+        return quest, true
+    end
+    return nil, true
 end
 
 function addon.ReadLoadedObjectives(id, forTurnIn)
@@ -387,8 +397,7 @@ local function Objectives(id, quest, override, instructions)
 end
 
 function addon.GetChainTrackerObjectives(id, includeUnlogged, stepName)
-    local quest = ReadAPIResult(trackerData.GetQuest, id)
-    local accepted = IsObjectiveTable(quest) or addon.IsQuestInLog(id)
+    local quest, accepted = DisplayQuest(id)
     if not (accepted or includeUnlogged) then return end
 
     local objectives = ObjectiveLines(id, quest, ObjectiveText, accepted)
@@ -475,8 +484,11 @@ local function TrackerObjective(text, completed, objective, native, kind)
 end
 
 function addon.GetFieldQuestObjectives(id, quest)
-    if not IsObjectiveTable(quest) then quest = ReadAPIResult(trackerData.GetQuest, id) end
-    if not IsObjectiveTable(quest) and not addon.IsQuestInLog(id) then return end
+    if not IsObjectiveTable(quest) then
+        local accepted
+        quest, accepted = DisplayQuest(id)
+        if not accepted then return end
+    end
     -- Native progress can advance before Questie refreshes its cached objective rows.
     return ObjectiveLines(id, quest, TrackerObjective, true)
 end
@@ -656,7 +668,7 @@ local function LoadedMapObjectiveLines(rows)
 end
 
 function addon.GetMapQuestPreview(id, waypoint, loadedObjectives)
-    local quest = trackerData.GetQuest(id)
+    local quest, accepted = DisplayQuest(id)
     local map = waypoint and C_Map and ReadAPIResult(C_Map.GetMapInfo, waypoint.mapID)
     local weekly = weeklyQuests[id]
     local zoneName = (type(map) == "table" and map.name) or ZoneName(id, quest) or (weekly and "Booty Bay")
@@ -676,7 +688,7 @@ function addon.GetMapQuestPreview(id, waypoint, loadedObjectives)
     local objectives = LoadedMapObjectiveLines(loadedObjectives)
     if not objectives then
         local rows, textKey
-        objectives, rows, textKey = ObjectiveLines(id, quest, ObjectiveText)
+        objectives, rows, textKey = ObjectiveLines(id, quest, ObjectiveText, accepted)
         if rows and #objectives < #rows then
             objectives = RestoreMapObjectiveNames(id, objectives, rows, textKey) or objectives
         end
@@ -2291,7 +2303,7 @@ local function WatchQuestParty(self, id)
 end
 
 local function AddQuestDetailRows(self, id, addRow, addReputationBar)
-    local quest = trackerData.GetQuest and trackerData.GetQuest(id)
+    local quest, accepted = DisplayQuest(id)
     local dungeonRoute, chainRoot = self:GetQuestChain()
     local minimumLevel = addon.GetQuestMinimumLevel(id, dungeonRoute)
     local levelRequirement = minimumLevel and minimumLevel > 0 and ("Requires level " .. minimumLevel)
@@ -2313,7 +2325,7 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     local description, objectives = BlizzardQuestText(id)
     self.hasQuestText = description ~= nil
     if not self.hasQuestText then self.showQuestText = false end
-    WatchQuestParty(self, quest and not self.showQuestText and not self.followUpList and id)
+    WatchQuestParty(self, accepted and not self.showQuestText and not self.followUpList and id)
     if self.showQuestText then
         addRow("Quest text", "heading")
         addRow(description)

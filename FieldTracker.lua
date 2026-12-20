@@ -56,6 +56,13 @@ function addon.GetCachedTrackerZone(id)
     if label and label.source == questSnapshot[id] then return label.header end
 end
 
+-- A preview must never trigger a full log refresh. While an update is
+-- pending the last display rows can still fill gaps in a live objective.
+function addon.GetCachedTrackerQuest(id)
+    local rows = questSnapshot or questSources
+    return rows and rows[id]
+end
+
 function field:InvalidateChains()
     trackedChains = nil
 end
@@ -1171,7 +1178,7 @@ local function BuildQuests(sort)
         return firstQuest.id < secondQuest.id
     end
     table.sort(watched, CompareQuests)
-    return watched
+    return watched, labels
 end
 
 local function AddTrackerBranch(list, key, title, depth, count, combatSection)
@@ -1266,7 +1273,7 @@ local function AddChains(list, combatSection)
 end
 
 local function AddWatchedQuestRows(list, sort, combatSection)
-    local watched = BuildQuests(sort)
+    local watched, labels = BuildQuests(sort)
     if #watched == 0 then return end
     local section = AddTrackerBranch(list, "field:quests", "Quests", 0, #watched, combatSection)
     section.sortable, section.destination = true, "dungeon"
@@ -1281,7 +1288,7 @@ local function AddWatchedQuestRows(list, sort, combatSection)
         if not group or not group.isCollapsed then
             entry.depth = group and 2 or 1
             if not entry.isCollapsed and not entry.objectives then
-                entry.objectives = addon.GetFieldQuestObjectives(entry.id)
+                entry.objectives = addon.GetFieldQuestObjectives(entry.id, labels[entry.id].source)
             end
             list[#list + 1] = entry
         end
@@ -2166,6 +2173,11 @@ events:SetScript("OnEvent", function(_, event, name)
     if event == "BAG_UPDATE_DELAYED" then snapshotRevision = snapshotRevision + 1 end
     if event == "QUEST_ACCEPTED" or event == "QUEST_REMOVED" or event == "QUEST_TURNED_IN" then
         addon.ResetQuestTurnIn(name)
+        -- A repeat acceptance must not inherit the previous objective rows
+        -- while the next snapshot is pending. Only change our own copy.
+        if questSources and type(name) == "number" and not (issecretvalue and issecretvalue(name)) then
+            questSources[name] = nil
+        end
     elseif event == "PLAYER_ENTERING_WORLD" or event == "QUEST_LOG_UPDATE" then
         addon.RecoverQuestTurnIns()
     end

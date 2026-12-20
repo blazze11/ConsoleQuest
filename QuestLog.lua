@@ -306,8 +306,8 @@ end
 
 -- Bag changes can precede the tracker refresh in either direction.
 function addon.ResolveDeliveryState(id, quest, state)
-    if state == -1 or not quest or not IsReadableTable(quest.Objectives) then return state end
-    local first = quest.Objectives[1]
+    if state == -1 or (quest and not IsReadableTable(quest.Objectives)) then return state end
+    local first = quest and quest.Objectives[1]
     if IsReadableTable(first) and (IsSecret(first.NativeIndex) or first.NativeIndex) then return state end
     return addon.GetDeliveryState(id, nil, true) or state
 end
