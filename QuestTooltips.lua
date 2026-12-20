@@ -567,9 +567,9 @@ local function AddPanSummary(tooltip, entry, profile, detail, settings)
             local label = "Requires level " .. minimum
             if not detail or detail.status ~= label then AddColoredLine(tooltip, inset .. label, colors.muted) end
         end
+        if settings.panReputation ~= false then AddPanReputation(tooltip, addon.GetPanReputationText(id)) end
     end
     if entry.offer or entry.turnIn then
-        if settings.panReputation ~= false then AddPanReputation(tooltip, addon.GetPanReputationText(id)) end
         if UsePanOption(settings.panBreadcrumbs, profile.enableTooltipsBreadcrumbQuests) then
             AddPanLinks(tooltip, panIcons.breadcrumb .. "Breadcrumb Quests", addon.GetPanBreadcrumbs(id), profile, settings)
         end
