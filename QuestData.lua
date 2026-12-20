@@ -525,10 +525,10 @@ local filteredNPCs = {
     [13377]=true, [13446]=true, [13449]=true, [15799]=true, [21155]=true,
 }
 local seasonalNPCs = {
-    [13418]=true, [13420]=true, [13429]=true, [13430]=true, [13431]=true, [13432]=true, [13433]=true,
-    [13434]=true, [13435]=true, [13436]=true, [14480]=true, [14481]=true, [14844]=true, [14961]=true,
-    [14962]=true, [14963]=true, [14964]=true, [15124]=true, [15125]=true, [15353]=true, [15354]=true,
-    [15732]=true,
+    [13418]=141, [13420]=141, [13429]=141, [13430]=141, [13431]=141, [13432]=141, [13433]=141,
+    [13434]=141, [13435]=141, [13436]=141, [14480]=201, [14481]=201, [14844]=true, [14961]=141,
+    [14962]=141, [14963]=141, [14964]=141, [15124]=141, [15125]=141, [15353]=324, [15354]=324,
+    [15732]=141,
 }
 local filteredItems = {
     [765]=true, [774]=true, [783]=true, [785]=true, [929]=true, [1206]=true, [1210]=true,
@@ -590,10 +590,20 @@ end
 
 -- Each provider read makes a fresh copy. A mining quest can reference
 -- thousands of points. Share successful results within one tracker snapshot.
-local itemLocations, missingDrops, activeLocations
+local itemLocations, missingDrops, activeLocations, vendorItems
 function addon.ResetObjectiveLocationCache(progressOnly)
-    if not progressOnly then itemLocations, missingDrops = {}, {} end
+    if not progressOnly then itemLocations, missingDrops, vendorItems = {}, {}, nil end
     activeLocations = {}
+end
+
+function addon.RefreshVendorLocations()
+    if not vendorItems then return end
+    if itemLocations then
+        for id in pairs(vendorItems) do itemLocations[id], missingDrops[id] = nil, nil end
+    end
+    activeLocations, vendorItems = {}, nil
+    if addon.InvalidateZoneQuestText then addon.InvalidateZoneQuestText() end
+    if addon.FieldTracker and addon.FieldTracker.QueueRefresh then addon.FieldTracker:QueueRefresh() end
 end
 
 local function AddItemSource(list, itemId, kind, id)
@@ -603,8 +613,18 @@ local function AddItemSource(list, itemId, kind, id)
         if friendly == nil then return nil, true end
         if not friendly then return true end
     end
-    -- Questie applies holiday filters separately from the calendar.
-    if not object and seasonalNPCs[id] then return end
+    -- Only named holiday vendors follow the calendar. Other event NPCs
+    -- (including the rotating Darkmoon Faire) still require Questie.
+    local holiday = not object and seasonalNPCs[id]
+    local suppressed = not object and filteredNPCs[id]
+    if holiday then
+        if not vendor or type(holiday) ~= "number" or not addon.IsVendorHolidayActive then return end
+        vendorItems = vendorItems or {}
+        vendorItems[itemId] = true
+        local active = addon.IsVendorHolidayActive(holiday)
+        if Restricted(active) or type(active) ~= "boolean" then return end
+        suppressed = suppressed or not active
+    end
     local key = id
     if list[id] and object and list[id].TooltipKey == "m_" .. id then key = "o_" .. id end
     local previous = list[key]
@@ -623,7 +643,7 @@ local function AddItemSource(list, itemId, kind, id)
         previous.Spawns, previous.Hostile = combined, nil
         return true
     end
-    local source, retry = ReadSource(object and data.Object or data.Npc, id, itemId, not object and filteredNPCs[id])
+    local source, retry = ReadSource(object and data.Object or data.Npc, id, itemId, suppressed)
     if not source and not retry and kind == "npcDrops" then
         -- Questie omits nameless drops. Only omit a confirmed absent NPC,
         -- never an existing record whose name may still be loading.
@@ -688,7 +708,7 @@ end
 
 local function ReadItemLocations(id, native, row)
     local list, retry, omitted = BuildItemLocations(id, native)
-    if not omitted then return list, retry end
+    if not list or not (omitted or vendorItems and vendorItems[id]) then return list, retry end
     -- Retain the tracker's whole list, including any extra locations or
     -- suppressions. Other quests sharing this item may have no list yet.
     local tracked = row.spawnList

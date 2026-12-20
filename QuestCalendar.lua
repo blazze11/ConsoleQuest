@@ -42,6 +42,24 @@ local function ReadClock()
     return now, DateKey(now), Minute(now)
 end
 
+-- Vendor visibility follows the holiday itself, without individual quest
+-- date restrictions. An unreadable calendar is distinct from an empty day.
+local vendorHolidays = {[141] = true, [201] = true, [324] = true}
+local visible = {}
+function addon.IsVendorHolidayActive(eventID)
+    return visible[eventID]
+end
+
+local function SetVendorHolidays(current)
+    for id in pairs(vendorHolidays) do
+        if visible[id] ~= current[id] then
+            visible = current
+            if addon.RefreshVendorLocations then addon.RefreshVendorLocations() end
+            return
+        end
+    end
+end
+
 -- Read today's windows without changing the displayed month or any filters.
 -- Questie already requests the calendar at login. Its data may arrive later.
 local function ReadWindows(now)
@@ -54,26 +72,27 @@ local function ReadWindows(now)
         offset = (now.year - selected.year) * 12 + now.month - selected.month
     end
     local count = calendar.GetNumDayEvents(offset, now.monthDay)
-    if not count or (count == 0 and offset ~= 0) then return end
+    if type(count) ~= "number" or count < 0 or count % 1 ~= 0 or (count == 0 and offset ~= 0) then return end
     local windows = {}
     for i = 1, count do
         local event = calendar.GetDayEvent(offset, now.monthDay, i)
-        if not event then return end
+        if not event or (issecretvalue and (issecretvalue(event) or issecretvalue(event.calendarType))) then return end
         if not event.calendarType or event.calendarType == "HOLIDAY" then
             local id = event.eventID
+            if (issecretvalue and issecretvalue(id)) or type(id) ~= "number" then return end
             local group = byHoliday[aliases[id] or id]
             local start, finish = event.startTime, event.endTime
-            if group then
+            if group or vendorHolidays[id] then
                 if not (start and finish) then return end
                 windows[#windows + 1] = {
-                    id = id, group = group,
+                    id = id, group = group or {},
                     startDay = DateKey(start), first = Minute(start),
                     endDay = DateKey(finish), last = Minute(finish),
                 }
             end
         end
     end
-    return windows
+    return windows, calendar.GetMonthInfo ~= nil
 end
 
 local function Changed(first, second)
@@ -82,15 +101,20 @@ local function Changed(first, second)
     end
 end
 
-local windows, alarm = {}
+local windows, alarm, readDay = {}
 function addon.RefreshQuestCalendar()
-    if not (C_DateAndTime and C_DateAndTime.GetCurrentCalendarTime) then return end
+    local vendors = {}
     local ok, now, today, minute = pcall(ReadClock)
-    if not ok then return end
+    if not ok then return SetVendorHolidays(vendors) end
     -- Keep confirmed dates across incomplete reads, including at midnight.
     -- A successful empty read clears them. Expired windows never grant access.
-    local readable, result = pcall(ReadWindows, now)
-    if readable and result then windows = result end
+    local readable, result, knownMonth = pcall(ReadWindows, now)
+    if readable and result then windows, readDay = result, knownMonth and today or nil end
+    -- Only a validated day establishes absence. An unexpired window can
+    -- still establish presence after midnight while today's list loads.
+    if readDay == today then
+        for id in pairs(vendorHolidays) do vendors[id] = false end
+    end
     local nextActive, boundary = {}, 1440
     for _, window in ipairs(windows) do
         if window.startDay == today and minute < window.first then
@@ -98,11 +122,13 @@ function addon.RefreshQuestCalendar()
         elseif window.startDay <= today and (today < window.endDay
                 or today == window.endDay and minute < window.last) then
             if today == window.endDay then boundary = math.min(boundary, window.last) end
+            if vendorHolidays[window.id] then vendors[window.id] = true end
             for id, rule in pairs(window.group) do
                 if IncludeQuest(id, rule, window.id, now.month, today % 10000) then nextActive[id] = true end
             end
         end
     end
+    SetVendorHolidays(vendors)
 
     -- One wake-up at the next start, end or midnight. Never poll from pan/hover.
     if alarm then alarm:Cancel() end

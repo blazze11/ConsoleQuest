@@ -2,6 +2,10 @@ local _, addon = ...
 local data = addon.QuestData
 local byMap, builtRevision, builtReady, builtZones, retryAt
 
+function addon.InvalidateZoneQuestText()
+    byMap = nil
+end
+
 local function AddMap(maps, id)
     if not (issecretvalue and issecretvalue(id)) and type(id) == "number" and id > 0 then
         maps[id] = true
