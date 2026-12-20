@@ -213,6 +213,20 @@ function data.GetUiMapIdByAreaId(area)
     if data.IsZoneDataReady() then return maps[area] end
 end
 
+local function QuestMapId(api, id)
+    if not api then return end
+    local ok, map = pcall(api, id)
+    if ok and not (issecretvalue and issecretvalue(map)) and type(map) == "number"
+        and map > 0 and map % 1 == 0 then return map end
+end
+
+-- A waypoint can point to the next zone on the route. Prefer the actual
+-- quest map whenever the client has it, even while the database loads.
+function data.GetQuestUiMapID(id)
+    if (issecretvalue and issecretvalue(id)) or type(id) ~= "number" or id <= 0 or id % 1 ~= 0 then return end
+    return QuestMapId(GetQuestUiMapID, id) or QuestMapId(C_QuestLog and C_QuestLog.GetNextWaypoint, id)
+end
+
 local function AreaName(area)
     if not (C_Map and C_Map.GetAreaInfo) then return nil, true end
     local ok, name = pcall(C_Map.GetAreaInfo, area)

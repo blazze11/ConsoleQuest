@@ -6,7 +6,6 @@ local trackerData = QuestieLoader:ImportModule("TrackerData")
 local weeklyQuests = addon.foreverDungeonWeeklies or {}
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
 local questReputation = QuestieLoader:ImportModule("QuestieReputation")
-local compat = QuestieLoader:ImportModule("QuestieCompat")
 local questLog = C_QuestLog or {}
 local rewardDataAvailable = HaveQuestRewardData or HaveQuestData or questLog.HaveQuestData
 local coinText = GetCoinTextureString or (C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString)
@@ -85,7 +84,7 @@ local function ZoneName(id, quest)
     local zone = (quest and quest.zoneOrSort) or ReadAPIResult(questData.Quest, id, "zoneOrSort")
     local areaName = addon.GetQuestAreaName(zone)
     if areaName then return areaName end
-    local mapId = ReadAPIResult(compat.GetQuestUiMapID, id)
+    local mapId = ReadAPIResult(questData.GetQuestUiMapID, id)
     local map = mapId and C_Map and C_Map.GetMapInfo(mapId)
     if map then
         return map.name

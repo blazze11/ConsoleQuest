@@ -13,7 +13,6 @@ local questiePopup = QuestieLoader:ImportModule("QuestiePopup")
 local trackerData = QuestieLoader:ImportModule("TrackerData")
 local questData = addon.QuestData
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
-local compat = QuestieLoader:ImportModule("QuestieCompat")
 local mapEligibility = QuestieLoader:ImportModule("TrackerMapEligibility")
 local distanceUtils = QuestieLoader:ImportModule("DistanceUtils")
 local questieAPI = Questie.API
@@ -1228,8 +1227,7 @@ local function QuestMapDestination(id)
         local startMap, spawn = addon.GetDungeonQuestStarter(id)
         if startMap then return startMap, nil, spawn end
     end
-    local mapId = compat.GetQuestUiMapID and compat.GetQuestUiMapID(id)
-    if type(mapId) == "number" and mapId > 0 then return mapId end
+    return questData.GetQuestUiMapID(id)
 end
 
 local function QuestMapLabel(id)
@@ -2132,14 +2130,29 @@ local function CenterOpenedMap(request)
     C_Timer.After(0, CenterWhenReady)
 end
 
+local function OpenQuestMap(mapId)
+    if C_Map and C_Map.OpenWorldMap then
+        local ok, opened = pcall(C_Map.OpenWorldMap, mapId)
+        return ok and not (issecretvalue and issecretvalue(opened)) and opened ~= false
+    end
+    local map = WorldMapFrame
+    if not (map and map.IsShown and map.Show and map.SetMapID) then return false end
+    local ok = pcall(function()
+        if not map:IsShown() then map:Show() end
+        map:SetMapID(mapId)
+    end)
+    return ok
+end
+
 local function OpenJournalMap(mapId, id, quest, spawn)
-    if not (mapId and compat.OpenWorldMap) then return end
+    if InCombatLockdown() or (issecretvalue and issecretvalue(mapId))
+        or type(mapId) ~= "number" or mapId <= 0 or mapId % 1 ~= 0 then return end
     if addon.CancelCenteredQuestPin then addon.CancelCenteredQuestPin() end
     local api = OpenMapAPI
     local request = api and api.IsStitched and api.WorldFromMap and api.ShowWorld
         and {api = api, id = id, mapId = mapId, spawn = spawn}
     mapCenterRequest = request
-    if not compat.OpenWorldMap(mapId) then
+    if not OpenQuestMap(mapId) then
         mapCenterRequest = nil
         return
     end
