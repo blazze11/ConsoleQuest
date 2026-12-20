@@ -2349,14 +2349,32 @@ local function AddWowheadAction(options, id)
     }
 end
 
-local function AddQuestieAction(options, builder, quest, label, icon, description, leaveTracker)
-    if not trackerMenu or not trackerMenu[builder] then return end
-    local first = #options + 1
-    trackerMenu[builder](options, quest)
+-- Questie owns persistent objective pin visibility and the map redraw.
+-- Only this action still needs its menu builder.
+local function AddQuestPinAction(options, quest)
+    if not (trackerMenu and trackerMenu.addShowHideQuestsOption) then return end
+    local hidden, first = quest.HideIcons, #options + 1
+    trackerMenu.addShowHideQuestsOption(options, quest)
     for i = first, #options do
         local option = options[i]
-        option.text, option.icon, option.description, option.leaveTracker = label, icon, description, leaveTracker
+        option.text = hidden and "Show Questie Objective Pins" or "Hide Questie Objective Pins"
+        option.icon = hidden and "focus" or "conceal"
+        option.description = hidden and "Allow Questie to show this quest's objective pins again."
+            or "Hides this quest's objective pins on the map and minimap. Turn-in pins stay visible."
     end
+end
+
+-- Some delivery quests have a finisher before WoW confirms the turn-in.
+-- Revalidate the exact record the player selected before opening its map.
+local function ShowFallbackTurnIn(id, expected)
+    if InCombatLockdown() or not addon.IsQuestInLog(id) then return end
+    local snapshot = addon.GetTrackerQuestSnapshot(false, true)
+    local actions = snapshot and addon.GetQuestMapActions(id, snapshot[id])
+    if not actions or not actions.canShowFinisher or actions.quest ~= expected then return end
+    local point, area = questData.GetNearestEndpoint(expected.Finisher)
+    local map = point and area and questData.GetUiMapIdByAreaId(area)
+    if not map or map <= 0 or not OpenQuestMap(map) then return end
+    if trackerUtils.FlashFinisher then trackerUtils:FlashFinisher(expected) end
 end
 
 local function AddQuestLinkActions(options, quest)
@@ -2682,7 +2700,12 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
             func = function() ShowTrackerQuestOnMap(entry) end,
         }
     elseif mappedQuest and capabilities and capabilities.canShowFinisher then
-        AddQuestieAction(options, "addShowFinisherOnMapOption", capabilities.quest, "Show Turn-in on Map", "turnIn", nil, true)
+        options[#options + 1] = {
+            text = "Show Turn-in on Map",
+            icon = "turnIn",
+            leaveTracker = true,
+            func = function() ShowFallbackTurnIn(id, capabilities.quest) end,
+        }
     end
     if addon.GetQuestWaypoint() then
         options[#options + 1] = {
@@ -2742,11 +2765,7 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
     end
     local original = capabilities and capabilities.quest
     if original and (capabilities.canFocusQuest or original.HideIcons) then
-        local hidden = original.HideIcons
-        AddQuestieAction(options, "addShowHideQuestsOption", original,
-            hidden and "Show Questie Objective Pins" or "Hide Questie Objective Pins", hidden and "focus" or "conceal",
-            hidden and "Allow Questie to show this quest's objective pins again."
-                or "Hides this quest's objective pins on the map and minimap. Turn-in pins stay visible.")
+        AddQuestPinAction(options, original)
     end
     if accepted then AddQuestLinkActions(options, quest or {Id = id}) end
     if accepted or fromDetails or fromMap or entry.step then AddWowheadAction(options, id) end
