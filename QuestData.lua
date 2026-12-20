@@ -143,14 +143,14 @@ local firstKeys = {object = "objectObjectiveFirst", item = "itemObjectiveFirst",
 
 local function ReadObjectiveTargets(id, directOnly)
     local groups = data.Quest(id, "objectives")
-    -- In location lookups, false means there are no direct NPCs or objects.
+    -- In location lookups, false means there are no NPC, object or item targets.
     -- Reserve nil for incomplete reads so the zone summary can retry.
     if issecretvalue and issecretvalue(groups) then return end
     if directOnly and groups == nil then return false end
     if not ReadableTable(groups) then return end
     if directOnly then
-        if issecretvalue and (issecretvalue(groups[1]) or issecretvalue(groups[2])) then return end
-        if groups[1] == nil and groups[2] == nil then return false end
+        if issecretvalue and (issecretvalue(groups[1]) or issecretvalue(groups[2]) or issecretvalue(groups[3])) then return end
+        if groups[1] == nil and groups[2] == nil and groups[3] == nil then return false end
     end
     local targets = {}
     local function Add(kind, target, text, key)
@@ -516,8 +516,104 @@ end
 -- by Questie's Forever NPC filters in 12.21.0. Leave visibility to Questie.
 local filteredNPCs = {[13320] = true, [13154] = true}
 
+-- Forever snapshot of QuestieItemBlacklist (Questie 12.21.0 contributors,
+-- GPLv3). Refresh offline with dev/refresh_forever_item_filters.lua.
+local filteredItems = {
+    [765]=true, [774]=true, [783]=true, [785]=true, [929]=true, [1206]=true, [1210]=true,
+    [1529]=true, [1705]=true, [2318]=true, [2319]=true, [2447]=true, [2449]=true, [2450]=true,
+    [2452]=true, [2453]=true, [2455]=true, [2589]=true, [2592]=true, [2725]=true, [2728]=true,
+    [2730]=true, [2732]=true, [2734]=true, [2735]=true, [2738]=true, [2740]=true, [2742]=true,
+    [2744]=true, [2745]=true, [2748]=true, [2749]=true, [2750]=true, [2751]=true, [2842]=true,
+    [2934]=true, [2997]=true, [3355]=true, [3356]=true, [3357]=true, [3358]=true, [3369]=true,
+    [3818]=true, [3819]=true, [3820]=true, [3821]=true, [3864]=true, [3927]=true, [4232]=true,
+    [4234]=true, [4235]=true, [4265]=true, [4304]=true, [4306]=true, [4338]=true, [4625]=true,
+    [7079]=true, [7909]=true, [7910]=true, [8153]=true, [8169]=true, [8170]=true, [8171]=true,
+    [8244]=true, [8831]=true, [8836]=true, [8838]=true, [8839]=true, [8845]=true, [8846]=true,
+    [8932]=true, [8956]=true, [9061]=true, [10561]=true, [10593]=true, [11178]=true, [12207]=true,
+    [12361]=true, [12363]=true, [12364]=true, [12799]=true, [12800]=true, [12811]=true, [13422]=true,
+    [13444]=true, [13446]=true, [13461]=true, [13463]=true, [13464]=true, [13465]=true, [13466]=true,
+    [13467]=true, [13468]=true, [13757]=true, [14047]=true, [14048]=true, [14227]=true, [14344]=true,
+    [14530]=true, [15417]=true, [15419]=true, [15422]=true, [15423]=true, [15564]=true, [15992]=true,
+    [16645]=true, [16646]=true, [16647]=true, [16648]=true, [16649]=true, [16650]=true, [16651]=true,
+    [16652]=true, [16653]=true, [16654]=true, [16655]=true, [16656]=true, [16671]=true, [16673]=true,
+    [16680]=true, [16681]=true, [16683]=true, [16685]=true, [16696]=true, [16697]=true, [16702]=true,
+    [16703]=true, [16705]=true, [16710]=true, [16713]=true, [16714]=true, [16716]=true, [16722]=true,
+    [16723]=true, [16735]=true, [16736]=true, [17012]=true, [17057]=true, [17058]=true, [18335]=true,
+    [19440]=true, [19698]=true, [19699]=true, [19700]=true, [19701]=true, [19702]=true, [19703]=true,
+    [19704]=true, [19705]=true, [19706]=true, [19707]=true, [19708]=true, [19709]=true, [19710]=true,
+    [19711]=true, [19712]=true, [19713]=true, [19714]=true, [19715]=true, [19767]=true, [19768]=true,
+    [20452]=true, [20520]=true, [20858]=true, [20859]=true, [20860]=true, [20861]=true, [20862]=true,
+    [20863]=true, [20864]=true, [20865]=true, [20866]=true, [20867]=true, [20868]=true, [20869]=true,
+    [20870]=true, [20871]=true, [20872]=true, [20873]=true, [20874]=true, [20875]=true, [20876]=true,
+    [20877]=true, [20878]=true, [20879]=true, [20889]=true, [21887]=true, [22445]=true, [22525]=true,
+    [22526]=true, [22527]=true, [22528]=true, [22529]=true, [22572]=true, [22573]=true, [22574]=true,
+    [22575]=true, [22576]=true, [22577]=true, [22578]=true, [22786]=true, [22790]=true, [22829]=true,
+    [22832]=true, [23445]=true, [23793]=true, [24368]=true, [24401]=true, [26042]=true, [26043]=true,
+    [29425]=true, [29426]=true, [29460]=true, [29739]=true, [29740]=true, [30809]=true, [30810]=true,
+    [33470]=true, [42780]=true, [43013]=true, [231313]=true,
+}
+
+local function ReadSource(reader, id, itemId)
+    local name, spawns = reader(id, "name"), reader(id, "spawns")
+    if issecretvalue and (issecretvalue(name) or issecretvalue(spawns)) then return nil, true end
+    -- Named loot sources can have no coordinates. Keep their siblings.
+    if itemId and spawns == nil then spawns = {} end
+    if name == nil or spawns == nil then return end
+    if not HasText(name) or not ReadableTable(spawns) then return nil, true end
+    if not itemId and not next(spawns) then return end
+    for area, points in pairs(spawns) do
+        if not PositiveInteger(area) or not ReadableTable(points) or not next(points) then return nil, true end
+        for _, point in pairs(points) do
+            if not ReadableTable(point) or not Coordinate(point[1]) or not Coordinate(point[2]) then return nil, true end
+        end
+    end
+    return {Id = id, Name = name, Spawns = spawns, ItemId = itemId}
+end
+
+-- Each provider read makes a fresh copy. A mining quest can reference
+-- thousands of points. Share successful results within one tracker snapshot.
+local itemLocations
+function addon.ResetObjectiveLocationCache()
+    itemLocations = {}
+end
+
+local function ReadItemLocations(id)
+    if filteredItems[id] then return end
+    if itemLocations and itemLocations[id] then return itemLocations[id] end
+    local objects = data.Item(id, "objectDrops")
+    if issecretvalue and issecretvalue(objects) then return nil, true end
+    if objects == nil then return end
+    if not ReadableTable(objects) then return nil, true end
+    if not next(objects) then return end
+    -- NPC drops and vendors depend on additional filters. Never return
+    -- just the object subset of a mixed list.
+    for _, key in ipairs({"npcDrops", "vendors"}) do
+        local sources = data.Item(id, key)
+        if issecretvalue and issecretvalue(sources) then return nil, true end
+        if sources ~= nil then
+            if not ReadableTable(sources) then return nil, true end
+            if next(sources) then return end
+        end
+    end
+    local list, count = {}, 0
+    -- Questie inserts by object ID in source order. The same key layout
+    -- preserves which name wins when two sources are equally close.
+    for index, objectId in pairs(objects) do
+        count = count + 1
+        if not PositiveInteger(index) or index ~= count or not PositiveInteger(objectId) or list[objectId] then
+            return nil, true
+        end
+        local source = ReadSource(data.Object, objectId, id)
+        if not source then return nil, true end
+        list[objectId] = source
+    end
+    if itemLocations then itemLocations[id] = list end
+    return list
+end
+
 local function ReadTargetLocation(target, list)
     local id, reader = target.Id, data.Object
+    if target.Type == "item" then return ReadItemLocations(id) end
     if target.Type == "monster" then
         if filteredNPCs[id] then return end
         reader = data.Npc
@@ -533,23 +629,14 @@ local function ReadTargetLocation(target, list)
             end
         end
     end
-    local name, spawns = reader(id, "name"), reader(id, "spawns")
-    if issecretvalue and (issecretvalue(name) or issecretvalue(spawns)) then return nil, true end
-    if name == nil or spawns == nil then return end
-    if not HasText(name) or not ReadableTable(spawns) then return nil, true end
-    if not next(spawns) then return end
-    for area, points in pairs(spawns) do
-        if not PositiveInteger(area) or not ReadableTable(points) or not next(points) then return nil, true end
-        for _, point in pairs(points) do
-            if not ReadableTable(point) or not Coordinate(point[1]) or not Coordinate(point[2]) then return nil, true end
-        end
-    end
-    return {{Name = name, Spawns = spawns}}
+    local source, retry = ReadSource(reader, id)
+    if source then return {source} end
+    return nil, retry
 end
 
 -- TrackerData sets Id only on matched rows. Its display index can differ
 -- from the native slot and the live type can differ from the database type.
--- Keep Questie's lists for filtered NPCs, item sources and special targets.
+-- Keep Questie's lists for filtered NPCs, mixed sources and special targets.
 function data.GetObjectiveLocations(id, objectives)
     if not PositiveInteger(id) or not ReadableTable(objectives) or not next(objectives) or not data.IsReady() then return end
     local ok, targets = pcall(ReadObjectiveTargets, id, true)
@@ -561,7 +648,8 @@ function data.GetObjectiveLocations(id, objectives)
             and PositiveInteger(row.NativeIndex) and PositiveInteger(row.Id)
             and PositiveInteger(row.questId) and row.questId == id and not row.isSpecial then
             local target = targets[row.NativeIndex]
-            if target and (target.Type == "object" or target.Type == "monster") and target.Id == row.Id then
+            if target and target.Id == row.Id
+                and (target.Type == "object" or target.Type == "monster" or target.Type == "item") then
                 local loaded, list, partial = pcall(ReadTargetLocation, target, row.spawnList)
                 if loaded then lists[index] = list end
                 if not loaded or partial then retry = true end

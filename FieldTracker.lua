@@ -45,6 +45,7 @@ function addon.GetTrackerQuestSnapshot(withLabels, requireFresh)
         questSnapshot = snapshotCurrent and snapshot or questSources or {}
         questLabels = nil
         snapshotRevision = snapshotRevision + 1
+        if addon.ResetObjectiveLocationCache then addon.ResetObjectiveLocationCache() end
     end
     if withLabels and (not questLabels or SourcesChanged()) then
         questSources = {}
