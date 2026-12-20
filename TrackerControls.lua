@@ -1219,11 +1219,17 @@ local function QuestMapDestination(id)
     if not id then return end
     local turnInMap, turnInQuest, turnInSpawn = QuestTurnInDestination(id)
     if turnInMap then return turnInMap, turnInQuest, turnInSpawn, true end
-    local quest, capabilities = addon.GetQuestActionContext(id)
+    local quest, capabilities, accepted = addon.GetQuestActionContext(id)
     if capabilities and capabilities.canNavigateQuest then
         local spawn, areaId = questData.GetNearestQuestLocation(quest)
         local mapId = spawn and areaId and questData.GetUiMapIdByAreaId(areaId)
         if mapId and mapId > 0 then return mapId, capabilities.quest, spawn end
+    elseif accepted then
+        local spawn, areaId = questData.GetNearestLogObjective(id, quest)
+        local mapId = spawn and areaId and questData.GetUiMapIdByAreaId(areaId)
+        -- Highlighting only needs the ID. A native location grants no
+        -- Questie focus or pin-toggle permissions.
+        if mapId and mapId > 0 then return mapId, capabilities and capabilities.quest or {Id = id}, spawn end
     end
 
     if addon.GetDungeonQuestStarter then

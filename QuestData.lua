@@ -953,16 +953,19 @@ end
 
 -- Linked extras follow Questie's original objective counters. Unlike the
 -- display rows, an unfinished 1/1 action is still outstanding on Forever.
-local function LinkedCompletion(rows, slot)
+local function LinkedCompletion(rows, slot, useFinished)
     for _, row in ipairs(rows) do
         if row.NativeIndex == slot then
-            if row.Needed == 0 then return row.Completed end
+            if useFinished or row.Needed == 0 then return row.Completed end
             return row.Collected == row.Needed and (row.Needed ~= 1 or row.Completed)
         end
     end
+    -- X requires a visible, unfinished slot for a linked marker. A blank
+    -- slot says nothing about whether that marker is still relevant.
+    if useFinished and slot ~= 0 then return true end
 end
 
-local function ReadNativeSpecial(id, match, tracked)
+local function ReadNativeSpecial(id, match, tracked, useFinished)
     local required = data.Quest(id, "requiredSourceItems")
     if issecretvalue and issecretvalue(required) then return nil, nil, true end
     if required ~= nil and not ReadableTable(required) then return nil, nil, true end
@@ -1008,7 +1011,7 @@ local function ReadNativeSpecial(id, match, tracked)
             local first = refs and refs[1]
             if first and issecretvalue and (issecretvalue(first[1]) or issecretvalue(first[2])) then return nil, nil, true end
             rows[index] = {Id = first and first[2], Type = first and first[1],
-                RealObjectiveIndex = slot, Completed = LinkedCompletion(match.rows, slot)}
+                RealObjectiveIndex = slot, Completed = LinkedCompletion(match.rows, slot, useFinished)}
         end
     end
     if tracked then
@@ -1074,13 +1077,14 @@ function data.GetActiveSpecialLocations(id, quest, match)
     return tracked, lists, retry or partial, false
 end
 
-local function ScanObjectives(search, objectives, locations)
+local function ScanObjectives(search, objectives, locations, useFinished)
     if not ReadableTable(objectives) then return end
     for index, objective in pairs(objectives) do
         local list = locations and locations[index] or (ReadableTable(objective) and objective.spawnList)
         if ReadableTable(list)
             and not (issecretvalue and (issecretvalue(objective.Needed) or issecretvalue(objective.Collected)))
-            and (not objective.Needed or objective.Needed ~= objective.Collected) then
+            and ((useFinished and not objective.Completed)
+                or (not useFinished and (not objective.Needed or objective.Needed ~= objective.Collected))) then
             for _, target in pairs(list) do
                 if ReadableTable(target) then
                     local previous = search.distance
@@ -1093,6 +1097,29 @@ local function ScanObjectives(search, objectives, locations)
             end
         end
     end
+end
+
+-- X can use a verified live slot while Questie's map record is absent.
+-- Do not pick a target from the display cache or fall back to unmatched
+-- tracker spawns. The finished flag also covers unfinished 1/1 actions.
+function data.GetNearestLogObjective(id, quest)
+    if not PositiveInteger(id) or not data.IsReady() or not data.IsZoneDataReady()
+        or not addon.IsActiveQuestForMap(id, quest) then return end
+    local ok, match = pcall(ReadNativeLocations, id, quest and quest.Objectives)
+    if not ok or not match then return end
+    local active
+    for _, row in ipairs(match.rows) do
+        if not row.Completed then active = true break end
+    end
+    if not active then return end
+    local search = NewSearch()
+    ScanObjectives(search, match.rows, match.lists, true)
+    local tracked = quest and quest.SpecialObjectives
+    if not (issecretvalue and issecretvalue(tracked)) and (tracked == nil or (ReadableTable(tracked) and next(tracked))) then
+        local loaded, extra, special = pcall(ReadNativeSpecial, id, match, tracked, true)
+        if loaded then ScanObjectives(search, extra, special, true) end
+    end
+    return search.point, search.area
 end
 
 function data.GetNearestQuestLocation(quest, origin)

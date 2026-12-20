@@ -98,14 +98,19 @@ local function ReadTitle(value)
     if not IsSecret(value) and type(value) == "string" and value ~= "" then return value end
 end
 
-local function LiveQuestTitle(id)
+local function LiveQuestEntry(id)
     if not (log.GetLogIndexForQuestID and log.GetInfo) then return end
     local index = log.GetLogIndexForQuestID(id)
     if IsSecret(index) or type(index) ~= "number" or index <= 0 then return end
     local row = log.GetInfo(index)
     -- The log may have shifted between finding the index and reading it.
     if IsReadableTable(row) and not IsSecret(row.isHeader) and not row.isHeader
-        and not IsSecret(row.questID) and row.questID == id then return ReadTitle(row.title), row.level end
+        and not IsSecret(row.questID) and row.questID == id then return row end
+end
+
+local function LiveQuestTitle(id)
+    local row = LiveQuestEntry(id)
+    if row then return ReadTitle(row.title), row.level end
 end
 
 function addon.GetLiveQuestTitle(id)
@@ -489,6 +494,23 @@ function addon.GetAcceptedQuestState(id, source)
     local ok, state, _, verified = pcall(ReadQuestState, id, source)
     if not ok then return 0, false end
     return state, verified
+end
+
+-- Only the map can use a native target without Questie's matching record.
+-- Recheck the index because a log rebuild can move another quest into it.
+function addon.IsActiveQuestForMap(id, quest)
+    if not log.IsFailed or not (log.IsComplete or log.ReadyForTurnIn) then return false end
+    if quest then
+        local original = quest.enrichment
+        if IsSecret(original) or (original ~= nil and (not IsReadableTable(original)
+            or IsSecret(original.Id) or original.Id ~= id)) then return false end
+    end
+    if log.GetLogIndexForQuestID and log.GetInfo then
+        local ok, row = pcall(LiveQuestEntry, id)
+        if not ok or not row then return false end
+    end
+    local state, verified = addon.GetAcceptedQuestState(id, quest)
+    return verified and state == 0
 end
 
 -- The chain list and map must agree even if the tracker hasn't refreshed.
