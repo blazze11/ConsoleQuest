@@ -1253,7 +1253,8 @@ local function SetChainRow(entry, chain)
     entry.heading, entry.chain = false, chain
     local saved = chain.saved
     -- Older records only carried the journal's expansion choice.
-    entry.isCollapsed = saved.trackerCollapsed == true or (saved.trackerCollapsed == nil and saved.collapsed == true)
+    if saved.trackerCollapsed == nil then saved.trackerCollapsed = saved.collapsed == true end
+    entry.isCollapsed = saved.trackerCollapsed == true
     local group = chain.group
     if not group then
         if not entry.isCollapsed then entry.body = chain.status end
