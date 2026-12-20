@@ -888,6 +888,9 @@ local function StartMapPan(useStartMode)
     SetPanControlsEnabled(true)
     panShortcut:Hide()
     panInput:Show()
+    -- The pointer may already be over a pin when X or R3 starts panning.
+    if addon.HideMapTooltip then addon.HideMapTooltip(true) end
+    QuestieIcons.HidePadTooltip()
     UpdatePanButton()
     if mode == "player" then
         CenterPanOnPlayer(view)
@@ -1267,7 +1270,12 @@ local function GetTooltipQuests(tooltip, owner)
     if id then return {id} end
 end
 
-local function HookMapTooltip(tooltip)
+local function IsPanTooltipOwner(owner, node)
+    return owner and (IsWithin(owner, node) or owner == node:GetParent())
+end
+
+if GameTooltip then
+    local tooltip = GameTooltip
     local mapOwner, processed, refreshing
     tooltip:HookScript("OnTooltipCleared", function() mapOwner, processed = nil, nil end)
     local function IsMapOwner(owner)
@@ -1277,15 +1285,26 @@ local function HookMapTooltip(tooltip)
         local ok, within = pcall(IsWithin, owner, map)
         return ok and within
     end
+    local function IsAutomaticPin(owner)
+        -- LT on a non-quest marker delegates to that provider's normal OnEnter.
+        if panHover and not panHover.tooltip and IsPanTooltipOwner(owner, panHover.node) then return false end
+        return (tooltip.ShownAsMapIcon and tooltip._owner == owner)
+            or GetMapPinNode(owner, map.ScrollContainer, map.GetCanvas and map:GetCanvas())
+            or GetOpenMapQuestPinKind(owner) or (padPan and QuestieIcons.IsMapIcon(owner))
+    end
     -- X can place a pin under the cursor while pan mode owns input. Its
     -- normal tooltip then has no matching cursor leave on map close. A
     -- released icon may already have been detached from the map.
-    function addon.HideMapTooltip()
+    function addon.HideMapTooltip(pinsOnly)
         if tooltip:IsForbidden() or not tooltip:IsShown() then return end
         local owner = tooltip:GetOwner()
         if issecretvalue and issecretvalue(owner) then return end
         if not owner and tooltip.ShownAsMapIcon and tooltip._owner == mapOwner then owner = mapOwner end
         if not IsMapOwner(owner) then return end
+        if pinsOnly then
+            local ok, pin = pcall(IsAutomaticPin, owner)
+            if not ok or not pin then return end
+        end
         -- A native pin can take over before Questie's OnLeave runs. Keep
         -- Shift from redrawing that previous map icon on the shared tooltip.
         if tooltip.ShownAsMapIcon and (tooltip._owner == owner or IsMapOwner(tooltip._owner)) then
@@ -1293,13 +1312,16 @@ local function HookMapTooltip(tooltip)
         end
         mapOwner, processed = nil, nil
         tooltip:Hide()
+        return true
     end
     hooksecurefunc(tooltip, "Show", function(self)
         if refreshing or not map:IsShown() or self:IsForbidden() or not self:IsShown() then return end
         local owner = self:GetOwner()
         if not IsMapOwner(owner) then return end
         if mapOwner ~= owner then mapOwner, processed = owner, nil end
-        if processed or InCombatLockdown() or not addon.IsQuestieReady() then return end
+        if GameMenuFrame and GameMenuFrame:IsShown() then return addon.HideMapTooltip() end
+        if addon.IsMapPanning() and addon.HideMapTooltip(true) then return end
+        if not cursorAPI or processed or InCombatLockdown() or not addon.IsQuestieReady() then return end
         processed = true
         local dungeons = GetPinDungeons(owner)
         local added
@@ -1318,7 +1340,36 @@ local function HookMapTooltip(tooltip)
     end)
 end
 
-if cursorAPI and GameTooltip then HookMapTooltip(GameTooltip) end
+-- Native gamepad hover can also use a separate tooltip. Questie creates
+-- it on first hover, so discover it during the existing map update.
+function QuestieIcons.IsPadTooltipOwner(tooltip, owner)
+    if IsWithin(owner, map) then return true end
+    -- Unloading can detach the icon before the map closes, then clear both
+    -- miniMapIcon and data. Only trust the original icon on this tooltip.
+    if not tooltip.ShownAsMapIcon or tooltip._owner ~= owner then return false end
+    return owner.miniMapIcon == false or (owner.miniMapIcon == nil and not owner.data
+        and not owner:IsShown() and IsMapValue(tooltip._showData, "table"))
+end
+
+function QuestieIcons.HidePadTooltip()
+    local tooltip = QuestieGamepadMapTooltip
+    if not IsMapValue(tooltip, "table") or not tooltip.HookScript or tooltip:IsForbidden() then return end
+    if QuestieIcons.padTooltip ~= tooltip then
+        QuestieIcons.padTooltip = tooltip
+        tooltip:HookScript("OnShow", function()
+            if panInput:IsShown() or not map:IsShown() or (GameMenuFrame and GameMenuFrame:IsShown()) then
+                QuestieIcons.HidePadTooltip()
+            end
+        end)
+    end
+    if not tooltip:IsShown() then return end
+    local owner = tooltip:GetOwner()
+    if issecretvalue and issecretvalue(owner) then return end
+    if not owner and tooltip.ShownAsMapIcon then owner = tooltip._owner end
+    if not IsMapValue(owner, "table") or (owner.IsForbidden and owner:IsForbidden()) then return end
+    local ok, owned = pcall(QuestieIcons.IsPadTooltipOwner, tooltip, owner)
+    if ok and owned then tooltip:Hide() end
+end
 
 function QuestieIcons.ScanOtherMapLayers(scroll, canvas, pinRoot, art)
     -- ConsolePort recursively collects and sorts hit rectangles for every descendant.
@@ -1565,10 +1616,6 @@ end
 panQuestieTooltip = CreatePanTooltip("MapPanTooltip")
 panLogTooltip = CreatePanTooltip("MapPanQuestLogTooltip")
 
-local function IsPanTooltipOwner(owner, node)
-    return owner and (IsWithin(owner, node) or owner == node:GetParent())
-end
-
 local function AnchorPanTooltip(node)
     -- Some map tooltips use the physical mouse as their anchor. Keep the owner
     -- so the provider can still update it, but place the tooltip by the icon.
@@ -1696,6 +1743,7 @@ local function SetPanHover(node, mode)
         UpdatePanPins(hover, GetTime())
         addon.ShowPanQuestTooltip(hover)
     elseif cursor and cursor.OnEnterNode then
+        panHover = hover
         cursor:OnEnterNode(node)
         AnchorPanTooltip(node)
     else
@@ -2352,6 +2400,11 @@ end
 
 local hintElapsed = 0
 map:HookScript("OnUpdate", function(_, elapsed)
+    -- Native hover can start with the journal or menu covering the map.
+    if QuestieGamepadMapTooltip ~= QuestieIcons.padTooltip
+        and (panInput:IsShown() or (GameMenuFrame and GameMenuFrame:IsShown())) then
+        QuestieIcons.HidePadTooltip()
+    end
     if InCombatLockdown() then
         panButtonDown, panEnteredOnPress = nil, nil
         return
@@ -2377,16 +2430,23 @@ map:HookScript("OnUpdate", function(_, elapsed)
 end)
 map:HookScript("OnShow", UpdateHint)
 local function CloseMapTooltip()
+    QuestieIcons.HidePadTooltip()
     if not addon.HideMapTooltip then return end
     addon.HideMapTooltip()
     -- Cursor restoration can show a tooltip later in the same frame.
     C_Timer.After(0, function()
-        if not map:IsShown() or (GameMenuFrame and GameMenuFrame:IsShown()) then addon.HideMapTooltip() end
+        if not map:IsShown() or (GameMenuFrame and GameMenuFrame:IsShown()) then
+            QuestieIcons.HidePadTooltip()
+            addon.HideMapTooltip()
+        end
     end)
 end
 if GameMenuFrame then
     GameMenuFrame:HookScript("OnShow", function()
-        if map:IsShown() then CloseMapTooltip() end
+        if map:IsShown() then
+            if panHover and panHover.tooltip then SetPanHover(nil) end
+            CloseMapTooltip()
+        end
     end)
 end
 if InputDeviceIconSetManager and InputDeviceIconSetManager.RegisterActiveInputDeviceIconSetUpdatedCallback then
