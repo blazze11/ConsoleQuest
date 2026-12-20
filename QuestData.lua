@@ -82,6 +82,12 @@ local function ReadableTable(value)
         and not (issecrettable and issecrettable(value))
 end
 
+function data.GetProfessionKeys()
+    if not data.IsReady() or not ReadableTable(db.Enum) then return end
+    local professions, specs = db.Enum.professionKeys, db.Enum.specializationKeys
+    if ReadableTable(professions) and ReadableTable(specs) then return professions, specs end
+end
+
 -- The public groups may be absent, but the rows inside each group are
 -- ordered. Skipping an unreadable or missing row would shift later names.
 local function ObjectiveList(rows)

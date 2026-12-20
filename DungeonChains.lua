@@ -1,7 +1,6 @@
 local _, addon = ...
 local questData = addon.QuestData
 local distanceUtils = QuestieLoader:ImportModule("DistanceUtils")
-local professions = QuestieLoader:ImportModule("QuestieProfessions")
 local questInfo = addon.foreverQuestInfo or {}
 local unavailableStatus = "Currently unavailable"
 
@@ -474,50 +473,92 @@ end
 
 -- Read skills only for steps with a profession requirement. Never expand
 -- the player's skill headers or treat a collapsed list as proof of absence.
-local skills
+local skills, collapsed
 local skillAPI = C_SkillInfo and C_SkillInfo.GetNumSkillLines and C_SkillInfo.GetSkillLineInfo and C_SkillInfo
 if skillAPI then
     local events = addon.CreateFrame("Frame", "QuestSkillEvents")
     events:RegisterEvent("SKILL_LINES_CHANGED")
-    events:SetScript("OnEvent", function() skills = nil end)
+    events:SetScript("OnEvent", function() skills, collapsed = nil, nil end)
 end
 
 local function ReadSkills()
     local count = skillAPI.GetNumSkillLines()
     if IsSecret(count) or type(count) ~= "number" or count <= 0 then return end
-    local ranks = {}
+    local ranks, partial = {}, false
     for i = 1, count do
         local line = skillAPI.GetSkillLineInfo(i)
-        if not IsReadableTable(line) or IsSecret(line.isHeader) or IsSecret(line.isCollapsed)
-            or line.isCollapsed then return end
-        if not line.isHeader then
+        if not IsReadableTable(line) or IsSecret(line.isHeader) or IsSecret(line.isCollapsed) then return end
+        if line.isHeader then
+            if line.isCollapsed then partial = true end
+        else
+            if line.isCollapsed then return end
             if IsSecret(line.skillID) or type(line.skillID) ~= "number" or line.skillID <= 0
                 or IsSecret(line.rank) or type(line.rank) ~= "number" or line.rank < 0 then return end
             ranks[line.skillID] = line.rank
         end
     end
-    if next(ranks) then return ranks end
+    if partial or next(ranks) then return ranks, partial end
+end
+
+-- A zero-rank placeholder is untrained. Keep nil for an unknown result so
+-- that unreadable skills don't hide possible follow-ups.
+local function SkillRank(id)
+    if not skills and skillAPI then
+        local ok, ranks, partial = pcall(ReadSkills)
+        if ok then skills, collapsed = ranks, partial end
+    end
+    if skills and (skills[id] or not collapsed) then
+        local rank = skills[id]
+        return rank and rank > 0 and rank or false
+    end
+    -- A collapsed header hides rows from the list. Look up the base rank
+    -- directly. A blank result during an incomplete scan is inconclusive.
+    local byID = C_SkillInfo and C_SkillInfo.GetSkillLineInfoByID
+    if not byID then return end
+    local ok, line = pcall(byID, id)
+    if not ok or IsSecret(line) then return end
+    if line == nil and (collapsed or not skillAPI) then return false end
+    if not IsReadableTable(line) or IsSecret(line.isHeader) or line.isHeader
+        or IsSecret(line.skillID) or line.skillID ~= id
+        or IsSecret(line.rank) or type(line.rank) ~= "number" or line.rank < 0 then return end
+    if line.rank == 0 then return false end
+    return line.rank
 end
 
 local function HasSkill(skill)
-    if not skills and skillAPI then
-        local ok, ranks = pcall(ReadSkills)
-        if ok then skills = ranks end
-    end
-    if skills then
-        local rank = skills[skill[1]]
-        return rank ~= nil, rank and (not skill[2] or rank >= skill[2])
-    end
-    -- Older clients lack skill IDs. Questie can also have the last complete
-    -- set of professions while WoW's list is collapsed or rebuilding.
-    if professions and professions.HasProfessionAndSkillLevel then
-        local ok, trained, enough = pcall(professions.HasProfessionAndSkillLevel, professions, skill)
-        if ok and not IsSecret(trained) and type(trained) == "boolean" then
-            if IsSecret(enough) or type(enough) ~= "boolean" then enough = nil end
-            return trained, enough
+    local rank = SkillRank(skill[1])
+    if rank == nil then return end
+    return rank ~= false, rank and (not skill[2] or rank >= skill[2])
+end
+
+-- A profession key can mark the choice of a first specialization. Weapon
+-- subtypes count for their own spell checks only.
+local firstChoices = {
+    ALCHEMY = {"ELIXIR", "POTION", "TRANSMUTATION"},
+    BLACKSMITHING = {"ARMOR", "WEAPON"},
+    ENGINEERING = {"GNOMISH", "GOBLIN"},
+    LEATHERWORKING = {"DRAGONSCALE", "ELEMENTAL", "TRIBAL"},
+    TAILORING = {"MOONCLOTH", "SHADOWEAVE", "SPELLFIRE"},
+}
+
+local function AllowsSpecialization(id)
+    local professions, specs = questData.GetProfessionKeys()
+    if not professions then return true end
+    local known = C_SpellBook and C_SpellBook.IsSpellKnown or IsPlayerSpell
+    for name, profession in pairs(professions) do
+        if profession == id then
+            if not firstChoices[name] then return SkillRank(id) ~= false end
+            for _, branch in ipairs(firstChoices[name]) do
+                local spell = specs[name .. "_" .. branch]
+                if spell and Read(known, spell) == true then return false end
+            end
+            return true
         end
     end
-    return nil, nil
+    for _, spell in pairs(specs) do
+        if spell == id then return Read(known, id) ~= false end
+    end
+    return true
 end
 
 -- A future step can be above the player's level or have unmet prerequisites.
@@ -538,8 +579,7 @@ local function CanShowPanStep(id)
         if not eligible then return false end
     end
     local spec = questData.Quest(id, "requiredSpecialization")
-    -- A specialization can mean a spell, or a profession with NO specialization.
-    return not spec or spec <= 0 or Read(professions and professions.HasSpecialization, spec) ~= false
+    return not spec or spec <= 0 or AllowsSpecialization(spec)
 end
 
 function addon.GetPanFollowUps(id)
