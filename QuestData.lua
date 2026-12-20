@@ -141,9 +141,14 @@ local objectiveTypes = {"monster", "object", "item", "reputation", "killcredit",
 local firstKeys = {object = "objectObjectiveFirst", item = "itemObjectiveFirst",
     killcredit = "killCreditObjectiveFirst", spell = "spellObjectiveFirst", event = "eventObjectiveFirst"}
 
-local function ReadObjectiveTargets(id)
+local function ReadObjectiveTargets(id, directObjects)
     local groups = data.Quest(id, "objectives")
+    -- In location lookups, false means there are no direct objects.
+    -- Reserve nil for incomplete reads so the zone summary can retry.
+    if issecretvalue and issecretvalue(groups) then return end
+    if directObjects and groups == nil then return false end
     if not ReadableTable(groups) then return end
+    if directObjects and not (issecretvalue and issecretvalue(groups[2])) and groups[2] == nil then return false end
     local targets = {}
     local function Add(kind, target, text, key)
         if issecretvalue and (issecretvalue(target) or issecretvalue(text)) then return end
@@ -182,6 +187,8 @@ local function ReadObjectiveTargets(id)
     end
     local event = data.Quest(id, "triggerEnd")
     if event ~= nil and (not ReadableTable(event) or not Add("event", nil, event[1], firstKeys.event)) then return end
+    -- Promoted extras can combine several targets under a single object ID.
+    if directObjects then return targets end
 
     -- Extras normally annotate existing rows. Only the next consecutive
     -- index describes a missing row, and it always goes at the end.
@@ -502,15 +509,53 @@ function data.GetQuestFinishers(id, quest)
     return nil, retry
 end
 
--- Use only the spawn lists matched to this tracker row. An unmatched live
--- objective must never inherit the location of another step.
-local function ScanObjectives(search, objectives)
+local function ReadObjectLocation(id)
+    local name, spawns = data.Object(id, "name"), data.Object(id, "spawns")
+    if issecretvalue and (issecretvalue(name) or issecretvalue(spawns)) then return nil, true end
+    if name == nil or spawns == nil then return end
+    if not HasText(name) or not ReadableTable(spawns) then return nil, true end
+    if not next(spawns) then return end
+    for area, points in pairs(spawns) do
+        if not PositiveInteger(area) or not ReadableTable(points) or not next(points) then return nil, true end
+        for _, point in pairs(points) do
+            if not ReadableTable(point) or not Coordinate(point[1]) or not Coordinate(point[2]) then return nil, true end
+        end
+    end
+    return {{Name = name, Spawns = spawns}}
+end
+
+-- TrackerData sets Id only on matched rows. Its display index can differ
+-- from the native slot and the live type can differ from the database type.
+-- Keep Questie's lists for filtered NPCs, item sources and special targets.
+function data.GetObjectLocations(id, objectives)
+    if not PositiveInteger(id) or not ReadableTable(objectives) or not next(objectives) or not data.IsReady() then return end
+    local ok, targets = pcall(ReadObjectiveTargets, id, true)
+    if not ok or targets == nil then return nil, true end
+    if not targets then return end
+    local lists, retry = {}, false
+    for index, row in pairs(objectives) do
+        if ReadableTable(row) and not (issecretvalue and issecretvalue(row.isSpecial))
+            and PositiveInteger(row.NativeIndex) and PositiveInteger(row.Id)
+            and PositiveInteger(row.questId) and row.questId == id and not row.isSpecial then
+            local target = targets[row.NativeIndex]
+            if target and target.Type == "object" and target.Id == row.Id then
+                local loaded, list, partial = pcall(ReadObjectLocation, target.Id)
+                if loaded then lists[index] = list end
+                if not loaded or partial then retry = true end
+            end
+        end
+    end
+    return lists, retry
+end
+
+local function ScanObjectives(search, objectives, locations)
     if not ReadableTable(objectives) then return end
-    for _, objective in pairs(objectives) do
-        if ReadableTable(objective) and ReadableTable(objective.spawnList)
+    for index, objective in pairs(objectives) do
+        local list = locations and locations[index] or (ReadableTable(objective) and objective.spawnList)
+        if ReadableTable(list)
             and not (issecretvalue and (issecretvalue(objective.Needed) or issecretvalue(objective.Collected)))
             and (not objective.Needed or objective.Needed ~= objective.Collected) then
-            for _, target in pairs(objective.spawnList) do
+            for _, target in pairs(list) do
                 if ReadableTable(target) then
                     local previous = search.distance
                     ScanSpawns(search, target.Spawns)
@@ -534,7 +579,7 @@ function data.GetNearestQuestLocation(quest, origin)
         return data.GetNearestEndpoint(data.GetQuestFinishers(quest.Id, quest), origin)
     end
     local search = NewSearch(origin)
-    ScanObjectives(search, quest.Objectives)
+    ScanObjectives(search, quest.Objectives, data.GetObjectLocations(quest.Id, quest.Objectives))
     ScanObjectives(search, quest.SpecialObjectives)
     return search.point, search.area, search.name, search.distance
 end

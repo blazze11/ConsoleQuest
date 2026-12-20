@@ -54,12 +54,18 @@ local function AddExtraSpawns(maps, objective, extra)
     return true
 end
 
-local function AddObjectives(maps, objectives, questId)
-    if not objectives then return end
+local function AddObjectives(maps, objectives, questId, locations)
+    if not IsTable(objectives) then return end
     local extras = questId and next(objectives) and data and ReadTable(data.Quest, questId, "extraObjectives")
     for index, objective in pairs(objectives) do
-        if not objective.Completed and not (extras and AddExtraSpawns(maps, objective, extras[index])) then
-            for _, spawn in pairs(objective.spawnList or {}) do AddSpawns(maps, spawn.Spawns) end
+        if IsTable(objective) and not (issecretvalue and issecretvalue(objective.Completed))
+            and not objective.Completed and not (extras and AddExtraSpawns(maps, objective, extras[index])) then
+            local list = locations and locations[index] or objective.spawnList
+            if IsTable(list) then
+                for _, spawn in pairs(list) do
+                    if IsTable(spawn) then AddSpawns(maps, spawn.Spawns) end
+                end
+            end
         end
     end
 end
@@ -100,7 +106,9 @@ local function BuildCounts(quests, dataReady)
                     if (finishers and not AddFinishers(maps, finishers)) or retry then complete = false end
                 end
             else
-                AddObjectives(maps, quest.Objectives)
+                local locations, retry = data.GetObjectLocations(id, quest.Objectives)
+                if retry then complete = false end
+                AddObjectives(maps, quest.Objectives, nil, locations)
                 AddObjectives(maps, quest.SpecialObjectives, id)
             end
             -- For database-unknown quests use the client's quest map. An active quest
