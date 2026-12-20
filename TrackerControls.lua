@@ -2404,6 +2404,27 @@ local function ClearQuestActionObjectives(self)
     self.objectiveLoad, self.loadedObjectives, self.loadingObjectives = nil, nil, nil
 end
 
+-- Keep the pin's preview alive only while this particular menu is open.
+-- The client's data event can arrive before all the objective names do.
+local function LoadQuestActionObjectives(self, entry)
+    local attempts, ticker = 0
+    ticker = C_Timer.NewTicker(0.2, function()
+        if self.objectiveLoad ~= ticker or self.pinEntry ~= entry then
+            ticker:Cancel()
+            return
+        end
+        attempts = attempts + 1
+        local ok, objectives = pcall(addon.GetLoadedMapObjectives, entry.id)
+        if not ok then objectives = nil end
+        if not objectives and attempts < 20 then return end
+        ticker:Cancel()
+        self.objectiveLoad, self.loadingObjectives = nil, nil
+        self.loadedObjectives = objectives
+        LayoutQuestActions(self)
+    end)
+    self.objectiveLoad = ticker
+end
+
 local function ShowQuestActions(entry, options, fromMap, closePanel)
     if #options == 0 then return end
     FinishDrag()
@@ -2463,7 +2484,9 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
     questActions.options = options
     ClearQuestActionObjectives(questActions)
     questActions.pinEntry = entry.fromPin and entry or nil
-    questActions.loadingObjectives = entry.fromPin and questLib.ContinueOnQuestObjectivesLoad ~= nil
+    questActions.loadingObjectives = entry.fromPin and C_Timer and type(C_Timer.NewTicker) == "function"
+        and C_QuestLog and type(C_QuestLog.GetQuestObjectives) == "function"
+        and type(HaveQuestData or C_QuestLog.HaveQuestData) == "function"
     questActions.nameText:SetText(entry.text)
     questActions.footerHeight = questActions.footer:SetPrompts({
         {"DIRPADVERTICAL", "↑↓", "Select", disabled = #options < 2},
@@ -2499,15 +2522,7 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
     if details:IsShown() then details:Suspend() end
     chrome:Hide()
     questActions:Show()
-    if questActions.loadingObjectives then
-        local function FinishObjectiveLoad(objectives)
-            if questActions.pinEntry ~= entry then return end
-            questActions.objectiveLoad, questActions.loadingObjectives = nil, nil
-            questActions.loadedObjectives = objectives
-            LayoutQuestActions(questActions)
-        end
-        questActions.objectiveLoad = questLib.ContinueOnQuestObjectivesLoad(entry.id, FinishObjectiveLoad, FinishObjectiveLoad)
-    end
+    if questActions.loadingObjectives then LoadQuestActionObjectives(questActions, entry) end
     if needsRewardData and C_QuestLog and C_QuestLog.RequestLoadQuestByID then
         questActions:RegisterEvent("QUEST_DATA_LOAD_RESULT")
         if not pcall(C_QuestLog.RequestLoadQuestByID, entry.id) then

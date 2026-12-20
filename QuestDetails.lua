@@ -100,16 +100,78 @@ local function PlainObjectiveText(text)
     return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("%s+", " "):match("^ *(.-) *$"))
 end
 
+-- Capture the name in the client's own counter format, in either order.
+-- Some locales use numbered placeholders or omit spaces between fields.
+local function ObjectiveNamePattern(template)
+    if type(template) ~= "string" then return end
+    local pattern = template:gsub("%%%d+%$", "%%")
+    if not pattern:find("%s", 1, true) or pattern:gsub("%%[sd]", ""):find("%", 1, true) then return end
+    pattern = pattern:gsub("([%.%+%-%*%?%(%)%[%]%^%$])", "%%%1")
+    pattern = pattern:gsub("%%d", "%%d+"):gsub("%%s%%d", "(.-)%%d")
+    return (pattern:gsub("%%s", "(.+)"))
+end
+
+local objectiveNames = {
+    monster = ObjectiveNamePattern(QUEST_MONSTERS_KILLED),
+    item = ObjectiveNamePattern(QUEST_ITEMS_NEEDED),
+    object = ObjectiveNamePattern(QUEST_OBJECTS_FOUND),
+}
+
+local function ObjectiveInstruction(text)
+    local prefix, suffix = (OPTIONAL_QUEST_OBJECTIVE_DESCRIPTION or ""):match("^(.-)%%s(.*)$")
+    if prefix and #text >= #prefix + #suffix and text:sub(1, #prefix) == prefix
+        and text:sub(#text - #suffix + 1) == suffix then
+        return text:sub(#prefix + 1, #text - #suffix)
+    end
+    return text
+end
+
+local function ObjectiveReady(text, kind)
+    if (issecretvalue and issecretvalue(text)) or type(text) ~= "string" then return false end
+    if text == "" then return true end -- Permanent blank slots are skipped by the map loader.
+    if (issecretvalue and issecretvalue(kind)) or type(kind) ~= "string" then return false end
+    text = ObjectiveInstruction(text)
+    -- Log instructions may legitimately include leading or trailing spaces.
+    if kind ~= "log" and (text:byte(1) == 32 or text:byte(-1) == 32) then return false end
+    if text:find("   ", 1, true) then return false end
+    local pattern = objectiveNames[kind]
+    if pattern then
+        local name = text:match(pattern) or (kind == "monster" and text:match("^(.*)："))
+            or text:match("^(.*):%s") or text:match("%s：(.*)$") or text:match("^(.*)：%s")
+        if name then text = name end
+    end
+    return text:find("%S") ~= nil
+end
+
 local function HasObjectiveText(text, objectiveType)
     if (issecretvalue and issecretvalue(text)) or type(text) ~= "string" then return false end
-    local plain = PlainObjectiveText(text):gsub("…", "")
+    local plain = PlainObjectiveText(ObjectiveInstruction(text)):gsub("…", "")
     if not plain:find("[^%s%d/.:]") or plain:lower():match("^%d+%s*/%s*%d+%s+slain[%s.]*$") then return false end
-    return not objectiveType or ReadAPIResult(questLib.IsObjectiveDataLoaded, {text = text, type = objectiveType}) ~= false
+    return not objectiveType or ObjectiveReady(text, objectiveType)
 end
 
 local function IsObjectiveTable(value)
     return not (issecretvalue and issecretvalue(value)) and type(value) == "table"
         and not (issecrettable and issecrettable(value))
+end
+
+function addon.GetLoadedMapObjectives(id)
+    local ready = ReadAPIResult(HaveQuestData or questLog.HaveQuestData, id)
+    -- Reading the rows also primes Blizzard's cache for unaccepted quests.
+    local rows = ReadAPIResult(questLog.GetQuestObjectives, id)
+    if ready ~= true or not IsObjectiveTable(rows) then return end
+    local loaded = {}
+    for index, row in pairs(rows) do
+        if (issecretvalue and issecretvalue(index)) or type(index) ~= "number" or index < 1 or index % 1 ~= 0
+            or not IsObjectiveTable(row) or (issecretvalue and issecretvalue(row.text)) then return end
+        if row.text ~= "" then
+            -- A counter by itself would be dropped by the preview. Keep waiting for its name.
+            if (issecretvalue and issecretvalue(row.type)) or not row.type
+                or not HasObjectiveText(row.text, row.type) then return end
+            loaded[index] = row
+        end
+    end
+    return loaded
 end
 
 local function BlizzardQuestText(id)
