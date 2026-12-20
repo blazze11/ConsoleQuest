@@ -64,19 +64,6 @@ local function AddObjectives(maps, objectives, questId)
     end
 end
 
--- A successful nil faction is allowed on both sides. A failed or restricted
--- read is different: skip this NPC until eligibility can be confirmed.
-local function FriendlyFinisher(id)
-    local ok, flag = pcall(data.Npc, id, "friendlyToFaction")
-    if not ok or (issecretvalue and issecretvalue(flag)) then return end
-    if flag == nil or flag == "AH" then return true end
-    if type(flag) ~= "string" then return end
-    if flag ~= "A" and flag ~= "H" then return false end
-    local known, side = pcall(UnitFactionGroup, "player")
-    if not known or (issecretvalue and issecretvalue(side)) or (side ~= "Horde" and side ~= "Alliance") then return end
-    return (flag == "A") == (side == "Alliance")
-end
-
 local function AddFinisherSpawns(maps, reader, id)
     local ok, spawns = pcall(reader, id, "spawns")
     if not ok or (issecretvalue and issecretvalue(spawns)) then return false end
@@ -89,7 +76,7 @@ end
 local function AddFinishers(maps, finisher)
     local complete = true
     for _, id in pairs(finisher.NPC or {}) do
-        local friendly = FriendlyFinisher(id)
+        local friendly = data.IsFriendlyNPC(id)
         if friendly == nil or (friendly and not AddFinisherSpawns(maps, data.Npc, id)) then complete = false end
     end
     for _, id in pairs(finisher.GameObject or {}) do

@@ -319,3 +319,145 @@ function data.GetZoneName(area)
     return AreaName(area) or data.GetLocalizedDungeonName(area)
         or (addon.TranslateZoneName and addon.TranslateZoneName(area))
 end
+
+-- A successful nil faction is allowed on both sides. A failed or restricted
+-- read is different: skip this NPC until eligibility can be confirmed.
+function data.IsFriendlyNPC(id)
+    local ok, flag = pcall(data.Npc, id, "friendlyToFaction")
+    if not ok or (issecretvalue and issecretvalue(flag)) then return end
+    if flag == nil or flag == "AH" then return true end
+    if type(flag) ~= "string" then return end
+    if flag ~= "A" and flag ~= "H" then return false end
+    local known, side = pcall(UnitFactionGroup, "player")
+    if not known or (issecretvalue and issecretvalue(side)) or (side ~= "Horde" and side ~= "Alliance") then return end
+    return (flag == "A") == (side == "Alliance")
+end
+
+local function Coordinate(value)
+    return not (issecretvalue and issecretvalue(value)) and type(value) == "number"
+        and value > -math.huge and value < math.huge
+end
+
+-- Map positions are percentages east and south. UnitPosition and the world
+-- vector give yards north and west. Measure each map once, never per spawn.
+local mapBounds = {}
+local function MeasureMap(map)
+    local instance, center = C_Map.GetWorldPosFromMapPos(map, CreateVector2D(0.5, 0.5))
+    if not Coordinate(instance) or not ReadableTable(center) then return end
+    local north, west = center:GetXY()
+    if not Coordinate(north) or not Coordinate(west) then return end
+    local width, height
+    if C_Map.GetMapWorldSize then
+        width, height = C_Map.GetMapWorldSize(map)
+    else
+        local _, corner = C_Map.GetWorldPosFromMapPos(map, CreateVector2D(0, 0))
+        if not ReadableTable(corner) then return end
+        local top, left = corner:GetXY()
+        if not Coordinate(top) or not Coordinate(left) then return end
+        width, height = (left - west) * 2, (top - north) * 2
+    end
+    if not Coordinate(width) or not Coordinate(height) or width == 0 or height == 0 then return end
+    return {instance = instance, width = width, height = height, top = north + height / 2, left = west + width / 2}
+end
+
+local function Bounds(search, map)
+    if not map or map <= 0 then return end
+    if mapBounds[map] then return mapBounds[map] end
+    if search.missing and search.missing[map] then return end
+    local ok, bounds = pcall(MeasureMap, map)
+    if ok and bounds then
+        mapBounds[map] = bounds
+        return bounds
+    end
+    -- Loading screens can temporarily leave maps unreadable. Retry next search.
+    search.missing = search.missing or {}
+    search.missing[map] = true
+end
+
+local function NewSearch()
+    local ok, north, west, _, instance = pcall(UnitPosition, "player")
+    local search = {north = 0, west = 0, distance = 999999999}
+    if not ok then return search end
+    if Coordinate(instance) then search.instance = instance end
+    if Coordinate(north) and Coordinate(west) then search.north, search.west = north, west end
+    -- Player and zone instance IDs can differ on a phased map.
+    if search.instance and search.instance >= 0 then
+        local map = QuestMapId(C_Map and C_Map.GetBestMapForUnit, "player")
+        local bounds = Bounds(search, map)
+        if bounds then search.instance = bounds.instance end
+    end
+    return search
+end
+
+local function Consider(search, area, bounds, point, x, y)
+    local north, west, instance = 0, 0
+    if bounds then
+        north = bounds.top - bounds.height * (y / 100)
+        west = bounds.left - bounds.width * (x / 100)
+        instance = bounds.instance
+    end
+    -- Preserve the previous zero-origin fallback and cross-instance ordering.
+    local dx, dy = search.west - west, search.north - north
+    local distance = math.sqrt(dx * dx + dy * dy)
+    if instance ~= search.instance then distance = 500000 + distance * 100 end
+    if distance < search.distance then
+        search.distance, search.area, search.point = distance, area, point or {x, y}
+    end
+end
+
+local function ScanSpawns(search, spawns)
+    if not ReadableTable(spawns) then return end
+    for area, points in pairs(spawns) do
+        if Coordinate(area) and ReadableTable(points) then
+            local bounds = Bounds(search, maps[area])
+            local checkedEntrance
+            for _, point in pairs(points) do
+                if ReadableTable(point) and Coordinate(point[1]) and Coordinate(point[2]) then
+                    if point[1] == -1 or point[2] == -1 then
+                        -- A dungeon marker has no coordinates of its own.
+                        local dungeon = dungeons[area] or dungeons[aliases[area]]
+                        if not checkedEntrance and dungeon and ReadableTable(dungeon[4]) then
+                            checkedEntrance = true
+                            for _, entrance in pairs(dungeon[4]) do
+                                if ReadableTable(entrance) and Coordinate(entrance[1])
+                                    and Coordinate(entrance[2]) and Coordinate(entrance[3]) then
+                                    Consider(search, entrance[1], Bounds(search, maps[entrance[1]]),
+                                        nil, entrance[2], entrance[3])
+                                end
+                            end
+                        end
+                    else
+                        Consider(search, area, bounds, point, point[1], point[2])
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function ScanEndpoints(search, ids, read, friendlyOnly)
+    if not ReadableTable(ids) then return end
+    for _, id in pairs(ids) do
+        if Coordinate(id) and id > 0 and (not friendlyOnly or data.IsFriendlyNPC(id)) then
+            local ok, spawns = pcall(read, id, "spawns")
+            if ok then
+                local previous = search.distance
+                ScanSpawns(search, spawns)
+                if search.distance < previous then search.reader, search.id = read, id end
+            end
+        end
+    end
+end
+
+function data.GetNearestEndpoint(endpoints)
+    if not ReadableTable(endpoints) or not data.IsReady() or not data.IsZoneDataReady() then return end
+    local search = NewSearch()
+    ScanEndpoints(search, endpoints.NPC, data.Npc, true)
+    ScanEndpoints(search, endpoints.GameObject, data.Object)
+    local name
+    if search.reader then
+        local ok, value = pcall(search.reader, search.id, "name")
+        if ok and HasText(value) then name = value end
+    end
+    return search.point, search.area, name, search.distance
+end

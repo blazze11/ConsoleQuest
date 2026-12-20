@@ -1,6 +1,5 @@
 local _, addon = ...
 local questData = addon.QuestData
-local distanceUtils = QuestieLoader:ImportModule("DistanceUtils")
 local questInfo = addon.foreverQuestInfo or {}
 local unavailableStatus = "Currently unavailable"
 
@@ -747,8 +746,8 @@ function addon.GetDungeonQuestStarter(id)
     if not (addon.GetDungeonChain(id) or dungeonByArea and dungeonByArea[questArea]) then return end
     if IsTurnedIn(id) or IsOnQuest(id) or IsUnavailable(id) then return end
     local _, starters = GetEndpoint(id, "startedBy")
-    if not (starters and distanceUtils.GetNearestFinisherOrStarter and questData.GetUiMapIdByAreaId) then return end
-    local spawn, area = distanceUtils.GetNearestFinisherOrStarter(starters)
+    if not (starters and questData.GetNearestEndpoint and questData.GetUiMapIdByAreaId) then return end
+    local spawn, area = questData.GetNearestEndpoint(starters)
     local mapId = spawn and area and questData.GetUiMapIdByAreaId(area)
     if mapId and mapId > 0 then return mapId, spawn end
 end
@@ -1203,8 +1202,8 @@ end
 
 function addon.GetQuestLocation(id, field)
     local name, endpoints = GetEndpoint(id, field)
-    if not name or not endpoints or not distanceUtils.GetNearestFinisherOrStarter then return name end
-    local _, area, nearestName = distanceUtils.GetNearestFinisherOrStarter(endpoints)
+    if not name or not endpoints or not questData.GetNearestEndpoint then return name end
+    local _, area, nearestName = questData.GetNearestEndpoint(endpoints)
     local zone = addon.GetQuestAreaName(area)
     name = nearestName or name
     return zone and name .. ", " .. zone or name
