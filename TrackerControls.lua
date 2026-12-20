@@ -13,7 +13,6 @@ local trackerData = QuestieLoader:ImportModule("TrackerData")
 local questData = addon.QuestData
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
 local mapEligibility = QuestieLoader:ImportModule("TrackerMapEligibility")
-local distanceUtils = QuestieLoader:ImportModule("DistanceUtils")
 local questieAPI = Questie.API
 
 local sorts = {
@@ -1214,7 +1213,7 @@ local function QuestMapDestination(id)
     local quest = trackerData.GetQuest(id)
     local capabilities = mapEligibility.GetCapabilities and mapEligibility.GetCapabilities(quest)
     if capabilities and capabilities.canNavigateQuest then
-        local spawn, areaId = distanceUtils.GetNearestSpawnForQuest(quest)
+        local spawn, areaId = questData.GetNearestQuestLocation(quest)
         local mapId = spawn and areaId and questData.GetUiMapIdByAreaId(areaId)
         if mapId and mapId > 0 then return mapId, capabilities.quest, spawn end
     end

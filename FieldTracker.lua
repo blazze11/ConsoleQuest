@@ -1,6 +1,5 @@
 local addonName, addon = ...
 local trackerData = QuestieLoader:ImportModule("TrackerData")
-local distanceUtils = QuestieLoader:ImportModule("DistanceUtils")
 local colors = addon.JournalColors
 local weeklyQuests = addon.foreverDungeonWeeklies or {}
 local questLog = C_QuestLog
@@ -1107,6 +1106,8 @@ local function BuildQuests(sort)
     local autoCollapse = QuestieControllerDetailsSettings.autoCollapseCompletedQuests ~= false
     local timedQuests = ReadQuestTimers()
     local _, _, labels = addon.GetTrackerQuestSnapshot(true)
+    -- Compare all watched quests from the same position for this sort.
+    local origin = sort == "byProximity" and addon.QuestData.GetPlayerWorldPosition()
     for id, label in pairs(labels) do
         if field:IsWatched(id) then
             local quest = label.source
@@ -1136,10 +1137,10 @@ local function BuildQuests(sort)
                     if not entry.isCollapsed then entry.objectives = objectives end
                 end
             end
-            if sort == "byProximity" and distanceUtils.GetNearestSpawnForQuest then
+            if origin then
                 entry.range = math.huge
                 if quest then
-                    local _, _, _, range = distanceUtils.GetNearestSpawnForQuest(quest)
+                    local _, _, _, range = addon.QuestData.GetNearestQuestLocation(quest, origin)
                     entry.range = range or math.huge
                 end
             end

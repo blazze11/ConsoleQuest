@@ -374,19 +374,25 @@ local function Bounds(search, map)
     search.missing[map] = true
 end
 
-local function NewSearch()
+function data.GetPlayerWorldPosition()
     local ok, north, west, _, instance = pcall(UnitPosition, "player")
-    local search = {north = 0, west = 0, distance = 999999999}
-    if not ok then return search end
-    if Coordinate(instance) then search.instance = instance end
-    if Coordinate(north) and Coordinate(west) then search.north, search.west = north, west end
+    local position = {north = 0, west = 0}
+    if not ok then return position end
+    if Coordinate(instance) then position.instance = instance end
+    if Coordinate(north) and Coordinate(west) then position.north, position.west = north, west end
     -- Player and zone instance IDs can differ on a phased map.
-    if search.instance and search.instance >= 0 then
+    if position.instance and position.instance >= 0 then
         local map = QuestMapId(C_Map and C_Map.GetBestMapForUnit, "player")
-        local bounds = Bounds(search, map)
-        if bounds then search.instance = bounds.instance end
+        local bounds = Bounds(position, map)
+        if bounds then position.instance = bounds.instance end
     end
-    return search
+    return position
+end
+
+local function NewSearch(origin)
+    if not origin then origin = data.GetPlayerWorldPosition() end
+    return {north = origin.north, west = origin.west, instance = origin.instance, distance = 999999999,
+        missing = origin.missing}
 end
 
 local function Consider(search, area, bounds, point, x, y)
@@ -449,9 +455,9 @@ local function ScanEndpoints(search, ids, read, friendlyOnly)
     end
 end
 
-function data.GetNearestEndpoint(endpoints)
+function data.GetNearestEndpoint(endpoints, origin)
     if not ReadableTable(endpoints) or not data.IsReady() or not data.IsZoneDataReady() then return end
-    local search = NewSearch()
+    local search = NewSearch(origin)
     ScanEndpoints(search, endpoints.NPC, data.Npc, true)
     ScanEndpoints(search, endpoints.GameObject, data.Object)
     local name
@@ -460,4 +466,39 @@ function data.GetNearestEndpoint(endpoints)
         if ok and HasText(value) then name = value end
     end
     return search.point, search.area, name, search.distance
+end
+
+-- Use only the spawn lists matched to this tracker row. An unmatched live
+-- objective must never inherit the location of another step.
+local function ScanObjectives(search, objectives)
+    if not ReadableTable(objectives) then return end
+    for _, objective in pairs(objectives) do
+        if ReadableTable(objective) and ReadableTable(objective.spawnList)
+            and not (issecretvalue and (issecretvalue(objective.Needed) or issecretvalue(objective.Collected)))
+            and (not objective.Needed or objective.Needed ~= objective.Collected) then
+            for _, target in pairs(objective.spawnList) do
+                if ReadableTable(target) then
+                    local previous = search.distance
+                    ScanSpawns(search, target.Spawns)
+                    if search.distance < previous then
+                        local name = target.Name
+                        search.name = not (issecretvalue and issecretvalue(name)) and type(name) == "string" and name or nil
+                    end
+                end
+            end
+        end
+    end
+end
+
+function data.GetNearestQuestLocation(quest, origin)
+    if not ReadableTable(quest) or not data.IsReady() or not data.IsZoneDataReady() then return end
+    local ok, state = pcall(quest.IsComplete, quest)
+    if not ok or (issecretvalue and (issecretvalue(state) or issecretvalue(quest.isComplete))) then return end
+    if state == 1 or (state ~= -1 and quest.isComplete) then
+        return data.GetNearestEndpoint(quest.Finisher, origin)
+    end
+    local search = NewSearch(origin)
+    ScanObjectives(search, quest.Objectives)
+    ScanObjectives(search, quest.SpecialObjectives)
+    return search.point, search.area, search.name, search.distance
 end
