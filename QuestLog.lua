@@ -648,8 +648,8 @@ local function ReadTurnIn(id, previous)
     -- an empty list alone cannot confirm recovery from a loading screen.
     if not hasRows then
         if previous and previous.hasRows then return end
-        local delivery, item = addon.GetDeliveryState(id, rows)
-        if item and delivery == nil then return end
+        local delivery, item, pending = addon.GetDeliveryState(id, rows)
+        if pending or (item and delivery == nil) then return end
         -- A confirmed delivery has independent evidence even after zoning.
         if delivery ~= nil then return {hasRows = false, ready = delivery == 1} end
         if recovering[id] and previous and previous.hasRows == nil then return end
