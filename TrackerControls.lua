@@ -9,7 +9,6 @@ BINDING_NAME_QUESTIE_CONTROLLER_TRACKER = "Tracker"
 BINDING_NAME_QUESTIE_CONTROLLER_JOURNAL = "Open Field Journal"
 
 local trackerMenu = QuestieLoader:ImportModule("TrackerMenu")
-local questiePopup = QuestieLoader:ImportModule("QuestiePopup")
 local trackerData = QuestieLoader:ImportModule("TrackerData")
 local questData = addon.QuestData
 local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
@@ -208,6 +207,7 @@ local resumeState, resumeTimer
 local mapReturn
 local mapCenterRequest
 local actionReturn
+local wowhead
 local OpenTracker, ShowControllerPanel
 local closeMapDetails
 local dungeonGroupSearch
@@ -1231,13 +1231,9 @@ local function QuestMapLabel(id)
     if map then return turnIn and "Show turn-in" or "Show on map", turnIn end
 end
 
-local function HasWowheadDialog()
-    return questiePopup.Show and questiePopup.Dialogs and questiePopup.Dialogs.QUESTIE_WOWHEAD_URL
-end
-
 local function CanOpenDetailsActions(id)
-    return id and addon.IsQuestieReady() and (HasWowheadDialog() or (trackerMenu.GetMenuForQuest and mapEligibility.GetCapabilities
-        and addon.IsQuestInLog(id) and trackerData.GetQuest(id)))
+    -- The copy action also works for quests outside the log.
+    return id and addon.IsQuestieReady()
 end
 
 local function DetailsActionQuestID()
@@ -2239,6 +2235,104 @@ local function DismissQuestActions()
     end
 end
 
+local function ShowWowheadLink(id)
+    if InCombatLockdown() or (issecretvalue and issecretvalue(id))
+        or type(id) ~= "number" or id <= 0 or id % 1 ~= 0 then return end
+    if not wowhead then
+        local frame = addon.CreateFrame("Frame", "WowheadLink", UIParent, "BackdropTemplate")
+        frame:Hide()
+        frame:SetFrameStrata("DIALOG")
+        frame:SetToplevel(true)
+        frame:SetClampedToScreen(true)
+        frame:SetPoint("TOP", UIParent, "TOP", 0, -135)
+        frame:SetSize(440, 140)
+        frame:EnableMouse(true)
+        addon.StyleQuestPanel(frame, 46)
+
+        local heading = frame:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+        heading:SetPoint("TOP", 0, -16)
+        heading:SetWidth(400)
+        frame.heading = heading
+
+        local edit = addon.CreateFrame("EditBox", "WowheadURL", frame)
+        edit:SetAutoFocus(false)
+        edit:SetFontObject(GameFontHighlight)
+        edit:SetTextInsets(8, 8, 0, 0)
+        edit:SetSize(404, 28)
+        edit:SetPoint("TOP", heading, "BOTTOM", 0, -12)
+        local background = edit:CreateTexture(nil, "BACKGROUND")
+        background:SetAllPoints()
+        background:SetColorTexture(0, 0, 0, 0.8)
+        frame.edit = edit
+
+        local function Close() frame:Hide() end
+        local close = addon.CreateFrame("Button", "WowheadClose", frame, "UIPanelButtonTemplate")
+        close:SetPoint("TOP", edit, "BOTTOM", 0, -12)
+        close:SetSize(144, 26)
+        close:SetScript("OnClick", Close)
+        frame.close = close
+        edit:SetScript("OnEnterPressed", Close)
+        edit:SetScript("OnEscapePressed", Close)
+        edit:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+        edit:SetScript("OnKeyDown", function(_, key)
+            if key ~= "C" or not IsControlKeyDown() then return end
+            -- Let WoW copy the selection before closing. A reopened link,
+            -- even for the same quest, belongs to a different request.
+            local request = frame.request
+            C_Timer.After(0.1, function()
+                if not request or frame.request ~= request or not frame:IsVisible() then return end
+                Close()
+                local label = "Copied URL to clipboard"
+                local message = addon.TranslateQuestLabel(label) or label
+                if ActionStatus_DisplayMessage then ActionStatus_DisplayMessage(message, true)
+                elseif UIErrorsFrame then UIErrorsFrame:AddMessage(message, 1, 1, 1) end
+            end)
+        end)
+
+        frame:EnableGamePadButton(true)
+        frame:SetScript("OnGamePadButtonDown", function(_, button)
+            if button ~= "PAD2" then return true end
+            Close()
+            return false
+        end)
+        frame:SetScript("OnKeyDown", function(self, key)
+            if InCombatLockdown() then self:EnableKeyboard(false) return end
+            local handled = IsGameMenuInput(key)
+            self:SetPropagateKeyboardInput(not handled)
+            if handled then Close() end
+        end)
+        -- Cooperate with other dialogs when the shared positioning library
+        -- is available. The frame and all input handlers belong to us.
+        local stack = LibStub and LibStub("LibPopupStack-1.0", true)
+        frame:SetScript("OnShow", function(self)
+            if stack then stack:Register(self) end
+        end)
+        frame:SetScript("OnHide", function(self)
+            if stack then stack:Unregister(self) end
+            if self:IsShown() then return end
+            self.request = nil
+            edit:ClearFocus()
+            edit:SetText("")
+        end)
+        wowhead = frame
+    end
+    local lang = GetLocale():sub(1, 2)
+    local path = lang == "en" and "" or (lang == "zh" and "cn" or lang) .. "/"
+    local name = addon.GetLiveQuestTitle(id) or questData.Quest(id, "name")
+    if (issecretvalue and issecretvalue(name)) or type(name) ~= "string" or name == "" then name = nil end
+    wowhead:Hide()
+    wowhead.request = {}
+    wowhead.heading:SetText("Wowhead Link" .. (name and ("\n" .. name) or ""))
+    wowhead:SetHeight(wowhead.heading:GetStringHeight() + 110)
+    wowhead.close:SetText(addon.ControlPrompt("PAD2", "B", CLOSE))
+    wowhead.edit:SetText("https://www.wowhead.com/forever/" .. path .. "quest=" .. id)
+    wowhead:EnableKeyboard(true)
+    wowhead:SetPropagateKeyboardInput(true)
+    wowhead:Show()
+    -- Forcing focus under Forever's Smart Navigation taints controller bindings.
+    if not (SmartNavigation and SmartNavigation:IsShown()) then wowhead.edit:SetFocus() end
+end
+
 local function GroupChatDestination()
     if IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then return "INSTANCE_CHAT", "Instance Chat" end
     if IsInRaid() then return "RAID", "Raid" end
@@ -2246,16 +2340,14 @@ local function GroupChatDestination()
 end
 
 local function AddWowheadAction(options, id)
-    if HasWowheadDialog() then
-        options[#options + 1] = {
-            text = "Wowhead Link",
-            description = "Open a window with a copyable Wowhead link for this quest.",
-            icon = "focus",
-            leaveTracker = true,
-            allowOutsideLog = true,
-            func = function() questiePopup.Show("QUESTIE_WOWHEAD_URL", id) end,
-        }
-    end
+    options[#options + 1] = {
+        text = "Wowhead Link",
+        description = "Open a window with a copyable Wowhead link for this quest.",
+        icon = "focus",
+        leaveTracker = true,
+        allowOutsideLog = true,
+        func = function() ShowWowheadLink(id) end,
+    }
 end
 
 local function AddQuestieAction(options, builder, quest, label, icon, description, leaveTracker)
@@ -2298,9 +2390,8 @@ local function ResumeAfterQuestAction(state)
         end
         local popup = StaticPopup_Visible and (StaticPopup_Visible("ABANDON_QUEST")
             or StaticPopup_Visible("ABANDON_QUEST_WITH_ITEMS"))
-        local wowhead = questiePopup.FindVisible and questiePopup.FindVisible("QUESTIE_WOWHEAD_URL")
         local log = QuestLogExFrame or ClassicQuestLog or QuestLogFrame
-        if popup or wowhead or (log and log:IsShown()) or (WorldMapFrame and WorldMapFrame:IsShown())
+        if popup or (wowhead and wowhead:IsShown()) or (log and log:IsShown()) or (WorldMapFrame and WorldMapFrame:IsShown())
             or (GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus()) then
             ResumeAfterQuestAction(state)
             return
@@ -3109,6 +3200,10 @@ field.OnPositionChanged = function()
     if panel:IsShown() and not panelMap then AnchorTrackerPanel() end
 end
 ShowControllerPanel = function(map)
+    if wowhead and wowhead:IsShown() then
+        actionReturn = nil
+        wowhead:Hide()
+    end
     panelMap = map
     if map then
         AnchorMapPanel(map)
