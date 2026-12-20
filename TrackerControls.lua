@@ -3317,6 +3317,24 @@ function addon.OpenWorldMapQuestDetails(id, name, onClose, fromPin, actions, way
     return true
 end
 
+-- Leave the NPC's next offer in control. Closing just the detail card
+-- would reopen the journal menu or tracker and keep its button bindings.
+function details:OnQuestTurnedIn(id)
+    local function ReturningToQuest(state)
+        local view = state and state.details
+        return view and view.id == id and not (view.questList or view.chain or view.dungeons
+            or view.trackShelf or view.lootDungeon or view.dungeonFilterMenu)
+    end
+    if ReturningToQuest(mapReturn) then mapReturn = nil end
+    if ReturningToQuest(actionReturn) then actionReturn = nil end
+    if ReturningToQuest(resumeState) then CancelResume() end
+    if panel:IsShown() and (self:IsShown() or self.suspended) and self.questId == id
+        and not self.questList and self:IsQuestPage() then
+        panel:Hide()
+        return true
+    end
+end
+
 details:HookScript("OnHide", function()
     if not panel:IsShown() or details.suspended then return end
     if panel.closeWithDetails then

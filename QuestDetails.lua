@@ -3730,6 +3730,8 @@ card:SetScript("OnEvent", function(self, event, id, success)
             self:Refresh()
         end
     elseif event == "QUEST_LOG_UPDATE" or event == "QUEST_TURNED_IN" or event == "PLAYER_LEVEL_UP" then
+        if event == "QUEST_TURNED_IN" and not (issecretvalue and issecretvalue(id))
+            and type(id) == "number" and id > 0 and self.OnQuestTurnedIn and self:OnQuestTurnedIn(id) then return end
         if self:IsShown() and not self.questList and (self.dungeons or self.trackShelf or self.chain
             or self:IsQuestPage()) then
             self:Refresh()
