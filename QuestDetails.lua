@@ -4,7 +4,6 @@ local colors, colorCodes = addon.JournalColors, addon.JournalColorCodes
 local questData = addon.QuestData
 local trackerData = QuestieLoader:ImportModule("TrackerData")
 local weeklyQuests = addon.foreverDungeonWeeklies or {}
-local questReputation = QuestieLoader:ImportModule("QuestieReputation")
 local questLog = C_QuestLog or {}
 local rewardDataAvailable = HaveQuestRewardData or HaveQuestData or questLog.HaveQuestData
 local coinText = GetCoinTextureString or (C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString)
@@ -2132,10 +2131,14 @@ local function RewardFaction(id)
     end
     local friendName = friend and RewardValue(friend.name)
     if type(friendName) == "string" and friendName ~= "" then name = friendName end
-    -- The client may not name undiscovered factions. Questie has localized
-    -- names for these that the public quest database does not supply.
+    -- WoW may not name undiscovered factions. Keep the same language as
+    -- other quest labels when falling back to the local Forever names.
     if type(name) ~= "string" or name == "" then
-        name = ReadAPIResult(questReputation and questReputation.GetFactionName, id)
+        local names = addon.foreverFactionNames and addon.foreverFactionNames[id]
+        if names then
+            local locale = ReadAPIResult(addon.GetQuestLabelLocale) or ReadAPIResult(GetLocale)
+            name = names[locale] or names.enUS
+        end
     end
     return type(name) == "string" and name ~= "" and name or ("Faction #" .. id), bonus == true
 end
