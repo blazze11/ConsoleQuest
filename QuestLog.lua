@@ -241,6 +241,29 @@ local function ReadStoredField(id, field)
     return nil, true
 end
 
+local function TrackerField(row, key)
+    return row[key]
+end
+
+-- A readable tracker table can still refuse individual fields, including
+-- after the label has been cached. Never inherit private fields unchecked.
+function addon.GetTrackerDisplayField(row, key)
+    if not IsReadableTable(row) then return end
+    local ok, value = pcall(TrackerField, row, key)
+    if ok and not IsSecret(value) then return value end
+end
+
+local labelMeta = {__index = function(label, key)
+    return addon.GetTrackerDisplayField(label.source, key)
+end}
+
+local function LabelSource(quests, id)
+    local quest = quests[id]
+    if not IsReadableTable(quest) then return end
+    local original = quest.Id
+    if not IsSecret(original) and (original == nil or original == id) then return quest end
+end
+
 -- Only an unambiguous, complete log can replace Questie's membership.
 -- Keep enrichment optional so new quests can appear before Questie catches up.
 function addon.ReadQuestLogLabels(quests, levelUp)
@@ -252,21 +275,23 @@ function addon.ReadQuestLogLabels(quests, levelUp)
         elseif complete then members = ids end
     end
     for id in pairs(members) do
-        local quest, label = quests[id], native[id] or {}
-        if not IsReadableTable(quest) or IsSecret(quest.Id) or (quest.Id ~= nil and quest.Id ~= id) then quest = nil end
+        local label = native[id] or {}
+        local ok, quest = pcall(LabelSource, quests, id)
+        if not ok then quest = nil end
         label.Id = id
         label.source = quest
-        label.name = label.name or ReadTitle(quest and quest.name)
+        if quest then setmetatable(label, labelMeta) end
+        label.name = ReadTitle(label.name)
             or ReadTitle(ReadStoredField(id, "name")) or ("Quest #" .. id)
-        label.level = label.level or ReadLevel(quest and quest.level, levelUp)
+        label.level = ReadLevel(label.level, levelUp)
             or ReadLevel(ReadStoredField(id, "questLevel"), levelUp) or 0
         -- English log rows use our corrected suffix even when Questie has
         -- a different UI language. Party tooltips use Questie's language.
         if (locale == "enUS" or locale == "enGB") and questInfo[id] then
             label.logSuffix = suffixes[questInfo[id].tag]
         end
-        label.zoneName = label.header or ReadTitle(quest and quest.zoneName) or "Other quests"
-        labels[id] = quest and setmetatable(label, {__index = quest}) or label
+        label.zoneName = rawget(label, "header") or ReadTitle(label.zoneName) or "Other quests"
+        labels[id] = label
     end
     return labels, complete
 end
@@ -493,7 +518,14 @@ local function ReadQuestState(id, quest)
     return resolved, nil, verified and not pending
 end
 
-function addon.GetQuestLogState(id, quest)
+-- The two lists can retry without a private record. The party tooltip
+-- needs to detect a failed read and preserve Blizzard's existing heading.
+function addon.GetQuestLogState(id, quest, allowNativeFallback)
+    if quest and allowNativeFallback then
+        local ok, state, ready = pcall(ReadQuestState, id, quest)
+        if ok then return state, ready, quest end
+        quest = nil
+    end
     local state, ready = ReadQuestState(id, quest)
     return state, ready
 end
@@ -611,20 +643,20 @@ function addon.GetPartyQuestLabel(id, source, state)
     local ok, name, level = pcall(LiveQuestTitle, id)
     if not ok then name, level = nil, nil end
     return {
-        Id = id, name = name or ReadTitle(source and source.name) or ReadTitle(ReadStoredField(id, "name")),
-        level = ReadLevel(level, addon.lastLevelUp) or ReadLevel(source and source.level, addon.lastLevelUp)
+        Id = id, name = name or ReadTitle(addon.GetTrackerDisplayField(source, "name")) or ReadTitle(ReadStoredField(id, "name")),
+        level = ReadLevel(level, addon.lastLevelUp) or ReadLevel(addon.GetTrackerDisplayField(source, "level"), addon.lastLevelUp)
             or addon.GetEffectiveQuestLevel(id),
         completionState = state, IsComplete = LabelCompletion, isComplete = state == 1,
-        enrichment = source and source.enrichment,
+        enrichment = addon.GetTrackerDisplayField(source, "enrichment"),
     }
 end
 
 -- Resolve once per displayed row. Keep the numeric and additional completion
 -- flags in sync without changing the source record.
 function addon.UpdateQuestLogLabelState(label)
-    local state = addon.GetQuestLogState(label.Id, label.source)
+    local state, _, source = addon.GetQuestLogState(label.Id, label.source, true)
     label.IsComplete, label.completionState, label.isComplete = LabelCompletion, state, state == 1
-    return state
+    return state, source
 end
 
 -- A saved filter needs proof that no quest is missing. Read-only callers

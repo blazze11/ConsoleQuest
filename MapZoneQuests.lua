@@ -104,11 +104,11 @@ end
 local function BuildCounts(quests, labels, dataReady)
     local counts, complete = {}, true
     for id, label in pairs(labels or quests) do
-        -- Labels carry native membership, never use a display-only completion
-        -- method left on one by the journal. Keep the original source for pins.
+        -- Use the guarded label for a proxy's location fields only. Always
+        -- resolve state from the source, never the journal's last render.
         local source = label
         if labels then source = label.source end
-        local quest = source or label
+        local quest = source and getmetatable(source) == nil and source or label
         local state, verified = addon.GetAcceptedQuestState(id, source)
         if not verified then complete = false end
         if state ~= -1 then

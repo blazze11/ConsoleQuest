@@ -743,7 +743,7 @@ function field:GetPartyProgress(id, allowUntracked, nativeRows, journalRows)
     -- querying quest state until there is something to draw.
     if not members and not native then return nil, nil, nil, accepted and 0 or nil end
     local quest = accepted and addon.GetCachedTrackerQuest(id)
-    if not PublicTable(quest) or IsSecret(quest.Id) or quest.Id ~= id then quest = nil end
+    if addon.GetTrackerDisplayField(quest, "Id") ~= id then quest = nil end
     local state
     if accepted then
         local ok, status = pcall(addon.GetQuestLogState, id, quest)
@@ -1173,11 +1173,10 @@ local function BuildQuests(sort)
     local origin = sort == "byProximity" and addon.QuestData.GetPlayerWorldPosition()
     for id, label in pairs(labels) do
         if field:IsWatched(id) then
-            local quest = label.source
-            local completion = addon.UpdateQuestLogLabelState(label)
+            local completion, quest = addon.UpdateQuestLogLabelState(label)
             local ready = completion == 1
             if not ready then expandedCompletedQuests[id] = nil end
-            local timed = timedQuests and timedQuests[id] or (not timedQuests and quest and quest.trackTimedQuest)
+            local timed = timedQuests and timedQuests[id] or (not timedQuests and label.trackTimedQuest)
             local autoCollapsible = autoCollapse and ready and not timed
             local entry = {
                 id = id, key = id, name = label.name,
@@ -1201,7 +1200,10 @@ local function BuildQuests(sort)
                 end
             end
             if origin then
-                local _, _, _, range = addon.QuestData.GetNearestQuestLocation(quest or label, origin)
+                -- Keep ordinary quest identity for location caching. A proxy
+                -- can deny individual location fields, so use the guarded label.
+                local target = quest and getmetatable(quest) == nil and quest or label
+                local _, _, _, range = addon.QuestData.GetNearestQuestLocation(target, origin)
                 entry.range = range or math.huge
             end
             watched[#watched + 1] = entry

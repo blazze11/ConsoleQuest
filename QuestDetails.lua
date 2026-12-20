@@ -74,13 +74,11 @@ function addon.GetFollowUps(questId)
 end
 
 local function ZoneName(id, quest)
-    if (issecretvalue and issecretvalue(quest)) or type(quest) ~= "table"
-        or (issecrettable and issecrettable(quest)) then quest = nil end
-    local header = ReadAPIResult(addon.GetCachedTrackerZone, id) or (quest and quest.zoneName)
+    local header = ReadAPIResult(addon.GetCachedTrackerZone, id) or addon.GetTrackerDisplayField(quest, "zoneName")
     if not (issecretvalue and issecretvalue(header)) and type(header) == "string" and header ~= "" then
         return header
     end
-    local zone = quest and quest.zoneOrSort
+    local zone = addon.GetTrackerDisplayField(quest, "zoneOrSort")
     if (issecretvalue and issecretvalue(zone)) or type(zone) ~= "number" then
         zone = ReadAPIResult(questData.Quest, id, "zoneOrSort")
     end
@@ -162,9 +160,7 @@ end
 local function DisplayQuest(id)
     if not addon.IsQuestInLog(id) then return nil, false end
     local quest = ReadAPIResult(addon.GetCachedTrackerQuest, id)
-    if IsObjectiveTable(quest) and not (issecretvalue and issecretvalue(quest.Id)) and quest.Id == id then
-        return quest, true
-    end
+    if addon.GetTrackerDisplayField(quest, "Id") == id then return quest, true end
     return nil, true
 end
 
@@ -243,7 +239,7 @@ local function NativeObjectiveLines(id, quest, formatLine)
             if (issecretvalue and issecretvalue(finished)) or type(finished) ~= "boolean" then finished = nil end
             -- Only a native confirmation can finish an event ahead of its own flag.
             if kind == "event" and finished == false then
-                local _, confirmed = addon.GetQuestLogState(id, quest)
+                local _, confirmed = addon.GetQuestLogState(id, quest, true)
                 if confirmed then finished = true end
             end
             if issecretvalue and (issecretvalue(objective.numRequired) or issecretvalue(objective.numFulfilled)) then
@@ -300,7 +296,7 @@ end
 local function ObjectiveLines(id, quest, formatLine, preferNative, instructions)
     local list = {}
     if not IsObjectiveTable(quest) then quest = nil end
-    local rows = quest and quest.Objectives
+    local rows = addon.GetTrackerDisplayField(quest, "Objectives")
     if not IsObjectiveTable(rows) then rows = nil end
     local nativeLines, native, allReadable
     if preferNative then
