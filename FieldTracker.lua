@@ -696,6 +696,9 @@ local function PartyObjectiveIndices(rows)
     return indices
 end
 
+-- Quest Details also uses the localized label after a hand-in.
+addon.SplitObjectiveCounter = SplitPartyObjective
+
 -- The journal needs the full player's list, even when the party tooltip
 -- includes only one of several counters. Keep live wording and order, but
 -- prefer party counts to a potentially stale cached count for the same goal.

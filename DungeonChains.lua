@@ -301,12 +301,17 @@ local function IsQuestFlaggedComplete(id, exclusive)
     return flagged == true
 end
 
-local function IsTurnedIn(id)
-    if IsQuestFlaggedComplete(id) then return true end
+-- Quest Details distinguishes a hand-in from credit for an equivalent quest.
+function addon.GetTurnedInQuestID(id)
+    if IsQuestFlaggedComplete(id) then return id end
     local override = questOverrides[id]
     for _, alternate in ipairs(override and override.equivalents or {}) do
-        if IsQuestFlaggedComplete(alternate) then return true end
+        if IsQuestFlaggedComplete(alternate) then return alternate end
     end
+end
+
+local function IsTurnedIn(id)
+    if addon.GetTurnedInQuestID(id) then return true end
 end
 
 addon.IsDungeonQuestTurnedIn = IsTurnedIn

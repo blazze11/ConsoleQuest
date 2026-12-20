@@ -158,7 +158,8 @@ end
 -- Live membership decides whether to show player progress. The tracker's
 -- existing display rows are optional when native text is incomplete.
 local function DisplayQuest(id)
-    if not addon.IsQuestInLog(id) then return nil, false end
+    local accepted = addon.IsQuestInLog(id, true)
+    if not accepted then return nil, accepted end
     local quest = ReadAPIResult(addon.GetCachedTrackerQuest, id)
     if addon.GetTrackerDisplayField(quest, "Id") == id then return quest, true end
     return nil, true
@@ -293,6 +294,31 @@ local function FinishedPreviousStage(id, rows)
     return true
 end
 
+local function StoredObjectiveLines(id, formatLine, list)
+    local stored = ReadAPIResult(questData.Quest, id, "objectivesText")
+    if HasObjectiveText(stored) then
+        list[1] = formatLine(stored, false)
+    elseif IsObjectiveTable(stored) then
+        for _, text in ipairs(stored) do
+            if HasObjectiveText(text) then
+                list[#list + 1] = formatLine(text, false)
+            end
+        end
+    end
+    local weekly = weeklyQuests[id]
+    if #list == 0 and weekly then
+        local _, dungeons = addon.GetDungeonCatalogue()
+        local objectives = {}
+        for area, objective in pairs(weekly.objectives or {}) do
+            local dungeon = dungeons[area]
+            objectives[#objectives + 1] = dungeon and (dungeon.name .. "  ·  " .. objective) or objective
+        end
+        table.sort(objectives)
+        for _, objective in ipairs(objectives) do list[#list + 1] = formatLine(objective, false) end
+    end
+    return list
+end
+
 local function ObjectiveLines(id, quest, formatLine, preferNative, instructions, colorMode)
     local list = {}
     if not IsObjectiveTable(quest) then quest = nil end
@@ -329,28 +355,7 @@ local function ObjectiveLines(id, quest, formatLine, preferNative, instructions,
         end
         if HasObjectiveText(instructions) then return {formatLine(instructions, false)} end
     end
-    local stored = ReadAPIResult(questData.Quest, id, "objectivesText")
-    if HasObjectiveText(stored) then
-        list[1] = formatLine(stored, false)
-    elseif IsObjectiveTable(stored) then
-        for _, text in ipairs(stored) do
-            if HasObjectiveText(text) then
-                list[#list + 1] = formatLine(text, false)
-            end
-        end
-    end
-    local weekly = weeklyQuests[id]
-    if #list == 0 and weekly then
-        local _, dungeons = addon.GetDungeonCatalogue()
-        local objectives = {}
-        for area, objective in pairs(weekly.objectives or {}) do
-            local dungeon = dungeons[area]
-            objectives[#objectives + 1] = dungeon and (dungeon.name .. "  ·  " .. objective) or objective
-        end
-        table.sort(objectives)
-        for _, objective in ipairs(objectives) do list[#list + 1] = formatLine(objective, false) end
-    end
-    return list
+    return StoredObjectiveLines(id, formatLine, list)
 end
 
 local missingObjectives = "No objective text available"
@@ -398,9 +403,37 @@ local function JournalObjective(text, completed, _, native)
     return text
 end
 
+local function TurnedInObjectives(id, accepted, override)
+    -- Require confirmed absence. An active repeatable can have prior credit.
+    if accepted ~= false or not addon.GetTurnedInQuestID then return end
+    local credit = addon.GetTurnedInQuestID(id)
+    if not credit then return end
+    local list = StoredObjectiveLines(id, ObjectiveText, {})
+    if #list == 0 then
+        local entry = addon.foreverDungeonQuestOverrides and addon.foreverDungeonQuestOverrides[id]
+        list[1] = override or (entry and entry.objective)
+    end
+    if #list == 0 then
+        -- WoW can return fresh 0/N counters after hand-in. Use only labels
+        -- when the database has no written instructions for this quest.
+        local rows = ReadAPIResult(questLog.GetQuestObjectives, id)
+        for _, row in ipairs(IsObjectiveTable(rows) and rows or {}) do
+            local text = addon.GetTrackerDisplayField(row, "text")
+            if HasObjectiveText(text) then
+                local label = ReadAPIResult(addon.SplitObjectiveCounter, text) or text
+                if not label:find("%d+%s*/%s*%d+") then list[#list + 1] = label end
+            end
+        end
+    end
+    local status = credit == id and "Turned in" or "Completed via another quest"
+    table.insert(list, 1, colorCodes.completed .. status .. "|r")
+    return list
+end
+
 local function Objectives(id, quest, override, instructions)
-    local list = ObjectiveLines(id, quest, JournalObjective, quest ~= nil or addon.IsQuestInLog(id),
-        not override and instructions or false)
+    local accepted = quest ~= nil or addon.IsQuestInLog(id, true)
+    local list = TurnedInObjectives(id, accepted, override)
+        or ObjectiveLines(id, quest, JournalObjective, accepted, not override and instructions or false)
     if #list > 0 then return table.concat(list, "\n") end
     return override or (HasObjectiveText(instructions) and instructions) or missingObjectives
 end
@@ -409,7 +442,7 @@ function addon.GetChainTrackerObjectives(id, includeUnlogged, stepName)
     local quest, accepted = DisplayQuest(id)
     if not (accepted or includeUnlogged) then return end
 
-    local objectives = ObjectiveLines(id, quest, ObjectiveText, accepted)
+    local objectives = TurnedInObjectives(id, accepted) or ObjectiveLines(id, quest, ObjectiveText, accepted)
     if #objectives == 0 then return missingObjectives end
     local title = stepName and PlainObjectiveText(stepName)
     local visible = {}
