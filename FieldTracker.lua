@@ -72,7 +72,7 @@ function addon.GetTrackerQuestSnapshot(withLabels, requireFresh)
         if questLabels then snapshotRevision = snapshotRevision + 1 end
         questSources = {}
         for id, quest in pairs(questSnapshot) do questSources[id] = quest end
-        questLabels, labelsComplete = addon.ReadQuestLogLabels(questSnapshot, addon.lastLevelUp)
+        questLabels, labelsComplete = addon.ReadQuestLogLabels(questSnapshot, addon.lastLevelUp, nativeFallback ~= nil)
         -- With no source records, keep a verified list across a partial log
         -- read. These display rows never enter the action or source cache.
         if next(questSources) then

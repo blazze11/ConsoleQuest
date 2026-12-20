@@ -197,13 +197,16 @@ end
 -- Only the tracker and journal need the optional display fields.
 local function ReadQuestIDs(labels, levelUp)
     local ids, count, index = {}, 0, 1
-    local header, duplicate
+    local header, duplicate, ambiguousHeader
     while true do
         local row = log.GetInfo(index)
         if IsSecret(row) then return end
         if row == nil then break end
-        if not IsReadableTable(row) or IsSecret(row.isHeader) then return end
-        if row.isHeader then
+        if not IsReadableTable(row) then return end
+        local isHeader = row.isHeader
+        if IsSecret(isHeader) then return end
+        if isHeader then
+            if isHeader ~= true then ambiguousHeader = true end
             if labels then header = ReadTitle(row.title) end
         else
             local id = row.questID
@@ -224,11 +227,18 @@ local function ReadQuestIDs(labels, levelUp)
     end
     if log.GetNumQuestLogEntries then
         local visible, total = log.GetNumQuestLogEntries()
-        if IsSecret(total) or (type(total) == "number" and count < total) then return end
+        if IsSecret(total) then return end
+        local validVisible = not IsSecret(visible) and type(visible) == "number" and visible >= 0 and visible % 1 == 0
+        if type(total) == "number" and count < total then
+            -- Only a clean, short scan can use candidate IDs for display.
+            if labels and not duplicate and not ambiguousHeader and validVisible and total % 1 == 0 then
+                return nil, false, total
+            end
+            return
+        end
         -- Headers count as visible entries too. Matching the quest total
         -- alone cannot prove we reached the end of a rebuilding log.
-        return ids, not duplicate and count == total and not IsSecret(visible)
-            and type(visible) == "number" and visible >= 0 and visible % 1 == 0 and visible < index
+        return ids, not duplicate and count == total and validVisible and visible < index
     end
     return ids
 end
@@ -294,13 +304,41 @@ function addon.GetDisplayLocationSource(label, source)
     return label
 end
 
--- Only an unambiguous, complete log can replace Questie's membership.
--- Keep enrichment optional so new quests can appear before Questie catches up.
-function addon.ReadQuestLogLabels(quests, levelUp)
+-- Some Questie builds can list active IDs before WoW exposes every row.
+-- Require agreement with both the readable rows and WoW's current membership.
+local function ConfirmDisplayIDs(total, native)
+    local api = IsReadableTable(Questie) and Questie.API
+    local ready = IsReadableTable(api) and api.isReady
+    if IsSecret(ready) or ready ~= true then return end
+    local read, onQuest = api.GetActiveQuestIds, log.IsOnQuest
+    if IsSecret(read) or type(read) ~= "function" or IsSecret(onQuest) or type(onQuest) ~= "function" then return end
+    local candidates = read()
+    if not IsReadableTable(candidates) then return end
+    local ids, count = {}, 0
+    for index, id in next, candidates do
+        if not IsQuestID(index) or index % 1 ~= 0 or index > total
+            or not IsQuestID(id) or id % 1 ~= 0 or ids[id] then return end
+        ids[id], count = true, count + 1
+    end
+    if count ~= total then return end
+    for id in pairs(native) do if not ids[id] then return end end
+    for id in pairs(ids) do
+        local active = onQuest(id)
+        if IsSecret(active) or active ~= true then return end
+    end
+    return ids
+end
+
+-- Only a complete log can replace existing tracker rows or a verified cache.
+function addon.ReadQuestLogLabels(quests, levelUp, hasVerifiedLabels)
     local native, labels, members, complete = {}, {}, quests
     if log.GetInfo then
-        local ok, ids, verified = pcall(ReadQuestIDs, native, levelUp)
+        local ok, ids, verified, shortTotal = pcall(ReadQuestIDs, native, levelUp)
         if log.GetNumQuestLogEntries then complete = ok and verified == true end
+        if shortTotal and not hasVerifiedLabels and not next(quests) then
+            ok, ids = pcall(ConfirmDisplayIDs, shortTotal, native)
+            if ok and ids then members = ids end
+        end
         if not ok or not ids then native = {}
         elseif complete then members = ids end
     end
