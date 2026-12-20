@@ -4,7 +4,6 @@ local colors, colorCodes = addon.JournalColors, addon.JournalColorCodes
 local questData = addon.QuestData
 local trackerData = QuestieLoader:ImportModule("TrackerData")
 local weeklyQuests = addon.foreverDungeonWeeklies or {}
-local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
 local questReputation = QuestieLoader:ImportModule("QuestieReputation")
 local questLog = C_QuestLog or {}
 local rewardDataAvailable = HaveQuestRewardData or HaveQuestData or questLog.HaveQuestData
@@ -77,20 +76,27 @@ function addon.GetFollowUps(questId)
 end
 
 local function ZoneName(id, quest)
-    local header = addon.GetCachedTrackerZone and addon.GetCachedTrackerZone(id) or (quest and quest.zoneName)
+    if (issecretvalue and issecretvalue(quest)) or type(quest) ~= "table"
+        or (issecrettable and issecrettable(quest)) then quest = nil end
+    local header = ReadAPIResult(addon.GetCachedTrackerZone, id) or (quest and quest.zoneName)
     if not (issecretvalue and issecretvalue(header)) and type(header) == "string" and header ~= "" then
         return header
     end
-    local zone = (quest and quest.zoneOrSort) or ReadAPIResult(questData.Quest, id, "zoneOrSort")
+    local zone = quest and quest.zoneOrSort
+    if (issecretvalue and issecretvalue(zone)) or type(zone) ~= "number" then
+        zone = ReadAPIResult(questData.Quest, id, "zoneOrSort")
+    end
     local areaName = addon.GetQuestAreaName(zone)
     if areaName then return areaName end
     local mapId = ReadAPIResult(questData.GetQuestUiMapID, id)
-    local map = mapId and C_Map and C_Map.GetMapInfo(mapId)
-    if map then
-        return map.name
+    local map = mapId and ReadAPIResult(C_Map and C_Map.GetMapInfo, mapId)
+    if type(map) == "table" and not (issecrettable and issecrettable(map)) then
+        local name = map.name
+        if not (issecretvalue and issecretvalue(name)) and type(name) == "string" and name ~= "" then return name end
     end
-    if type(zone) == "number" and zone < 0 and trackerUtils.GetCategoryNameByID then
-        return trackerUtils:GetCategoryNameByID(zone)
+    if type(zone) == "number" and zone < 0 then
+        local category = addon.foreverQuestCategories and addon.foreverQuestCategories[zone]
+        if category then return ReadAPIResult(addon.TranslateQuestLabel, category) or category end
     end
 end
 

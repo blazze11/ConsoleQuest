@@ -2,7 +2,6 @@ local _, addon = ...
 local questData = addon.QuestData
 local distanceUtils = QuestieLoader:ImportModule("DistanceUtils")
 local professions = QuestieLoader:ImportModule("QuestieProfessions")
-local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
 local questInfo = addon.foreverQuestInfo or {}
 local unavailableStatus = "Currently unavailable"
 
@@ -1157,10 +1156,9 @@ function addon.GetDungeonQuestProgress(dungeon)
 end
 
 function addon.GetQuestAreaName(area)
-    if type(area) ~= "number" or area <= 0 then return end
-    local name = questData.GetZoneName and questData.GetZoneName(area)
-    if name then return name end
-    if trackerUtils.GetZoneNameByID then return trackerUtils:GetZoneNameByID(area) end
+    if IsSecret(area) or type(area) ~= "number" or area <= 0 then return end
+    local name = Read(questData.GetZoneName, area)
+    if type(name) == "string" and name ~= "" then return name end
 end
 
 function addon.GetQuestLocation(id, field)
