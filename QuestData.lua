@@ -1166,10 +1166,9 @@ local function ScanObjectives(search, objectives, locations, useFinished)
     end
 end
 
--- X can use a verified live slot while Questie's map record is absent.
--- Do not pick a target from the display cache or fall back to unmatched
--- tracker spawns. The finished flag also covers unfinished 1/1 actions.
-function data.GetNearestLogObjective(id, quest)
+-- X checks live finished flags, including unfinished 1/1 actions. The
+-- third result distinguishes a verified empty route from missing data.
+function data.GetNearestLogObjective(id, quest, allowStandalone)
     if not PositiveInteger(id) or not data.IsReady() or not data.IsZoneDataReady()
         or not addon.IsActiveQuestForMap(id, quest) then return end
     local ok, match = pcall(ReadNativeLocations, id, quest and quest.Objectives)
@@ -1178,15 +1177,21 @@ function data.GetNearestLogObjective(id, quest)
     for _, row in ipairs(match.rows) do
         if not row.Completed then active = true break end
     end
-    if not active then return end
+    -- Standalone tracker markers can remain useful after the last visible
+    -- slot. Do not invent a destination from an empty or blank log alone.
+    if not active and not allowStandalone then return end
+    local tracked = quest and quest.SpecialObjectives
     local search = NewSearch()
     ScanObjectives(search, match.rows, match.lists, true)
-    local tracked = quest and quest.SpecialObjectives
-    if not (issecretvalue and issecretvalue(tracked)) and (tracked == nil or (ReadableTable(tracked) and next(tracked))) then
+    local verified = ReadableTable(tracked) and not next(tracked)
+    if not Restricted(tracked) and (tracked == nil or (type(tracked) == "table" and not verified)) then
         local loaded, extra, special = pcall(ReadNativeSpecial, id, match, tracked, true)
-        if loaded then ScanObjectives(search, extra, special, true) end
+        if loaded and extra then
+            ScanObjectives(search, extra, special, true)
+            verified = true
+        end
     end
-    return search.point, search.area
+    return search.point, search.area, verified
 end
 
 function data.GetNearestQuestLocation(quest, origin, state)

@@ -1247,12 +1247,14 @@ local function QuestMapDestination(id)
     local turnInMap, turnInQuest, turnInSpawn = QuestTurnInDestination(id)
     if turnInMap then return turnInMap, turnInQuest, turnInSpawn, true end
     local quest, capabilities, accepted = addon.GetQuestActionContext(id)
-    if capabilities and capabilities.canNavigateQuest then
-        local ok, spawn, areaId = pcall(questData.GetNearestQuestLocation, quest)
-        local mapId = ok and spawn and areaId and questData.GetUiMapIdByAreaId(areaId)
-        if mapId and mapId > 0 then return mapId, capabilities.quest, spawn end
-    elseif accepted then
-        local ok, spawn, areaId = pcall(questData.GetNearestLogObjective, id, quest)
+    if accepted then
+        local matched = capabilities and capabilities.canNavigateQuest
+        local ok, spawn, areaId, verified = pcall(questData.GetNearestLogObjective, id, quest, matched)
+        -- Nearest can include markers linked to a completed step. Use it
+        -- only when the live log cannot resolve the full set of targets.
+        if not verified and matched then
+            ok, spawn, areaId = pcall(questData.GetNearestQuestLocation, quest)
+        end
         local mapId = ok and spawn and areaId and questData.GetUiMapIdByAreaId(areaId)
         -- Highlighting only needs the ID. A native location grants no
         -- Questie focus or pin-toggle permissions.
