@@ -8,9 +8,17 @@ BINDING_HEADER_QUESTIE_CONTROLLER_DETAILS = "Console Quest"
 BINDING_NAME_QUESTIE_CONTROLLER_TRACKER = "Tracker"
 BINDING_NAME_QUESTIE_CONTROLLER_JOURNAL = "Open Field Journal"
 
-local trackerMenu = QuestieLoader:ImportModule("TrackerMenu")
+-- Each compatibility module can be withheld independently of the public API.
+local function OptionalTrackerModule(import)
+    if not QuestieLoader then return end
+    local ok, module = pcall(import)
+    if ok and type(module) == "table" and not (issecretvalue and issecretvalue(module))
+        and not (issecrettable and issecrettable(module)) then return module end
+end
+
+local trackerMenu = OptionalTrackerModule(function() return QuestieLoader:ImportModule("TrackerMenu") end)
 local questData = addon.QuestData
-local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
+local trackerUtils = OptionalTrackerModule(function() return QuestieLoader:ImportModule("TrackerUtils") end)
 local questieAPI = Questie.API
 
 local sorts = {
@@ -1651,8 +1659,12 @@ end
 -- Questie can change focus without changing Blizzard supertracking.
 -- Keep external changes visible until Questie offers a focus callback.
 for _, method in ipairs({"FocusQuest", "UnFocus"}) do
-    if type(trackerUtils[method]) == "function" then
-        hooksecurefunc(trackerUtils, method, RefreshAfterLayout)
+    if trackerUtils then
+        pcall(function()
+            if type(trackerUtils[method]) == "function" then
+                hooksecurefunc(trackerUtils, method, RefreshAfterLayout)
+            end
+        end)
     end
 end
 
@@ -2121,17 +2133,45 @@ local function CenterOpenedMap(request)
 end
 
 local function OpenQuestMap(mapId)
+    local map = WorldMapFrame
+    local readable, current = pcall(function()
+        local shown = map and map:IsShown()
+        if not (issecretvalue and issecretvalue(shown)) and shown then return map:GetMapID() end
+    end)
+    local opening = not readable or (issecretvalue and issecretvalue(current)) or current ~= mapId
     if C_Map and C_Map.OpenWorldMap then
         local ok, opened = pcall(C_Map.OpenWorldMap, mapId)
-        return ok and not (issecretvalue and issecretvalue(opened)) and opened ~= false
+        return ok and not (issecretvalue and issecretvalue(opened)) and opened ~= false, opening
     end
-    local map = WorldMapFrame
     if not (map and map.IsShown and map.Show and map.SetMapID) then return false end
     local ok = pcall(function()
         if not map:IsShown() then map:Show() end
         map:SetMapID(mapId)
     end)
-    return ok
+    return ok, opening
+end
+
+local function HighlightQuestPins(id, quest, opening)
+    -- The public API only pulses placed icons. Until the destination is
+    -- visible, success can mean another pin for this quest on the old view.
+    local function FlashRegistered()
+        if type(trackerUtils.FlashFinisher) == "function" then
+            local result = trackerUtils:FlashFinisher(quest)
+            return not (issecretvalue and issecretvalue(result)) and result ~= false
+        end
+    end
+    if opening and trackerUtils then
+        local ok, flashed = pcall(FlashRegistered)
+        if ok and flashed then return end
+    end
+    if questieAPI and questieAPI.isReady then
+        local ok, flashed = pcall(function()
+            local highlight = questieAPI.HighlightQuestOnMap
+            if type(highlight) == "function" then return highlight(id) end
+        end)
+        if ok and not (issecretvalue and issecretvalue(flashed)) and flashed == true then return end
+    end
+    if not opening and trackerUtils then pcall(FlashRegistered) end
 end
 
 local function OpenJournalMap(mapId, id, quest, spawn)
@@ -2142,7 +2182,8 @@ local function OpenJournalMap(mapId, id, quest, spawn)
     local request = api and api.IsStitched and api.WorldFromMap and api.ShowWorld
         and {api = api, id = id, mapId = mapId, spawn = spawn}
     mapCenterRequest = request
-    if not OpenQuestMap(mapId) then
+    local opened, opening = OpenQuestMap(mapId)
+    if not opened then
         mapCenterRequest = nil
         return
     end
@@ -2166,7 +2207,7 @@ local function OpenJournalMap(mapId, id, quest, spawn)
     end
     panel:Hide()
     if id then SelectQuestInMapLog(id) end
-    if quest and trackerUtils.FlashFinisher then trackerUtils:FlashFinisher(quest) end
+    if quest then HighlightQuestPins(id, quest, request or opening) end
 end
 
 function QuestieControllerDetails_ShowQuestOnMap(questId)
@@ -2351,16 +2392,24 @@ end
 -- Questie owns persistent objective pin visibility and the map redraw.
 -- Only this action still needs its menu builder.
 local function AddQuestPinAction(options, quest)
-    if not (trackerMenu and trackerMenu.addShowHideQuestsOption) then return end
-    local hidden, first = quest.HideIcons, #options + 1
-    trackerMenu.addShowHideQuestsOption(options, quest)
-    for i = first, #options do
-        local option = options[i]
-        option.text = hidden and "Show Questie Objective Pins" or "Hide Questie Objective Pins"
-        option.icon = hidden and "focus" or "conceal"
-        option.description = hidden and "Allow Questie to show this quest's objective pins again."
-            or "Hides this quest's objective pins on the map and minimap. Turn-in pins stay visible."
-    end
+    if not trackerMenu then return end
+    -- Isolate a missing or partially built Questie option from our RB menu.
+    local ok, toggle = pcall(function()
+        local add = trackerMenu.addShowHideQuestsOption
+        if type(add) ~= "function" then return end
+        local menu = {}
+        add(menu, quest)
+        return menu[1] and menu[1].func
+    end)
+    if not ok or type(toggle) ~= "function" then return end
+    local hidden = quest.HideIcons
+    options[#options + 1] = {
+        text = hidden and "Show Questie Objective Pins" or "Hide Questie Objective Pins",
+        icon = hidden and "focus" or "conceal",
+        description = hidden and "Allow Questie to show this quest's objective pins again."
+            or "Hides this quest's objective pins on the map and minimap. Turn-in pins stay visible.",
+        func = function() pcall(toggle) end,
+    }
 end
 
 -- Some delivery quests have a finisher before WoW confirms the turn-in.
@@ -2372,8 +2421,9 @@ local function ShowFallbackTurnIn(id, expected)
     local finishers = questData.GetQuestFinishers(id, expected)
     local point, area = questData.GetNearestEndpoint(finishers)
     local map = point and area and questData.GetUiMapIdByAreaId(area)
-    if not map or map <= 0 or not OpenQuestMap(map) then return end
-    if trackerUtils.FlashFinisher then trackerUtils:FlashFinisher(expected) end
+    if not map or map <= 0 then return end
+    local opened, opening = OpenQuestMap(map)
+    if opened then HighlightQuestPins(id, expected, opening) end
 end
 
 local function AddQuestLinkActions(options, quest)
