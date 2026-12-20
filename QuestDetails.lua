@@ -225,7 +225,7 @@ local function BlizzardQuestText(id)
     return description, objectives
 end
 
-local function NativeObjectiveLines(id, quest, formatLine)
+local function NativeObjectiveLines(id, quest, formatLine, colorMode)
     local native = ReadAPIResult(questLog.GetQuestObjectives, id)
     if not IsObjectiveTable(native) then return {} end
     local lines, allReadable = {}, true
@@ -248,7 +248,7 @@ local function NativeObjectiveLines(id, quest, formatLine)
                 allReadable = false
             end
             if HasObjectiveText(objective.text, kind) then
-                lines[#lines + 1] = formatLine(objective.text, finished, nil, objective, kind)
+                lines[#lines + 1] = formatLine(objective.text, finished, nil, objective, kind, colorMode)
             else
                 allReadable = false
             end
@@ -293,14 +293,14 @@ local function FinishedPreviousStage(id, rows)
     return true
 end
 
-local function ObjectiveLines(id, quest, formatLine, preferNative, instructions)
+local function ObjectiveLines(id, quest, formatLine, preferNative, instructions, colorMode)
     local list = {}
     if not IsObjectiveTable(quest) then quest = nil end
     local rows = addon.GetTrackerDisplayField(quest, "Objectives")
     if not IsObjectiveTable(rows) then rows = nil end
     local nativeLines, native, allReadable
     if preferNative then
-        nativeLines, native, allReadable = NativeObjectiveLines(id, quest, formatLine)
+        nativeLines, native, allReadable = NativeObjectiveLines(id, quest, formatLine, colorMode)
         if allReadable and #nativeLines > 0 and (not rows or #nativeLines >= #rows or FinishedPreviousStage(id, rows)) then
             return nativeLines, native, "text"
         end
@@ -312,12 +312,12 @@ local function ObjectiveLines(id, quest, formatLine, preferNative, instructions)
             -- Keep readable labels aligned with their map targets even if completion is private.
             local completed = not (issecretvalue and issecretvalue(objective.Completed)) and objective.Completed == true
             local color = completed and colorCodes.completed or "|cfff2e8d5"
-            list[#list + 1] = formatLine(color .. objective.Description .. "|r", completed, objective)
+            list[#list + 1] = formatLine(color .. objective.Description .. "|r", completed, objective, nil, nil, colorMode)
         end
     end
     if #list > 0 then return list, rows, "Description" end
 
-    if not preferNative then nativeLines, native = NativeObjectiveLines(id, quest, formatLine) end
+    if not preferNative then nativeLines, native = NativeObjectiveLines(id, quest, formatLine, colorMode) end
     if #nativeLines > 0 then return nativeLines, native, "text" end
 
     -- Deliveries can have instructions but no objective rows. The journal
@@ -445,9 +445,8 @@ end
 local counterTypes = {monster = true, item = true, object = true, reputation = true, killcredit = true, spell = true}
 
 -- The tracker, map and party views share the same 254-step palette.
-local function ObjectiveColor(completed, amount)
-    local profile = Questie and Questie.db and Questie.db.profile
-    local mode = profile and profile.trackerColorObjectives
+local function ObjectiveColor(completed, amount, mode)
+    if mode == nil then mode = addon.QuestieDisplayOptions.trackerColorObjectives end
     if not mode or mode == "minimal" or mode == "white" then return "|cFFEEEEEE" end
     if mode == "whiteAndGreen" then return completed and "|cFF28ff28" or "|cFFededed" end
     local r, g, b
@@ -470,7 +469,7 @@ function addon.GetObjectiveCountColor(done, total)
     return ObjectiveColor(done == total, math.max(0, math.min(1, done / total)))
 end
 
-local function TrackerObjective(text, completed, objective, native, kind)
+local function TrackerObjective(text, completed, objective, native, kind, colorMode)
     if issecretvalue and issecretvalue(completed) then completed = false end
     local collected, needed
     if native then
@@ -487,19 +486,19 @@ local function TrackerObjective(text, completed, objective, native, kind)
     if objective or native then
         -- Events and unknown types change color only on confirmed completion.
         local amount = (completed or counterTypes[kind]) and progress or 0
-        text = ObjectiveColor(completed, amount) .. (objective and objective.Description or text)
+        text = ObjectiveColor(completed, amount, colorMode) .. (objective and objective.Description or text)
     end
     return {text = text, completed = not not completed, progress = progress}
 end
 
-function addon.GetFieldQuestObjectives(id, quest)
+function addon.GetFieldQuestObjectives(id, quest, colorMode)
     if not IsObjectiveTable(quest) then
         local accepted
         quest, accepted = DisplayQuest(id)
         if not accepted then return end
     end
     -- Native progress can advance before Questie refreshes its cached objective rows.
-    return ObjectiveLines(id, quest, TrackerObjective, true)
+    return ObjectiveLines(id, quest, TrackerObjective, true, nil, colorMode)
 end
 
 local function RewardItemCount(api, id)

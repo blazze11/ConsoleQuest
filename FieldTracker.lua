@@ -732,7 +732,7 @@ end
 
 function field:GetPartyProgress(id, allowUntracked, nativeRows, journalRows)
     if not id or InCombatLockdown() or not IsInGroup() or not addon.IsQuestieReady()
-        or not Questie.db.profile.enableTooltips or not (C_TooltipInfo and C_TooltipInfo.GetQuestPartyProgress) then return end
+        or not addon.QuestieDisplayOptions.enableTooltips or not (C_TooltipInfo and C_TooltipInfo.GetQuestPartyProgress) then return end
     -- A nearby pin can belong to a party member alone. A stale local row
     -- must never supply player progress for that pin.
     local accepted = addon.IsQuestInLog(id, true)
@@ -844,15 +844,15 @@ local function StyleNativePartyTooltip(tooltip)
 
     local member
     local function Active(frame)
-        return frame == tooltip and nativePartyQuest and not frame:IsForbidden() and Questie.db.profile.enableTooltips
+        return frame == tooltip and nativePartyQuest and not frame:IsForbidden() and addon.QuestieDisplayOptions.enableTooltips
     end
     local function LeftLine(row)
         local index = row.lineIndex
         if not IsSecret(index) and type(index) == "number" then return tooltip:GetLeftLine(index) end
     end
     local function Title(id, quest)
-        local profile = Questie.db.profile
-        local showId = type(profile.showQuestIDs) == "table" and profile.showQuestIDs.tooltip
+        local profile = addon.QuestieDisplayOptions
+        local showId = profile.tooltipQuestIDs
         local name = addon.QuestData.Quest(id, "name")
         if not IsSecret(name) and type(name) == "string" and name ~= "" then
             local state = addon.GetQuestLogState(id, quest)
@@ -898,7 +898,7 @@ local function StyleNativePartyTooltip(tooltip)
         if not IsSecret(text) and type(text) ~= "string" then return end
         -- Native completed rows retain their checkmark. Only use public
         -- counters for progress colors, never parse restricted display text.
-        local mode = Questie.db.profile.trackerColorObjectives
+        local mode = addon.QuestieDisplayOptions.trackerColorObjectives
         local color = mode and mode ~= "white" and mode ~= "minimal"
             and not IsSecret(row.numFulfilled) and not IsSecret(row.numRequired)
             and type(row.numFulfilled) == "number" and type(row.numRequired) == "number" and row.numRequired > 0
@@ -941,9 +941,9 @@ local function RefreshPartyTooltip()
     local onLeft = x and x * row:GetEffectiveScale() < UIParent:GetWidth() * UIParent:GetEffectiveScale() / 2
     partyTooltip:SetOwner(row, onLeft and "ANCHOR_RIGHT" or "ANCHOR_LEFT")
     if progress then
-        local profile = Questie.db.profile
+        local profile = addon.QuestieDisplayOptions
         partyTooltip:SetText(addon.GetQuestLogTitle(quest, profile.enableTooltipsQuestLevel,
-            type(profile.showQuestIDs) == "table" and profile.showQuestIDs.tooltip))
+            profile.tooltipQuestIDs))
         local screenHeight = UIParent:GetHeight() * UIParent:GetEffectiveScale() / partyTooltip:GetEffectiveScale()
         local remaining = math.floor((screenHeight - 60) / 18)
         for i, group in ipairs(progress) do
@@ -1168,6 +1168,8 @@ local function BuildQuests(sort)
     local watched = {}
     local autoCollapse = QuestieControllerDetailsSettings.autoCollapseCompletedQuests ~= false
     local timedQuests = ReadQuestTimers()
+    local showLevel = addon.QuestieDisplayOptions.trackerShowQuestLevel
+    local colorMode = addon.QuestieDisplayOptions.trackerColorObjectives or "white"
     local _, _, labels = addon.GetTrackerQuestSnapshot(true)
     -- Compare all watched quests from the same position for this sort.
     local origin = sort == "byProximity" and addon.QuestData.GetPlayerWorldPosition()
@@ -1180,7 +1182,7 @@ local function BuildQuests(sort)
             local autoCollapsible = autoCollapse and ready and not timed
             local entry = {
                 id = id, key = id, name = label.name,
-                text = addon.GetQuestLogTitle(label, Questie.db.profile.trackerShowQuestLevel),
+                text = addon.GetQuestLogTitle(label, showLevel),
                 level = label.level, groupName = QuestZone(label),
                 isCollapsed = collapsed[id] == true or (autoCollapsible and not expandedCompletedQuests[id]) or false,
                 autoCollapsible = autoCollapsible, expandable = true,
@@ -1194,7 +1196,7 @@ local function BuildQuests(sort)
             if sort == "byComplete" then
                 entry.progress = ready and 1 or 0
                 if not ready then
-                    local objectives = addon.GetFieldQuestObjectives(id, quest) or {}
+                    local objectives = addon.GetFieldQuestObjectives(id, quest, colorMode) or {}
                     entry.progress = GetQuestProgress(objectives)
                     if not entry.isCollapsed then entry.objectives = objectives end
                 end
@@ -1227,7 +1229,7 @@ local function BuildQuests(sort)
         return firstQuest.id < secondQuest.id
     end
     table.sort(watched, CompareQuests)
-    return watched, labels
+    return watched, labels, colorMode
 end
 
 local function AddTrackerBranch(list, key, title, depth, count, combatSection)
@@ -1325,7 +1327,7 @@ local function AddChains(list, combatSection)
 end
 
 local function AddWatchedQuestRows(list, sort, combatSection)
-    local watched, labels = BuildQuests(sort)
+    local watched, labels, colorMode = BuildQuests(sort)
     if #watched == 0 then return end
     local section = AddTrackerBranch(list, "field:quests", "Quests", 0, #watched, combatSection)
     section.sortable, section.destination = true, "dungeon"
@@ -1340,7 +1342,7 @@ local function AddWatchedQuestRows(list, sort, combatSection)
         if not group or not group.isCollapsed then
             entry.depth = group and 2 or 1
             if not entry.isCollapsed and not entry.objectives then
-                entry.objectives = addon.GetFieldQuestObjectives(entry.id, labels[entry.id].source)
+                entry.objectives = addon.GetFieldQuestObjectives(entry.id, labels[entry.id].source, colorMode)
             end
             list[#list + 1] = entry
         end

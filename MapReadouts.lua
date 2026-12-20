@@ -53,7 +53,7 @@ end
 function readouts.OtherPlayerCoords(map)
     local tom = TomTomWorldFrame and VisibleText(TomTomWorldFrame.Player)
     if tom and tom:find("%d") then return true end
-    if Questie and Questie.db and Questie.db.profile and Questie.db.profile.mapCoordinatesEnabled
+    if addon.QuestieDisplayOptions.mapCoordinatesEnabled
         and (QuestieTitle(map.BorderFrame) or QuestieTitle(map.MiniBorderFrame)) then return true end
     for _, overlay in ipairs(map.overlayFrames or {}) do
         local text = overlay.PlayerCoords and VisibleText(overlay.PlayerCoords.Label)

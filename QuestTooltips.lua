@@ -50,15 +50,14 @@ local function GetNPCId(tooltip, data)
 end
 
 local function GetTooltipQuestTitle(id, profile, state)
-    local ids = profile.showQuestIDs
-    return addon.GetDatabaseQuestTitle(id, profile.enableTooltipsQuestLevel, type(ids) == "table" and ids.tooltip, state)
+    return addon.GetDatabaseQuestTitle(id, profile.enableTooltipsQuestLevel, profile.tooltipQuestIDs, state)
 end
 
 -- Some NPCs offer a quest through a dropped item instead of questStarts.
 -- Only consult the name index for unmatched offer icons, never for ordinary units.
 local function ItemOfferIDs(title, profile)
     local text = title:gsub(colorCode, ""):gsub("|r", "")
-    if type(profile.showQuestIDs) == "table" and profile.showQuestIDs.tooltip then
+    if profile.tooltipQuestIDs then
         local id = text:match(" %D*(%d+)%D*$")
         return id and {tonumber(id)}
     end
@@ -161,7 +160,7 @@ local function FindQuestTitleRows(tooltip, byTitle, matchNPC)
                 if id == nil and PrintedState(title) ~= 0 then
                     local plain = title:gsub(" |cFF%x%x%x%x%x%x[^|]+|r|r$", "|r")
                     local candidate = byTitle[MapTitleKey(plain, tooltip.ShownAsMapIcon)]
-                    if candidate and GetTooltipQuestTitle(candidate, Questie.db.profile, PrintedState(title)) == title then
+                    if candidate and GetTooltipQuestTitle(candidate, addon.QuestieDisplayOptions, PrintedState(title)) == title then
                         id = candidate
                     end
                 end
@@ -237,7 +236,7 @@ function addon.AddQuestTooltipDetails(tooltip, ids)
     if settings.mapQuestTags == false then
         return AddSingleQuestDetails(tooltip, details[ids[1]], true)
     end
-    local profile = Questie.db.profile
+    local profile = addon.QuestieDisplayOptions
     local byTitle = {}
     for id, quest in pairs(details) do
         if not tooltip.ShownAsMapIcon then
@@ -577,14 +576,10 @@ local function AddPanSummary(tooltip, entry, profile, detail, settings)
         end
         if settings.panReputation ~= false then AddPanReputation(tooltip, addon.GetPanReputationText(id)) end
     end
-    if entry.offer or entry.turnIn then
-        if UsePanOption(settings.panBreadcrumbs, profile.enableTooltipsBreadcrumbQuests) then
-            AddPanLinks(tooltip, panIcons.breadcrumb .. "Breadcrumb Quests", addon.GetPanBreadcrumbs(id), profile, settings)
-        end
+    if entry.breadcrumbs then
+        AddPanLinks(tooltip, panIcons.breadcrumb .. "Breadcrumb Quests", addon.GetPanBreadcrumbs(id), profile, settings)
     end
-    local followUps = profile.enableTooltipsNextInChain and (entry.offer or entry.turnIn
-        or profile.enableTooltipsNextInChainOnActiveQuests)
-    if UsePanOption(settings.panFollowUps, followUps) then
+    if entry.followUps then
         AddPanLinks(tooltip, panIcons.chain .. "Next in chain", addon.GetPanFollowUps(id), profile, settings)
     end
 end
@@ -628,6 +623,10 @@ local function ReadPanEntry(entry, expanded, questie, profile, settings, showPar
     end
     if expanded and profile then
         entry.xp, entry.money = PanRewards(id, settings)
+        local giver = entry.offer or entry.turnIn
+        entry.breadcrumbs = giver and UsePanOption(settings.panBreadcrumbs, profile.enableTooltipsBreadcrumbQuests)
+        local followUps = profile.enableTooltipsNextInChain and (giver or profile.enableTooltipsNextInChainOnActiveQuests)
+        entry.followUps = UsePanOption(settings.panFollowUps, followUps)
     end
     local indices = {}
     for index in pairs(entry.indices) do indices[#indices + 1] = index end
@@ -647,16 +646,22 @@ local function ReadPanEntry(entry, expanded, questie, profile, settings, showPar
     end
     return table.concat({id, entry.giver or "", tostring(entry.offer), tostring(entry.turnIn), tostring(active), tostring(entry.complete),
         table.concat(targets, "\n"), entry.objectives or "", entry.party and entry.party.key or "", table.concat(indices, ","),
-        table.concat(extras, "\n"), entry.xp or "", entry.money or ""}, "\t")
+        table.concat(extras, "\n"), entry.xp or "", entry.money or "",
+        entry.breadcrumbs and "1" or "", entry.followUps and "1" or ""}, "\t")
 end
 
 function addon.ShowPanQuestTooltip(hover)
     local tooltip, expanded = hover.tooltip, hover.mode == "expanded"
-    local profile = addon.IsQuestieReady() and Questie.db and Questie.db.profile
+    local profile = addon.IsQuestieReady() and addon.QuestieDisplayOptions
     local settings = QuestieControllerDetailsSettings or {}
     local showParty = profile and settings.panProgress ~= false
-        and UsePanOption(settings.panParty, profile.showPartyQuestObjectives ~= false)
+        and UsePanOption(settings.panParty, profile.showPartyQuestObjectives)
     local entries, ids, keys = PanEntries(hover, showParty), {}, {profile and "ready" or "waiting"}
+    -- A profile can become readable while the same pin and counters stay visible.
+    if profile then
+        keys[#keys + 1] = profile.enableTooltipsQuestLevel and "level" or ""
+        keys[#keys + 1] = profile.tooltipQuestIDs and "id" or ""
+    end
     for _, entry in ipairs(entries) do
         ids[#ids + 1] = entry.id
         keys[#keys + 1] = ReadPanEntry(entry, expanded, hover.questie, profile, settings, showParty)
@@ -779,7 +784,7 @@ end
 local function PreviewMapObjective(tooltip, settings, profile)
     AddPanTitle(tooltip, "|cffffff00[4] Vile Familiars|r", settings.panXP ~= false and "360 XP", nil, "Active")
     local target = settings.panTargets ~= false and "Vile Familiar (3-4)"
-    if settings.panProgress ~= false and UsePanOption(settings.panParty, profile.showPartyQuestObjectives ~= false) then
+    if settings.panProgress ~= false and UsePanOption(settings.panParty, profile.showPartyQuestObjectives) then
         local party = {{index = 1, title = "Vile Familiar slain", {name = "You", value = "4/12"},
             {name = "|cff69ccf0Tala|r", value = "7/12"}}}
         AddPanPartyRows(tooltip, {party = party, names = {target}, indices = {}, covered = {}}, true)
@@ -792,7 +797,7 @@ local function PreviewMapObjective(tooltip, settings, profile)
 end
 
 function addon.PreviewMapTooltip(tooltip, key, settings)
-    local profile = Questie.db and Questie.db.profile or {}
+    local profile = addon.QuestieDisplayOptions
     local objective = key == "panParty" or key == "panTargets" or key == "panProgress"
     -- Journal notes only appear on a single pin. Always show the relevant
     -- example even when grouping is off or no party member is nearby.
@@ -874,7 +879,7 @@ local function RegisterNPCQuestTooltips()
         local settings = QuestieControllerDetailsSettings or {}
         local xp, tags = settings.npcQuestXP ~= false, settings.npcQuestTags ~= false
         if not NPCDetailsEnabled(settings, InCombatLockdown(), IsInInstance()) then return end
-        local profile = Questie.db and Questie.db.profile
+        local profile = addon.QuestieDisplayOptions
         if not (profile and profile.enableTooltips) or GetNumGroupMembers() > 6 then return end
         local primary = tooltip:GetPrimaryTooltipData()
         if not IsPublicTable(primary) or data ~= primary then return end

@@ -253,6 +253,28 @@ function addon.GetTrackerDisplayField(row, key)
     if ok and not IsSecret(value) then return value end
 end
 
+-- Follow AceDB defaults and profile switches without retaining private tables.
+-- A denied preference must not hide unrelated options or delay the quest log.
+local function ReadDisplayOption(key)
+    local db = Questie and Questie.db
+    local profile = IsReadableTable(db) and db.profile
+    if not IsReadableTable(profile) then return end
+    if key == "tooltipQuestIDs" then
+        local ids = profile.showQuestIDs
+        if IsReadableTable(ids) then return ids.tooltip end
+        return
+    end
+    local value = profile[key]
+    -- Older readable profiles default to including nearby party pins.
+    if key == "showPartyQuestObjectives" and not IsSecret(value) and value == nil then return true end
+    return value
+end
+
+addon.QuestieDisplayOptions = setmetatable({}, {__index = function(_, key)
+    local ok, value = pcall(ReadDisplayOption, key)
+    if ok and not IsSecret(value) and (type(value) == "boolean" or type(value) == "string") then return value end
+end})
+
 local labelMeta = {__index = function(label, key)
     return addon.GetTrackerDisplayField(label.source, key)
 end}
