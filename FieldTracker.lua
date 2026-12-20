@@ -1,5 +1,11 @@
 local addonName, addon = ...
-local trackerData = QuestieLoader:ImportModule("TrackerData")
+-- Questie can still supply matched objects for actions and incomplete log
+-- reads. Its compatibility loader need not expose the tracker to us.
+local imported, trackerData = pcall(function()
+    if QuestieLoader and QuestieLoader.ImportModule then return QuestieLoader:ImportModule("TrackerData") end
+end)
+if not imported or type(trackerData) ~= "table" or (issecretvalue and issecretvalue(trackerData))
+    or (issecrettable and issecrettable(trackerData)) then trackerData = nil end
 local colors = addon.JournalColors
 local weeklyQuests = addon.foreverDungeonWeeklies or {}
 local questLog = C_QuestLog
@@ -7,6 +13,7 @@ local field = {}
 addon.FieldTracker = field
 local questSnapshot, snapshotRevision, snapshotCurrent = nil, 0, false
 local questLabels, questSources, labelsComplete, retryLabelsAt
+local nativeFallback
 local cachedQuestStates, cachedStatesComplete, trackedChains, trackedAttunements
 local collapsed = {}
 local expandedCompletedQuests = {}
@@ -30,10 +37,22 @@ local function SourcesChanged()
     end
 end
 
+local function TrackerRefresh()
+    return trackerData.Refresh
+end
+
+local function GetTrackerRefresh()
+    if not trackerData then return end
+    local ok, refresh = pcall(TrackerRefresh)
+    if ok and type(refresh) == "function" then return refresh end
+end
+
 function addon.GetTrackerQuestSnapshot(withLabels, requireFresh)
     if not questSnapshot or requireFresh then
         -- Questie also reads the log and can encounter restricted rows.
-        local ok, snapshot = pcall(trackerData and trackerData.Refresh)
+        local refresh = GetTrackerRefresh()
+        local ok, snapshot = false, nil
+        if refresh then ok, snapshot = pcall(refresh) end
         snapshotCurrent = ok and type(snapshot) == "table" and not (issecretvalue and issecretvalue(snapshot))
             and not (issecrettable and issecrettable(snapshot))
         -- A display fallback may outlive a removed quest. Never authorize a
@@ -54,6 +73,15 @@ function addon.GetTrackerQuestSnapshot(withLabels, requireFresh)
         questSources = {}
         for id, quest in pairs(questSnapshot) do questSources[id] = quest end
         questLabels, labelsComplete = addon.ReadQuestLogLabels(questSnapshot, addon.lastLevelUp)
+        -- With no source records, keep a verified list across a partial log
+        -- read. These display rows never enter the action or source cache.
+        if next(questSources) then
+            nativeFallback = nil
+        elseif labelsComplete then
+            nativeFallback = questLabels
+        elseif nativeFallback then
+            questLabels = nativeFallback
+        end
         retryLabelsAt = labelsComplete == false and GetTime and GetTime() + 1 or nil
     end
     return questSnapshot, snapshotRevision, questLabels, snapshotCurrent, labelsComplete
@@ -154,7 +182,8 @@ local function SectionStates()
 end
 
 function field:HasQuestSource()
-    return trackerData and type(trackerData.Refresh) == "function"
+    return (questLog and type(questLog.GetInfo) == "function" and type(questLog.GetNumQuestLogEntries) == "function")
+        or GetTrackerRefresh() ~= nil
 end
 
 function field:IsAvailable()
@@ -1170,11 +1199,8 @@ local function BuildQuests(sort)
                 end
             end
             if origin then
-                entry.range = math.huge
-                if quest then
-                    local _, _, _, range = addon.QuestData.GetNearestQuestLocation(quest, origin)
-                    entry.range = range or math.huge
-                end
+                local _, _, _, range = addon.QuestData.GetNearestQuestLocation(quest or label, origin)
+                entry.range = range or math.huge
             end
             watched[#watched + 1] = entry
         end
@@ -2201,8 +2227,9 @@ events:SetScript("OnEvent", function(_, event, name)
         addon.ResetQuestTurnIn(name)
         -- A repeat acceptance must not inherit the previous objective rows
         -- while the next snapshot is pending. Only change our own copy.
-        if questSources and type(name) == "number" and not (issecretvalue and issecretvalue(name)) then
-            questSources[name] = nil
+        if type(name) == "number" and not (issecretvalue and issecretvalue(name)) then
+            if questSources then questSources[name] = nil end
+            if nativeFallback then nativeFallback[name] = nil end
         end
     elseif event == "PLAYER_ENTERING_WORLD" or event == "QUEST_LOG_UPDATE" then
         addon.RecoverQuestTurnIns()
