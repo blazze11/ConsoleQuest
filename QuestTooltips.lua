@@ -1,7 +1,6 @@
 local _, addon = ...
 
 local colors, colorCodes = addon.JournalColors, addon.JournalColorCodes
-local questLib = QuestieLoader:ImportModule("QuestieLib")
 
 local function IsSecret(value)
     return issecretvalue and issecretvalue(value)
@@ -12,7 +11,7 @@ local function IsPublicTable(value)
 end
 
 local colorCode = "|c%x%x%x%x%x%x%x%x"
-local levelPrefix = "%[%-?%d[%d%a+%-]*%]"
+local levelPrefix = "%[%-?%d[%d%a+%-\128-\255]*%]"
 
 local function FormatTaggedTitle(title, tag)
     local color, name = title:match("^(" .. colorCode .. ")(.*)$")
@@ -32,6 +31,11 @@ local function AddTitleLookup(byTitle, title, id)
     byTitle[title] = (previous == nil or previous == id) and id or false
 end
 
+local function PrintedState(title)
+    local color = title:match(" |cFF(%x%x%x%x%x%x)[^|]+|r|r$")
+    return color == "00ff00" and 1 or color == "ff0000" and -1 or 0
+end
+
 local function GetNPCId(tooltip, data)
     local guid = data.guid
     if IsSecret(guid) then return end
@@ -45,9 +49,9 @@ local function GetNPCId(tooltip, data)
     if kind == "Creature" or kind == "Vehicle" then return tonumber(id) end
 end
 
-local function GetTooltipQuestTitle(id, profile, showState)
+local function GetTooltipQuestTitle(id, profile, state)
     local ids = profile.showQuestIDs
-    return questLib:GetColoredQuestName(id, profile.enableTooltipsQuestLevel, showState, type(ids) == "table" and ids.tooltip)
+    return addon.GetDatabaseQuestTitle(id, profile.enableTooltipsQuestLevel, type(ids) == "table" and ids.tooltip, state)
 end
 
 -- Some NPCs offer a quest through a dropped item instead of questStarts.
@@ -92,11 +96,19 @@ end
 local function NPCQuestMatcher(npc, data, profile, settings)
     local active
     return function(icon, title)
-        local match
+        -- Match the actual status printed on the tooltip. Source-item deliveries
+        -- and the first frame after a kill can precede the native log update.
+        local state = PrintedState(title)
+        local match, preferred
         local function Consider(id)
             local name = addon.QuestData.Quest(id, "name")
-            if name and title:find(name, 1, true) and GetTooltipQuestTitle(id, profile, true) == title then
-                if match == nil then match = id elseif match ~= id then match = false end
+            if not name or not title:find(name, 1, true) or GetTooltipQuestTitle(id, profile, state) ~= title then return end
+            if match == nil or match == id then match = id return end
+            -- Only read the log when identical titles need disambiguation.
+            if match and addon.GetQuestLogState(match) == state then preferred = match end
+            match = false
+            if addon.GetQuestLogState(id) == state then
+                if preferred == nil then preferred = id elseif preferred ~= id then preferred = false end
             end
         end
         if not icon then
@@ -106,6 +118,7 @@ local function NPCQuestMatcher(npc, data, profile, settings)
                 active = NativeQuestIDs(data) or (npc and addon.GetJournalQuestLogIDs()) or {}
             end
             for id in pairs(active) do Consider(id) end
+            match = preferred or match
             if match and not addon.IsQuestInLog(match) then return end
         elseif npc and profile.showQuestsInNpcTooltip then
             if icon == "tooltip_complete.png" and settings.npcTurnIns ~= false then
@@ -121,7 +134,7 @@ local function NPCQuestMatcher(npc, data, profile, settings)
                 end
             end
         end
-        return match
+        return preferred or match
     end
 end
 
@@ -143,6 +156,15 @@ local function FindQuestTitleRows(tooltip, byTitle, matchNPC)
                 prefix, title = text:match("^(%s*|T[^|]*|t%s*)(.*)$")
                 if not prefix then prefix, title = text:match("^(%s*)(.*)$") end
                 id = byTitle[MapTitleKey(title, tooltip.ShownAsMapIcon)]
+                -- A delivery can be rendered complete before WoW confirms it.
+                -- Only fall back to an unambiguous title and a known state label.
+                if id == nil and PrintedState(title) ~= 0 then
+                    local plain = title:gsub(" |cFF%x%x%x%x%x%x[^|]+|r|r$", "|r")
+                    local candidate = byTitle[MapTitleKey(plain, tooltip.ShownAsMapIcon)]
+                    if candidate and GetTooltipQuestTitle(candidate, Questie.db.profile, PrintedState(title)) == title then
+                        id = candidate
+                    end
+                end
             end
             if id then
                 rows[#rows + 1] = {font = row, prefix = prefix or "", title = title or text, id = id}
@@ -224,9 +246,12 @@ function addon.AddQuestTooltipDetails(tooltip, ids)
             local title = log and log.GetTitleForQuestID and log.GetTitleForQuestID(id)
             if not IsSecret(title) and type(title) == "string" then AddTitleLookup(byTitle, title, id) end
         end
-        for _, showState in ipairs({true, false}) do
-            local title = GetTooltipQuestTitle(id, profile, showState)
-            AddTitleLookup(byTitle, MapTitleKey(title, tooltip.ShownAsMapIcon), id)
+        local title = GetTooltipQuestTitle(id, profile)
+        AddTitleLookup(byTitle, MapTitleKey(title, tooltip.ShownAsMapIcon), id)
+        local state = addon.GetQuestLogState(id)
+        if state ~= 0 then
+            local labeled = GetTooltipQuestTitle(id, profile, state)
+            AddTitleLookup(byTitle, MapTitleKey(labeled, tooltip.ShownAsMapIcon), id)
         end
     end
     local rows = FindQuestTitleRows(tooltip, byTitle)
@@ -457,7 +482,7 @@ local function PanTitle(entry, questie, profile)
         return PublicText(decorated) or title
     end
     local name = addon.QuestData.Quest(id, "name")
-    if name and profile then return GetTooltipQuestTitle(id, profile, false) end
+    if name and profile then return GetTooltipQuestTitle(id, profile) end
     return title or PublicText(entry.name) or name
 end
 
@@ -513,7 +538,7 @@ local function AddPanLinks(tooltip, label, ids, profile, settings)
     if #ids == 0 then return end
     AddLinkHeading(tooltip, label)
     for _, id in ipairs(ids) do
-        local title = GetTooltipQuestTitle(id, profile, false)
+        local title = GetTooltipQuestTitle(id, profile)
         local xp, money = PanRewards(id, settings)
         AddPanTitle(tooltip, title, xp, money, nil, linkInset)
     end
@@ -831,7 +856,7 @@ local function RegisterNPCQuestTooltips()
     local unitType = Enum and Enum.TooltipDataType and Enum.TooltipDataType.Unit
     if not (unitType and TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall
         and GameTooltip and GameTooltip.GetPrimaryTooltipData and GameTooltip.GetLeftLine
-        and questLib.GetColoredQuestName) then return end
+        and addon.GetDatabaseQuestTitle) then return end
     RegisterWorldTooltipRefresh()
     local added
     GameTooltip:HookScript("OnTooltipCleared", function() added = nil end)

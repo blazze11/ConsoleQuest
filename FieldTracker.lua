@@ -451,7 +451,7 @@ function addon.GetQuestLabelLocale()
     end
 end
 
-function addon.TranslateQuestTag(name)
+function addon.TranslateQuestLabel(name)
     if not l10n then return end
     local ok, translated = pcall(l10n, name)
     if ok and not (issecretvalue and issecretvalue(translated))

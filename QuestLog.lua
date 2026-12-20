@@ -83,7 +83,7 @@ function addon.GetMapQuestTag(id)
     local tag = questInfo[id] and questInfo[id].tag
     if tag then
         if locale == "enUS" or locale == "enGB" then return tag end
-        return (addon.TranslateQuestTag and addon.TranslateQuestTag(tag)) or tag
+        return (addon.TranslateQuestLabel and addon.TranslateQuestLabel(tag)) or tag
     end
     local _, name = addon.ReadNativeQuestTag(id)
     return name
@@ -190,7 +190,7 @@ local function TitleTag(id)
     local tag = questInfo[id] and questInfo[id].tag
     if tag then
         -- Questie's UI language can differ from the client's native tag language.
-        return correctedTags[tag], (addon.TranslateQuestTag and addon.TranslateQuestTag(tag)) or tag
+        return correctedTags[tag], (addon.TranslateQuestLabel and addon.TranslateQuestLabel(tag)) or tag
     end
     return addon.ReadNativeQuestTag(id)
 end
@@ -262,11 +262,25 @@ local function TitleColor(id, level, tag)
     return DifficultyColor(id, level)
 end
 
-function addon.GetDatabaseQuestTitle(id, showLevel)
+local function LabelText(key)
+    return (addon.TranslateQuestLabel and addon.TranslateQuestLabel(key)) or key
+end
+
+local function Parentheses(text)
+    return LabelText("(") .. text .. LabelText(")")
+end
+
+function addon.GetDatabaseQuestTitle(id, showLevel, showId, state)
     local name = ReadTitle(ReadStoredField(id, "name")) or ("[Missing name: " .. id .. "]")
     local level = addon.GetEffectiveQuestLevel(id) or 0
     local tag, text = TitleTag(id)
     if showLevel then name = TitlePrefix(level, tag, text) .. " " .. name end
+    if showId then name = name .. " " .. Parentheses(id) end
+    if state == 1 then
+        name = name .. " |cFF00ff00" .. Parentheses(LabelText("Complete")) .. "|r"
+    elseif state == -1 then
+        name = name .. " |cFFff0000" .. Parentheses(LabelText("Failed")) .. "|r"
+    end
     return TitleColor(id, level, tag) .. name .. "|r"
 end
 
