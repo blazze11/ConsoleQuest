@@ -239,19 +239,27 @@ local function NativeObjectiveLines(id, quest, formatLine)
     return lines, native, allReadable
 end
 
--- A delivery can lose its starter item without gaining a native log row.
--- Questie supplies the missing-item signal. Read the corrected item name
--- ourselves and leave normal item counters and the shared tracker row alone.
-local function MissingSourceItem(id, row)
-    if issecretvalue and (issecretvalue(row.NativeIndex) or issecretvalue(row.Type) or issecretvalue(row.Id)
-        or issecretvalue(row.Completed) or issecretvalue(row.Collected) or issecretvalue(row.Needed)) then return end
-    if row.NativeIndex or row.Type ~= "item" or not row.Id or row.Completed ~= false
-        or row.Collected ~= 0 or row.Needed ~= 1 then return end
-    local itemId = ReadAPIResult(questData.Quest, id, "sourceItemId")
-    if itemId ~= row.Id then return end
-    local name = ReadAPIResult(questData.Item, itemId, "name")
-    if not HasObjectiveText(name) then return end
-    return {Description = name .. ": 0/1", Type = "item", Id = itemId, Completed = false, Collected = 0, Needed = 1}
+-- Only replace an existing row if it is the synthetic delivery counter.
+-- Keep ordinary objectives intact during a temporary gap in the live log.
+local function IsDeliveryCounter(row)
+    if not IsObjectiveTable(row) or (issecretvalue and (issecretvalue(row.NativeIndex)
+        or issecretvalue(row.Type) or issecretvalue(row.Id) or issecretvalue(row.Completed)
+        or issecretvalue(row.Collected) or issecretvalue(row.Needed))) then return false end
+    return not row.NativeIndex and row.Type == "item" and row.Id and row.Completed == false
+        and row.Collected == 0 and row.Needed == 1
+end
+
+local function DeliveryRows(id, rows, native)
+    local cached = rows and next(rows) ~= nil
+    if cached and (not IsDeliveryCounter(rows[1]) or next(rows, 1)) then return rows end
+    local state, item = ReadAPIResult(addon.GetDeliveryState, id, native)
+    if not cached and state ~= 0 then return rows end
+    if not item then item = ReadAPIResult(questData.Quest, id, "sourceItemId") end
+    if not item or (cached and rows[1].Id ~= item) then return rows end
+    if state == 1 then return end
+    local name = ReadAPIResult(questData.Item, item, "name")
+    if not HasObjectiveText(name) then return rows end
+    return {{Description = name .. ": 0/1", Type = "item", Id = item, Completed = false, Collected = 0, Needed = 1}}
 end
 
 -- A later stage can have fewer goals. Keep a longer cached list while any
@@ -277,10 +285,7 @@ local function ObjectiveLines(id, quest, formatLine, preferNative, instructions)
         if allReadable and #nativeLines > 0 and (not rows or #nativeLines >= #rows or FinishedPreviousStage(id, rows)) then
             return nativeLines, native, "text"
         end
-        if rows and #rows == 1 and IsObjectiveTable(rows[1]) then
-            local item = MissingSourceItem(id, rows[1])
-            if item then rows = {item} end
-        end
+        rows = DeliveryRows(id, rows, native)
     end
     for _, objective in ipairs(rows or {}) do
         if IsObjectiveTable(objective) and not (issecretvalue and issecretvalue(objective.Type))
@@ -3691,6 +3696,7 @@ if questLog.RequestLoadQuestByID then
 end
 card:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 card:RegisterEvent("QUEST_ITEM_UPDATE")
+card:RegisterEvent("BAG_UPDATE_DELAYED")
 card:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 card:RegisterEvent("QUEST_LOG_UPDATE")
 card:RegisterEvent("QUEST_TURNED_IN")
@@ -3715,6 +3721,12 @@ card:SetScript("OnEvent", function(self, event, id, success)
         if self:IsShown() and not self.questList and (self.dungeons or self.trackShelf or self.chain
             or self:IsQuestPage()) then
             self:Refresh()
+        end
+    elseif event == "BAG_UPDATE_DELAYED" then
+        if self:IsShown() and self:IsQuestPage() and not self.questList and self.questId
+            and not self.showQuestText and not self.followUpList then
+            local item = ReadAPIResult(questData.Quest, self.questId, "sourceItemId")
+            if type(item) == "number" and item > 0 then self:Refresh() end
         end
     elseif event == "PLAYER_EQUIPMENT_CHANGED" then
         if self:IsShown() and self.expandedLootKey then

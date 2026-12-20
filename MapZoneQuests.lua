@@ -92,6 +92,7 @@ local function BuildCounts(quests, dataReady)
         if state ~= -1 then
             local native = C_QuestLog and C_QuestLog.ReadyForTurnIn and C_QuestLog.ReadyForTurnIn(id)
             local ready = state == 1 or quest.isComplete or (not (issecretvalue and issecretvalue(native)) and native == true)
+            if addon.ResolveDeliveryState then ready = addon.ResolveDeliveryState(id, quest, ready and 1 or 0) == 1 end
             local maps = {}
             if ready then
                 if dataReady and not AddFinishers(maps, quest.Finisher or {}) then complete = false end

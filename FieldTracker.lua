@@ -1232,6 +1232,7 @@ local function AddChains(list, combatSection)
     for id, quest in pairs(addon.GetTrackerQuestSnapshot()) do
         local state = quest:IsComplete() or 0
         if quest.isComplete or IsReadyForTurnIn(id) then state = 1 end
+        state = addon.ResolveDeliveryState(id, quest, state)
         states[id] = state
         if not changed and cachedQuestStates[id] ~= state then changed = true end
     end
@@ -2161,6 +2162,8 @@ events:SetScript("OnEvent", function(_, event, name)
         return
     end
     if questDataEvents[event] then questSnapshot = nil end
+    -- Recheck bag-dependent map totals without refreshing the quest log.
+    if event == "BAG_UPDATE_DELAYED" then snapshotRevision = snapshotRevision + 1 end
     if event == "QUEST_ACCEPTED" or event == "QUEST_REMOVED" or event == "QUEST_TURNED_IN" then
         addon.ResetQuestTurnIn(name)
     elseif event == "PLAYER_ENTERING_WORLD" or event == "QUEST_LOG_UPDATE" then

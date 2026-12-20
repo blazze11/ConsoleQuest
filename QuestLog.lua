@@ -45,7 +45,8 @@ function addon.GetQuestMapActions(id, quest)
     local ok, state = pcall(quest.IsComplete, quest)
     if not ok or IsSecret(state) or type(state) ~= "number" or IsSecret(quest.isComplete) then return end
     local actions = {quest = original}
-    if state == 1 or (state ~= -1 and quest.isComplete == true) then
+    if state ~= -1 and quest.isComplete == true then state = 1 end
+    if addon.ResolveDeliveryState(id, quest, state) == 1 then
         local finish = original.Finisher
         local available = IsReadableTable(finish) and (HasEntries(finish.NPC) or HasEntries(finish.GameObject))
         actions.canShowFinisher = available
@@ -279,6 +280,38 @@ local function NumberFrom(api, ...)
     if ok and not IsSecret(number) and type(number) == "number" then return number end
 end
 
+-- A quest can grant a tool as well as a delivery item. Infer a delivery
+-- only when the loaded log and corrected database both have no objectives.
+-- A nil state leaves the existing display fallback intact.
+function addon.GetDeliveryState(id, native, readLog)
+    if not readLog and (not IsReadableTable(native) or next(native)) then return end
+    local item = ReadStoredField(id, "sourceItemId")
+    if IsSecret(item) or type(item) ~= "number" or item <= 0 or item % 1 ~= 0
+        or not addon.IsQuestInLog(id) or ReadFlag(HaveQuestData or log.HaveQuestData, id) ~= true
+        or ReadFlag(log.IsFailed, id) ~= false
+        or (IsQuestSequenced and ReadFlag(IsQuestSequenced, id) ~= false) then return end
+    local ok, targets = pcall(addon.QuestData.GetObjectiveTargets, id)
+    if not ok or not IsReadableTable(targets) or next(targets) then return end
+    if readLog then
+        local loaded, rows = pcall(log.GetQuestObjectives, id)
+        if not loaded or not IsReadableTable(rows) or next(rows) then return end
+    end
+    local complete, ready = ReadFlag(log.IsComplete, id), ReadFlag(log.ReadyForTurnIn, id)
+    if complete or ready then return 1, item end
+    if complete == nil or ready == nil then return nil, item end
+    local count = NumberFrom(C_Item and C_Item.GetItemCount or GetItemCount, item)
+    if count and count >= 0 and count % 1 == 0 then return count > 0 and 1 or 0, item end
+    return nil, item
+end
+
+-- Bag changes can precede the tracker refresh in either direction.
+function addon.ResolveDeliveryState(id, quest, state)
+    if state == -1 or not quest or not IsReadableTable(quest.Objectives) then return state end
+    local first = quest.Objectives[1]
+    if IsReadableTable(first) and (IsSecret(first.NativeIndex) or first.NativeIndex) then return state end
+    return addon.GetDeliveryState(id, nil, true) or state
+end
+
 local function PlayerLevel()
     return math.max(addon.lastLevelUp or 0, NumberFrom(UnitLevel, "player") or 0)
 end
@@ -405,8 +438,8 @@ function addon.GetQuestLogState(id, quest)
         return -1
     end
     if ready then return 1, true end
-    if state == 1 or (quest and not IsSecret(quest.isComplete) and quest.isComplete) then return 1 end
-    return 0
+    local status = state == 1 or (quest and not IsSecret(quest.isComplete) and quest.isComplete)
+    return addon.ResolveDeliveryState(id, quest, status and 1 or 0)
 end
 
 -- The chain list and map must agree even if the tracker hasn't refreshed.
@@ -433,8 +466,14 @@ local function ReadTurnIn(id, previous)
     -- Test of Faith), and rows can disappear briefly during a zone change.
     -- A positive native flag may have skipped the row read. In that case
     -- an empty list alone cannot confirm recovery from a loading screen.
-    if not hasRows and previous and (previous.hasRows
-        or (recovering[id] and previous.hasRows == nil)) then return end
+    if not hasRows then
+        if previous and previous.hasRows then return end
+        local delivery, item = addon.GetDeliveryState(id, rows)
+        if item and delivery == nil then return end
+        -- A confirmed delivery has independent evidence even after zoning.
+        if delivery ~= nil then return {hasRows = false, ready = delivery == 1} end
+        if recovering[id] and previous and previous.hasRows == nil then return end
+    end
     local sequenced = IsQuestSequenced and IsQuestSequenced(id)
     if IsSecret(sequenced) then return end
     local state = {hasRows = hasRows, ready = not sequenced and (not hasRows or next(rows) ~= nil)}

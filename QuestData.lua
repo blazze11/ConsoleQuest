@@ -494,7 +494,9 @@ function data.GetNearestQuestLocation(quest, origin)
     if not ReadableTable(quest) or not data.IsReady() or not data.IsZoneDataReady() then return end
     local ok, state = pcall(quest.IsComplete, quest)
     if not ok or (issecretvalue and (issecretvalue(state) or issecretvalue(quest.isComplete))) then return end
-    if state == 1 or (state ~= -1 and quest.isComplete) then
+    if state ~= -1 and quest.isComplete then state = 1 end
+    if addon.ResolveDeliveryState then state = addon.ResolveDeliveryState(quest.Id, quest, state) end
+    if state == 1 then
         return data.GetNearestEndpoint(quest.Finisher, origin)
     end
     local search = NewSearch(origin)
