@@ -129,3 +129,97 @@ function readouts.SuppressZoneHover(map, enabled)
     muteArea(area, pad)
     mutePad(enabled and pad and PadPlaceLabel(map) or nil)
 end
+
+local function Coordinate(header, role, path)
+    local field = addon.CreateFrame("Frame", role, header)
+    local icon = field:CreateTexture(nil, "ARTWORK")
+    icon:SetTexture(path)
+    icon:SetSize(16, 16)
+    icon:SetPoint("LEFT")
+    addon.SnapJournalTexture(icon)
+    local values = field:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    values:SetPoint("LEFT", icon, "RIGHT", 3, 0)
+    values:SetWordWrap(false)
+    -- Reserve both maximum coordinates so moving across 10 or 100 never shifts the strip.
+    values:SetText("100.0, 100.0")
+    field:SetSize(19 + math.ceil(values:GetStringWidth()), 16)
+    field.values = values
+    field:Hide()
+    return field
+end
+
+local function Divider(header)
+    local rule = header:CreateTexture(nil, "ARTWORK")
+    rule:SetSize(1, 15)
+    rule:SetTexture("Interface\\Buttons\\WHITE8X8")
+    rule:SetVertexColor(0.65, 0.48, 0.26, 0.65)
+    addon.SnapJournalTexture(rule)
+    return rule
+end
+
+local function Place(region, header, x, y)
+    region:ClearAllPoints()
+    region:SetPoint("LEFT", header, "LEFT", x, y)
+end
+
+local function Layout(header, room, canvas)
+    -- Stay on the map's own strata, above pins and below map tools.
+    local level = math.min(canvas:GetFrameLevel() + 9000, 9900)
+    if header:GetFrameLevel() ~= level then header:SetFrameLevel(level) end
+    local title, summary = header.title, header.summary
+    local player, cursor = header.player, header.cursor
+    local name = title:IsShown() and math.ceil(title:GetStringWidth()) or 0
+    local count = summary:IsShown() and math.ceil(summary:GetStringWidth()) or 0
+    local p = player:IsShown() and player:GetWidth() or 0
+    local c = cursor:IsShown() and cursor:GetWidth() or 0
+    if header.room == room and header.nameWidth == name and header.countWidth == count
+        and header.playerWidth == p and header.cursorWidth == c then return header.layoutScale end
+    header.room, header.nameWidth, header.countWidth = room, name, count
+    header.playerWidth, header.cursorWidth = p, c
+
+    local gap, padding = 21, 12
+    local zone = name + (count > 0 and gap + count or 0)
+    local coords = p + c + (p > 0 and c > 0 and 8 or 0)
+    local both = zone > 0 and coords > 0
+    local width = zone + coords + (both and gap or 0) + padding * 2
+    local wrap = both and width > room
+    if wrap then width = math.max(zone, coords) + padding * 2 end
+    local height = wrap and 54 or 34
+    local scale = math.min(1, room / width)
+    header:SetSize(width, height)
+    header:SetScale(scale)
+    header.layoutScale = scale
+    header.headerDepth = 8 + height * scale
+
+    local left, top = wrap and (width - zone) / 2 or padding, wrap and 9 or 0
+    Place(title, header, left, top)
+    header.countRule:SetShown(count > 0)
+    if count > 0 then
+        Place(header.countRule, header, left + name + 10, top)
+        Place(summary, header, left + name + gap, top)
+    end
+    header.coordinateRule:SetShown(both and not wrap)
+    if both and not wrap then Place(header.coordinateRule, header, padding + zone + 10, 0) end
+    local x = wrap and (width - coords) / 2 or padding + (both and zone + gap or 0)
+    local y = wrap and -10 or 0
+    if p > 0 then Place(player, header, x, y) end
+    if c > 0 then Place(cursor, header, x + (p > 0 and p + 8 or 0), y) end
+    return scale
+end
+
+function readouts.CreateBanner(map, reticle)
+    local header = addon.CreateFrame("Frame", "MapZoneBanner", map, "BackdropTemplate")
+    header:Hide()
+    addon.StyleQuestPanel(header, 18)
+    header.title = header:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    header.title:SetTextColor(unpack(addon.JournalColors.heading))
+    header.title:SetWordWrap(false)
+    header.summary = header:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    header.summary:SetWordWrap(false)
+    header.countRule, header.coordinateRule = Divider(header), Divider(header)
+    header.player = Coordinate(header, "MapPlayerCoordinates", "Interface\\Minimap\\MinimapArrow")
+    header.cursor = Coordinate(header, "MapCursorCoordinates", reticle)
+    header.Layout = Layout
+    header:SetScript("OnHide", function() readouts.SuppressZoneHover(map, false) end)
+    return header
+end
