@@ -1489,7 +1489,7 @@ local function DrawRowCount(row, entry, font, size, flags, top, maxWidth)
     return width + 8
 end
 
--- These markers are prefiltered at the tracker's 16px display size.
+-- 32px artwork leaves room for UI scaling in the 16-unit title slots.
 local trackerSheet = "Interface\\AddOns\\" .. addonName .. "\\Media\\TrackerSymbols.tga"
 local trackerSlots = {
     available = 0, ready = 1, active = 2, completed = 3,
