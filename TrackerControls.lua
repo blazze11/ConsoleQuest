@@ -366,8 +366,11 @@ local categories = {
         {"Reopen journal after combat", "resume", "resumeAfterCombat", group = "Journal"},
         {"Skip Questie objectives with map cursor", "skipobjectives", "skipObjectives", group = "Map Cursor"},
         panStartChoice,
-        addon.MapReadouts.Choice("Player coordinates", "playerMapCoords", "Map display"),
+        addon.MapReadouts.Choice("Zone banner", "mapZoneBanner", "Map display"),
         addon.MapReadouts.Choice("Zone text", "mapZoneText"),
+        addon.MapReadouts.Choice("Quest counts", "mapQuestCounts"),
+        addon.MapReadouts.Choice("Player coordinates", "playerMapCoords"),
+        addon.MapReadouts.Choice("Cursor coordinates", "cursorMapCoords"),
         {"Waypoint provider", action = "Next provider", group = "Waypoints",
             value = function() return addon.AdjustWaypointProvider() end,
             adjust = function(direction) addon.AdjustWaypointProvider(direction) end},
@@ -677,11 +680,17 @@ do
                     if choice[3] then
                         local enabled = self:GetValue(choice[3])
                         row.settingValue = enabled
-                        row.unavailable = enabled == nil
+                        row.unavailable = enabled == nil or (choice.canToggle ~= nil and not choice.canToggle())
                         row.action = row.unavailable and "Unavailable" or (enabled and "Turn off" or "Turn on")
                         ReserveAction("Turn on")
                         ReserveAction("Turn off")
                         value = enabled == nil and "Unavailable" or (enabled and colorCodes.completed .. "On|r" or "Off")
+                        if choice.canToggle then
+                            local shade = row.unavailable and 0.55 or 1
+                            row.label:SetTextColor(shade, shade, shade)
+                            row.value:SetTextColor(shade, shade, shade)
+                            if row.unavailable and enabled then value = "On" end
+                        end
                     end
                     ReserveAction(row.action)
                     if choice.adjust then hasAdjust = true end
@@ -1764,6 +1773,7 @@ local canAutoFocus = updateReasons.QUEST_UPDATED
     and C_QuestLog.GetQuestObjectives and C_QuestLog.IsComplete and C_QuestLog.IsFailed
 
 GetSettingValue = function(key)
+    if addon.MapReadouts.keys[key] then return addon.MapReadouts.Enabled(key) end
     if key == "autoFocusOnProgress" and not canAutoFocus then return end
     if key == "skipObjectives" and not addon.ApplyObjectiveFilter then return end
     if key == "showQuestObjectNameplates" and not addon.RefreshQuestObjectNameplate then return end
@@ -1810,7 +1820,9 @@ function addon.PopulateMapSettingsMenu(root)
                     if not InCombatLockdown() then ApplyTrackerSetting(command) end
                     return MenuResponse.Refresh
                 end)
-                checkbox:SetEnabled(function() return GetSettingValue(key) ~= nil end)
+                checkbox:SetEnabled(function()
+                    return GetSettingValue(key) ~= nil and (not choice.canToggle or choice.canToggle())
+                end)
             end
         end
     end
@@ -3705,7 +3717,7 @@ local categoryResets = {
     resetjournalmap = function(settings)
         settings.resumeAfterCombat, settings.skipObjectives = nil, nil
         settings.panStartMode, settings.waypointProvider = nil, nil
-        settings.playerMapCoords, settings.mapZoneText = nil, nil
+        for key in pairs(addon.MapReadouts.keys) do settings[key] = nil end
         CancelResume()
         if addon.ApplyObjectiveFilter then addon.ApplyObjectiveFilter() end
     end,

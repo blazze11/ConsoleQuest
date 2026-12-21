@@ -157,18 +157,10 @@ local function BuildCounts(quests, labels, dataReady)
             end
         end
     end
-    local lines = {}
-    for mapID, count in pairs(counts) do
-        local active, ready = count[1], count[2]
-        local parts = {}
-        if active > 0 then parts[#parts + 1] = active .. (active == 1 and " active quest" or " active quests") end
-        if ready > 0 then parts[#parts + 1] = ready .. " ready to turn in" end
-        lines[mapID] = table.concat(parts, " · ")
-    end
-    return lines, complete
+    return counts, complete
 end
 
-function addon.GetZoneQuestText(mapID)
+function addon.GetZoneQuestText(mapID, compact)
     if (issecretvalue and issecretvalue(mapID)) or type(mapID) ~= "number" or not addon.IsQuestieReady() then return end
     local _, revision = addon.GetTrackerQuestSnapshot()
     local ready = data and (not data.IsReady or data.IsReady())
@@ -176,11 +168,26 @@ function addon.GetZoneQuestText(mapID)
     if not byMap or builtRevision ~= revision or builtReady ~= ready or builtZones ~= zonesReady
         or (retryAt and (not GetTime or GetTime() >= retryAt)) then
         local quests, current, labels, _, membership = addon.GetTrackerQuestSnapshot(true)
-        local lines, complete = BuildCounts(quests, labels, ready)
-        byMap, builtRevision, builtReady, builtZones = lines, current, ready, zonesReady
+        local counts, complete = BuildCounts(quests, labels, ready)
+        byMap, builtRevision, builtReady, builtZones = counts, current, ready, zonesReady
         -- Pan can request the same summary every frame. Retry partial reads
         -- only while the map is in use, without a recurring timer.
         retryAt = (not complete or membership == false) and (GetTime and GetTime() + 1 or 0) or nil
     end
-    return byMap[mapID]
+    local count = byMap[mapID]
+    if not count then return nil end
+    local key = compact and "icons" or "text"
+    if not count[key] then
+        local active, ready = count[1], count[2]
+        local parts = {}
+        if compact then
+            if active > 0 then parts[#parts + 1] = addon.JournalIconMarkup("active", 16) .. " " .. active end
+            if ready > 0 then parts[#parts + 1] = addon.JournalIconMarkup("ready", 16) .. " " .. ready end
+        else
+            if active > 0 then parts[#parts + 1] = active .. (active == 1 and " active quest" or " active quests") end
+            if ready > 0 then parts[#parts + 1] = ready .. " ready to turn in" end
+        end
+        count[key] = table.concat(parts, compact and "   " or " · ")
+    end
+    return count[key]
 end

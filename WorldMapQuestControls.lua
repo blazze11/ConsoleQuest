@@ -292,43 +292,9 @@ local reticle = panCrosshair:CreateTexture(nil, "ARTWORK")
 reticle:SetAllPoints()
 reticle:SetTexture(panMedia .. "PanReticle.tga")
 
-local function CreateCoordinatePill(parent, role)
-    local pill = addon.CreateFrame("Frame", role, parent, "BackdropTemplate")
-    pill:SetHeight(24)
-    addon.StyleQuestPanel(pill, 12)
-    pill.label = pill:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    pill.label:SetPoint("LEFT", 9, 0)
-    pill.label:SetWordWrap(false)
-    pill.values = pill:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    pill.values:SetPoint("RIGHT", -9, 0)
-    pill.values:SetWidth(76)
-    pill.values:SetJustifyH("RIGHT")
-    return pill
-end
-
--- Leave the map's side controls clear when centering readouts and notices.
-local coordinateCanvas, coordinateInset, coordinateGap = map.ScrollContainer or map, 44, 5
-local playerCoordinates = CreateCoordinatePill(map, "MapPlayerCoordinates")
-playerCoordinates:SetFrameStrata("FULLSCREEN_DIALOG")
-playerCoordinates:Hide()
-
-local diamondCoordinates = CreateCoordinatePill(panInput, "MapCursorCoordinates")
-diamondCoordinates:SetFrameStrata("FULLSCREEN_DIALOG")
-
-local panZoneLabel = addon.CreateFrame("Frame", "MapZoneBanner", map, "BackdropTemplate")
-panZoneLabel:SetFrameStrata("FULLSCREEN_DIALOG")
-panZoneLabel:SetSize(320, 34)
-addon.StyleQuestPanel(panZoneLabel, 18)
-local panZoneName = panZoneLabel:CreateFontString(nil, "OVERLAY", GameFontNormalHuge and "GameFontNormalHuge" or "GameFontNormalLarge")
-panZoneName:SetPoint("TOP", 0, -8)
-panZoneName:SetWidth(298)
-panZoneName:SetWordWrap(false)
-panZoneName:SetTextColor(unpack(colors.heading))
-local panQuestSummary = panZoneLabel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-panQuestSummary:SetPoint("TOP", panZoneName, "BOTTOM", 0, -4)
-panQuestSummary:SetWidth(298)
-panZoneLabel:Hide()
-panZoneLabel:SetScript("OnHide", function() readouts.SuppressZoneHover(map, false) end)
+local coordinateCanvas, coordinateInset = map.ScrollContainer or map, 44
+local panZoneLabel = readouts.CreateBanner(map, panMedia .. "PanReticle.tga")
+local playerCoordinates, diamondCoordinates = panZoneLabel.player, panZoneLabel.cursor
 
 local function IsMapValue(value, expectedType)
     return not (issecretvalue and issecretvalue(value)) and type(value) == expectedType
@@ -351,33 +317,32 @@ local function GetPanPlayerPosition()
     end
 end
 
-local function WriteCoordinates(pill, label, mapX, mapY)
-    if pill.label:GetText() ~= label then
-        pill.label:SetText(label)
-        pill:SetWidth(math.ceil(pill.label:GetUnboundedStringWidth()) + 102)
-    end
+local function WriteCoordinates(field, mapX, mapY)
     local values = "--"
     if IsNormalizedMapPoint(mapX, mapY) then
         values = ("%.1f, %.1f"):format(mapX * 100, mapY * 100)
     end
-    if pill.values:GetText() ~= values then pill.values:SetText(values) end
+    if field.values:GetText() ~= values then field.values:SetText(values) end
+end
+
+local function ZoneTitle(view, mapID, mapX, mapY)
+    if not IsMapValue(mapID, "number") then return end
+    if view and view.PlaceLabel then
+        -- Use the same whole-zone label and level range in cursor and pan modes.
+        local ok, zoneText = pcall(view.PlaceLabel, mapID, mapX, mapY, true)
+        if ok and IsMapValue(zoneText, "string") and zoneText ~= "" then return zoneText end
+    end
+    local info = C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(mapID)
+    if IsMapValue(info, "table") and IsMapValue(info.name, "string") then return info.name end
 end
 
 local function ReadPanZone(view, worldX, worldY)
     local mapID = worldX and worldY and OpenMapAPI.MapAt and OpenMapAPI.MapAt(worldX, worldY)
-    local name, mapX, mapY
-    if IsMapValue(mapID, "number") then
-        if OpenMapAPI.MapFromWorld then mapX, mapY = OpenMapAPI.MapFromWorld(mapID, worldX, worldY) end
-        local info = C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(mapID)
-        if IsMapValue(info, "table") and IsMapValue(info.name, "string") then name = info.name end
+    local mapX, mapY
+    if IsMapValue(mapID, "number") and OpenMapAPI.MapFromWorld then
+        mapX, mapY = OpenMapAPI.MapFromWorld(mapID, worldX, worldY)
     end
-    local title = name
-    if IsMapValue(mapID, "number") and view.PlaceLabel then
-        -- Use OpenMap's zone name and level formatting for the whole zone.
-        local ok, zoneText = pcall(view.PlaceLabel, mapID, mapX, mapY, true)
-        if ok and IsMapValue(zoneText, "string") then title = zoneText end
-    end
-    return {x = mapX, y = mapY, title = title, mapID = mapID}
+    return {x = mapX, y = mapY, title = ZoneTitle(view, mapID, mapX, mapY), mapID = mapID}
 end
 
 local function GetPanPosition()
@@ -385,19 +350,19 @@ local function GetPanPosition()
     return OpenMapAPI.GetView()
 end
 
+local LayoutMapHeader
 local function ShowZone(title, mapID)
-    if readouts.Mode("mapZoneText") ~= "Off" and IsMapValue(title, "string") and title ~= "" then
-        local summary = addon.GetZoneQuestText(mapID)
-        if panZoneName:GetText() ~= title then panZoneName:SetText(title) end
-        if summary and panQuestSummary:GetText() ~= summary then panQuestSummary:SetText(summary) end
-        panQuestSummary:SetShown(summary ~= nil)
-        local height = summary and 54 or 34
-        if panZoneLabel:GetHeight() ~= height then panZoneLabel:SetHeight(height) end
-        readouts.SuppressZoneHover(map, true)
-        panZoneLabel:Show()
-    else
-        panZoneLabel:Hide()
-    end
+    local zone = readouts.Visible("mapZoneText") and IsMapValue(title, "string") and title ~= ""
+    local name, summary = panZoneLabel.title, panZoneLabel.summary
+    local counts = readouts.Visible("mapQuestCounts") and IsMapValue(mapID, "number") and addon.GetZoneQuestText(mapID, true)
+    if zone and name:GetText() ~= title then name:SetText(title) end
+    if counts and summary:GetText() ~= counts then summary:SetText(counts) end
+    name:SetShown(zone)
+    summary:SetShown(not not counts)
+    local showZone = zone or summary:IsShown()
+    readouts.SuppressZoneHover(map, showZone)
+    panZoneLabel:SetShown(showZone or playerCoordinates:IsShown() or diamondCoordinates:IsShown())
+    LayoutMapHeader()
 end
 
 local panZoneInfo
@@ -413,7 +378,9 @@ local function UpdatePanMapInfo(view)
         panZoneInfo.retryAt = now + 0.8
         freshZone = panZoneInfo
     end
-    WriteCoordinates(diamondCoordinates, "Cursor", panZoneInfo.x, panZoneInfo.y)
+    local cursor = readouts.Visible("cursorMapCoords")
+    diamondCoordinates:SetShown(cursor)
+    if cursor then WriteCoordinates(diamondCoordinates, panZoneInfo.x, panZoneInfo.y) end
     ShowZone(panZoneInfo.title, panZoneInfo.mapID)
     -- The host map can change while stationary. Only share this refresh's lookup.
     return freshZone
@@ -803,6 +770,7 @@ local function StopMapPan(restoreCursor)
     panDestinationQuest = nil
     padPan = nil
     panZoneInfo = nil
+    diamondCoordinates:Hide()
     panInput:EnableGamePadStick(false)
     SetPanButtonsEnabled(false)
     ClearPanPreview()
@@ -2192,14 +2160,13 @@ local mapFooter = addon.CreateMapFooter(hint)
 mapFooter:SetFrameLevel(hint.panel:GetFrameLevel() + 1)
 
 local function UpdatePlayerReadout()
-    local mode = readouts.Mode("playerMapCoords")
-    local playerID, x, y
-    if mode ~= "Off" then playerID, x, y = GetPanPlayerPosition() end
-    local visible = mode == "Always" or (mode == "Auto" and playerID and not readouts.OtherPlayerCoords(map))
+    local visible = readouts.Visible("playerMapCoords")
     if visible then
-        WriteCoordinates(playerCoordinates, PLAYER or "Player", x, y)
+        local ok, _, x, y = pcall(GetPanPlayerPosition)
+        if not ok then x, y = nil, nil end
+        WriteCoordinates(playerCoordinates, x, y)
     end
-    playerCoordinates:SetShown(not not visible)
+    playerCoordinates:SetShown(visible)
 end
 local islandNotice = hint.panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 islandNotice:SetPoint("CENTER")
@@ -2220,7 +2187,7 @@ local function VisibleCanvasWidth()
     local log = GetQuestLog()
     if log and log:IsVisible() then
         local left, logLeft = coordinateCanvas:GetLeft(), log:GetLeft()
-        if left and logLeft then
+        if IsMapValue(left, "number") and IsMapValue(logLeft, "number") then
             local boundary = (logLeft * log:GetEffectiveScale() - left * canvasScale) / scale
             if boundary > 0 then edge = math.min(edge, boundary) end
         end
@@ -2235,45 +2202,19 @@ local function AnchorMapFrame(frame, point, relative, to, x, y)
     frame:SetPoint(point, relative, to, x, y)
 end
 
-local function LayoutMapHeader()
+LayoutMapHeader = function()
+    if not panZoneLabel:IsShown() then
+        panZoneLabel.headerDepth = 0
+        panZoneLabel.room = nil
+        return
+    end
     local edge, fullWidth = VisibleCanvasWidth()
-    local room = math.max(1, edge - 2 * coordinateInset)
-    local width = math.min(320, room)
-    if panZoneLabel:GetWidth() ~= width then
-        panZoneLabel:SetWidth(width)
-        panZoneName:SetWidth(math.max(1, width - 22))
-        panQuestSummary:SetWidth(math.max(1, width - 22))
-    end
+    local scale = panZoneLabel:Layout(math.max(1, edge - 2 * coordinateInset), coordinateCanvas)
     if edge == fullWidth then
-        AnchorMapFrame(panZoneLabel, "TOP", coordinateCanvas, "TOP", 0, -8)
+        AnchorMapFrame(panZoneLabel, "TOP", coordinateCanvas, "TOP", 0, -8 / scale)
     else
-        AnchorMapFrame(panZoneLabel, "TOP", coordinateCanvas, "TOPLEFT", edge / 2, -8)
+        AnchorMapFrame(panZoneLabel, "TOP", coordinateCanvas, "TOPLEFT", edge / (2 * scale), -8 / scale)
     end
-    local zone = panZoneLabel:IsShown()
-    local player = playerCoordinates:IsShown() and playerCoordinates:GetWidth() or 0
-    local cursor = panInput:IsShown() and diamondCoordinates:GetWidth() or 0
-    local gap = coordinateGap
-    local beside = zone and (width + 2 * (gap + math.max(player, cursor)) <= room)
-    local total = player + cursor + (player > 0 and cursor > 0 and gap or 0)
-    local scale = math.min(1, room / math.max(1, total))
-    local y = zone and -(8 + panZoneLabel:GetHeight() + gap) or -8
-    if panZoneLabel.coordinateScale ~= scale then
-        playerCoordinates:SetScale(scale)
-        diamondCoordinates:SetScale(scale)
-        panZoneLabel.coordinateScale = scale
-    end
-    if beside then
-        AnchorMapFrame(playerCoordinates, "RIGHT", panZoneLabel, "LEFT", -gap, 0)
-        AnchorMapFrame(diamondCoordinates, "LEFT", panZoneLabel, "RIGHT", gap, 0)
-    else
-        -- Both readouts follow the same center even when zone text is hidden.
-        local x, dy = -total / 2, (y + 8) / scale
-        AnchorMapFrame(playerCoordinates, "TOPLEFT", panZoneLabel, "TOP", x, dy)
-        AnchorMapFrame(diamondCoordinates, "TOPLEFT", panZoneLabel, "TOP",
-            x + (player > 0 and player + gap or 0), dy)
-    end
-    panZoneLabel.headerDepth = (beside or total == 0) and (zone and panZoneLabel:GetHeight() + 8 or 0)
-        or -y + playerCoordinates:GetHeight() * scale
 end
 
 hint:SetFrameStrata("DIALOG")
@@ -2506,9 +2447,37 @@ local function LayoutIslandNotice()
     AnchorMapFrame(hint, "BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", x, 0)
 end
 
+-- Combat can refresh the map header without touching prompts, bindings or pan input.
+local function UpdateMapReadouts(view)
+    local mapID = map:GetMapID()
+    UpdatePlayerReadout()
+    if not (view and panInput:IsShown()) then
+        diamondCoordinates:Hide()
+        local title, zoneID
+        local showName = readouts.Visible("mapZoneText")
+        if showName or readouts.Visible("mapQuestCounts") then
+            local display = addon.GetOpenMapDisplay(OpenMapAPI)
+            local module = OpenMap and OpenMap.GetModule and OpenMap:GetModule("worldmap")
+            local camera = display == "stitched" and OpenMapAPI.GetView or display == "pad" and module and module.ViewNow
+            zoneID = mapID
+            if camera and OpenMapAPI.MapAt then
+                local x, y = camera()
+                if IsMapValue(x, "number") and IsMapValue(y, "number") then
+                    local centerID = OpenMapAPI.MapAt(x, y)
+                    if IsMapValue(centerID, "number") then zoneID = centerID end
+                end
+            end
+            if showName then title = ZoneTitle(camera and module, zoneID) end
+        end
+        ShowZone(title, zoneID)
+    end
+    return mapID
+end
+
 local function UpdateHint()
-    if mapDragging or InCombatLockdown() then return end
-    readouts.SuppressOpenMap(true)
+    if mapDragging then return end
+    readouts.SuppressOpenMap(readouts.Enabled("mapZoneBanner"))
+    if InCombatLockdown() then return UpdateMapReadouts(nil) end
     local view = GetPanView()
     if view then AnchorPanButton() end
     panButton:SetShown(view ~= nil and not panQuestPanel)
@@ -2522,30 +2491,7 @@ local function UpdateHint()
         return
     end
 
-    local mapID = map:GetMapID()
-    UpdatePlayerReadout()
-    if not (panInput:IsShown() and view) then
-        local title, zoneID
-        if readouts.Mode("mapZoneText") == "On" then
-            local display = addon.GetOpenMapDisplay(OpenMapAPI)
-            local module = OpenMap and OpenMap.GetModule and OpenMap:GetModule("worldmap")
-            local camera = display == "stitched" and OpenMapAPI.GetView or display == "pad" and module and module.ViewNow
-            zoneID = mapID
-            if camera and OpenMapAPI.MapAt then
-                local x, y = camera()
-                if IsMapValue(x, "number") and IsMapValue(y, "number") then
-                    local centerID = OpenMapAPI.MapAt(x, y)
-                    if IsMapValue(centerID, "number") then zoneID = centerID end
-                end
-            end
-            if IsMapValue(zoneID, "number") and C_Map and C_Map.GetMapInfo then
-                local info = C_Map.GetMapInfo(zoneID)
-                if IsMapValue(info, "table") then title = info.name end
-            end
-        end
-        ShowZone(title, zoneID)
-        LayoutMapHeader()
-    end
+    local mapID = UpdateMapReadouts(view)
     if IsMapValue(mapID, "number") and mapID == 2521 and not addon.GetOpenMapDisplay(OpenMapAPI) then
         LayoutIslandNotice()
         SetMapCursorBindings(GetMapCursorTarget(CanUseCursor() and ConsolePort:GetCursorNode()))
@@ -2558,7 +2504,6 @@ local function UpdateHint()
     if panInput:IsShown() and view then
         SetMapCursorBindings(nil)
         local freshZone = UpdatePanMapInfo(view)
-        LayoutMapHeader()
         mapFooter:Show()
         UpdatePanHints(view, freshZone)
         hint:Show()
@@ -2620,11 +2565,10 @@ map:HookScript("OnUpdate", function(_, elapsed)
         and (panInput:IsShown() or (GameMenuFrame and GameMenuFrame:IsShown())) then
         QuestieIcons.HidePadTooltip()
     end
-    if InCombatLockdown() then
+    local combat = InCombatLockdown()
+    if combat then
         panButtonDown, panEnteredOnPress = nil, nil
-        return
-    end
-    if resizePending then
+    elseif resizePending then
         resizePending = false
         if not panQuestPanel then LayoutMapHeader() end
         if hint:IsShown() then
@@ -2636,11 +2580,11 @@ map:HookScript("OnUpdate", function(_, elapsed)
         end
     end
     if mapDragging then return end
-    PollPanButton()
+    if not combat then PollPanButton() end
     hintElapsed = hintElapsed + elapsed
     if hintElapsed < 0.1 then return end
     hintElapsed = 0
-    RefreshPanExitNode()
+    if not combat then RefreshPanExitNode() end
     UpdateHint()
 end)
 map:HookScript("OnShow", UpdateHint)
@@ -2706,15 +2650,19 @@ panInput:SetScript("OnEvent", function(_, event)
         end
         return
     end
-    readouts.SuppressOpenMap(false)
-    playerCoordinates:Hide()
-    panZoneLabel:Hide()
     panButtonDown, panEnteredOnPress = nil, nil
     StopMapPan(false)
     panShortcut:Hide()
     panButton:Hide()
     hint:Hide()
     addon.CancelCenteredQuestPin()
+    if event == "PLAYER_REGEN_DISABLED" and map:IsShown() then
+        UpdateMapReadouts(nil)
+    else
+        readouts.SuppressOpenMap(false)
+        playerCoordinates:Hide()
+        panZoneLabel:Hide()
+    end
 end)
 
 -- Own the temporary bindings so ConsolePort's cursor bindings can resume when focus leaves a quest row or pin.

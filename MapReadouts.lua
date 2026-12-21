@@ -2,63 +2,37 @@ local _, addon = ...
 local readouts = {}
 addon.MapReadouts = readouts
 
-local modes = {
-    playerMapCoords = {"Auto", "Always", "Off"},
-    mapZoneText = {"Auto", "On", "Off"},
+readouts.keys = {
+    mapZoneBanner = true, mapZoneText = true, mapQuestCounts = true,
+    playerMapCoords = true, cursorMapCoords = true,
 }
 
-function readouts.Mode(key)
+function readouts.Enabled(key)
     local settings = QuestieControllerDetailsSettings
-    local saved = type(settings) == "table" and settings[key]
-    for i, value in ipairs(modes[key]) do
-        if value == saved then return value, i end
-    end
-    if key == "mapZoneText" then return "On", 2 end
-    return "Auto", 1
+    if type(settings) ~= "table" then return true end
+    -- Older profiles used text modes. Auto and Always now count as On.
+    local value = settings[key]
+    -- Zone text used to control both the name and the counts.
+    if key == "mapQuestCounts" and value == nil then value = settings.mapZoneText end
+    return value ~= false and value ~= "Off"
+end
+
+function readouts.Visible(key)
+    return readouts.Enabled("mapZoneBanner") and readouts.Enabled(key)
 end
 
 function readouts.Choice(label, key, group)
-    local options = modes[key]
-    local function selectMode(index)
-        if InCombatLockdown() or not options[index] then return end
-        if type(QuestieControllerDetailsSettings) ~= "table" then QuestieControllerDetailsSettings = {} end
-        QuestieControllerDetailsSettings[key] = options[index]
+    local function canToggle()
+        return key == "mapZoneBanner" or readouts.Enabled("mapZoneBanner")
     end
-    return {label, group = group, action = "Next mode", modes = options, selectMode = selectMode,
-        value = function() return readouts.Mode(key) end,
-        adjust = function(direction)
-            local _, index = readouts.Mode(key)
-            selectMode((index - 1 + direction) % #options + 1)
-        end}
-end
-
-local function VisibleText(region)
-    if not (region and region.GetText and region:IsVisible()) then return end
-    if region.GetEffectiveAlpha and region:GetEffectiveAlpha() == 0 then return end
-    local text = region:GetText()
-    if not (issecretvalue and issecretvalue(text)) and type(text) == "string" then return text end
-end
-
-local function QuestieTitle(frame)
-    if not (frame and frame:IsVisible()) then return end
-    local title = frame.TitleContainer and frame.TitleContainer.TitleText or frame.TitleText
-    if title then return (VisibleText(title) or ""):find("Player:", 1, true) end
-    -- Questie also supports older map borders with an unnamed title FontString.
-    for i = 1, frame:GetNumRegions() do
-        local region = select(i, frame:GetRegions())
-        if region.GetText then return (VisibleText(region) or ""):find("Player:", 1, true) end
+    local function toggle(settings)
+        if not canToggle() then return end
+        if key == "mapZoneText" and settings.mapQuestCounts == nil then
+            settings.mapQuestCounts = readouts.Enabled("mapQuestCounts")
+        end
+        settings[key] = not readouts.Enabled(key)
     end
-end
-
-function readouts.OtherPlayerCoords(map)
-    local tom = TomTomWorldFrame and VisibleText(TomTomWorldFrame.Player)
-    if tom and tom:find("%d") then return true end
-    if addon.QuestieDisplayOptions.mapCoordinatesEnabled
-        and (QuestieTitle(map.BorderFrame) or QuestieTitle(map.MiniBorderFrame)) then return true end
-    for _, overlay in ipairs(map.overlayFrames or {}) do
-        local text = overlay.PlayerCoords and VisibleText(overlay.PlayerCoords.Label)
-        if text and text:find("%d") then return true end
-    end
+    return {label, toggle, key, group = group, canToggle = canToggle}
 end
 
 -- Only change opacity. A provider can still update or hide its own frame.
@@ -128,4 +102,98 @@ function readouts.SuppressZoneHover(map, enabled)
     -- OpenMap itself sets the native area's alpha to zero when it opens pad view.
     muteArea(area, pad)
     mutePad(enabled and pad and PadPlaceLabel(map) or nil)
+end
+
+local function Coordinate(header, role, path)
+    local field = addon.CreateFrame("Frame", role, header)
+    local icon = field:CreateTexture(nil, "ARTWORK")
+    icon:SetTexture(path)
+    icon:SetSize(16, 16)
+    icon:SetPoint("LEFT")
+    addon.SnapJournalTexture(icon)
+    local values = field:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    values:SetPoint("LEFT", icon, "RIGHT", 3, 0)
+    values:SetWordWrap(false)
+    -- Reserve both maximum coordinates so moving across 10 or 100 never shifts the strip.
+    values:SetText("100.0, 100.0")
+    field:SetSize(19 + math.ceil(values:GetStringWidth()), 16)
+    field.values = values
+    field:Hide()
+    return field
+end
+
+local function Divider(header)
+    local rule = header:CreateTexture(nil, "ARTWORK")
+    rule:SetSize(1, 15)
+    rule:SetTexture("Interface\\Buttons\\WHITE8X8")
+    rule:SetVertexColor(0.65, 0.48, 0.26, 0.65)
+    addon.SnapJournalTexture(rule)
+    return rule
+end
+
+local function Place(region, header, x, y)
+    region:ClearAllPoints()
+    region:SetPoint("LEFT", header, "LEFT", x, y)
+end
+
+local function Layout(header, room, canvas)
+    -- OpenMap raises the combat canvas to 9200. Stay below the map tools at +9400.
+    local offset = InCombatLockdown() and 9350 or 9000
+    local level = math.min(canvas:GetFrameLevel() + offset, 9900)
+    if header:GetFrameLevel() ~= level then header:SetFrameLevel(level) end
+    local title, summary = header.title, header.summary
+    local player, cursor = header.player, header.cursor
+    local name = title:IsShown() and math.ceil(title:GetStringWidth()) or 0
+    local count = summary:IsShown() and math.ceil(summary:GetStringWidth()) or 0
+    local p = player:IsShown() and player:GetWidth() or 0
+    local c = cursor:IsShown() and cursor:GetWidth() or 0
+    if header.room == room and header.nameWidth == name and header.countWidth == count
+        and header.playerWidth == p and header.cursorWidth == c then return header.layoutScale end
+    header.room, header.nameWidth, header.countWidth = room, name, count
+    header.playerWidth, header.cursorWidth = p, c
+
+    local gap, padding = 21, 12
+    local split = name > 0 and count > 0
+    local zone = name + count + (split and gap or 0)
+    local coords = p + c + (p > 0 and c > 0 and 8 or 0)
+    local both = zone > 0 and coords > 0
+    local width = zone + coords + (both and gap or 0) + padding * 2
+    local wrap = both and width > room
+    if wrap then width = math.max(zone, coords) + padding * 2 end
+    local height = wrap and 54 or 34
+    local scale = math.min(1, room / width)
+    header:SetSize(width, height)
+    header:SetScale(scale)
+    header.layoutScale = scale
+    header.headerDepth = 8 + height * scale
+
+    local left, top = wrap and (width - zone) / 2 or padding, wrap and 9 or 0
+    Place(title, header, left, top)
+    header.countRule:SetShown(split)
+    if split then Place(header.countRule, header, left + name + 10, top) end
+    if count > 0 then Place(summary, header, left + zone - count, top) end
+    header.coordinateRule:SetShown(both and not wrap)
+    if both and not wrap then Place(header.coordinateRule, header, padding + zone + 10, 0) end
+    local x = wrap and (width - coords) / 2 or padding + (both and zone + gap or 0)
+    local y = wrap and -10 or 0
+    if p > 0 then Place(player, header, x, y) end
+    if c > 0 then Place(cursor, header, x + (p > 0 and p + 8 or 0), y) end
+    return scale
+end
+
+function readouts.CreateBanner(map, reticle)
+    local header = addon.CreateFrame("Frame", "MapZoneBanner", map, "BackdropTemplate")
+    header:Hide()
+    addon.StyleQuestPanel(header, 18)
+    header.title = header:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    header.title:SetTextColor(unpack(addon.JournalColors.heading))
+    header.title:SetWordWrap(false)
+    header.summary = header:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    header.summary:SetWordWrap(false)
+    header.countRule, header.coordinateRule = Divider(header), Divider(header)
+    header.player = Coordinate(header, "MapPlayerCoordinates", "Interface\\Minimap\\MinimapArrow")
+    header.cursor = Coordinate(header, "MapCursorCoordinates", reticle)
+    header.Layout = Layout
+    header:SetScript("OnHide", function() readouts.SuppressZoneHover(map, false) end)
+    return header
 end
