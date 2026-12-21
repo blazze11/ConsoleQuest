@@ -2,43 +2,19 @@ local _, addon = ...
 local readouts = {}
 addon.MapReadouts = readouts
 
-local modes = {
-    mapZoneText = {"Auto", "On", "Off"},
-}
-
-function readouts.Mode(key)
+function readouts.Enabled(key)
     local settings = QuestieControllerDetailsSettings
-    local saved = type(settings) == "table" and settings[key]
-    for i, value in ipairs(modes[key]) do
-        if value == saved then return value, i end
-    end
-    return "On", 2
+    if type(settings) ~= "table" then return true end
+    -- Older profiles used text modes. Auto and Always now count as On.
+    local value = settings[key]
+    return value ~= false and value ~= "Off"
 end
 
 function readouts.Choice(label, key, group)
-    local options = modes[key]
-    local function selectMode(index)
-        if InCombatLockdown() or not options[index] then return end
-        if type(QuestieControllerDetailsSettings) ~= "table" then QuestieControllerDetailsSettings = {} end
-        QuestieControllerDetailsSettings[key] = options[index]
+    local function toggle(settings)
+        settings[key] = not readouts.Enabled(key)
     end
-    return {label, group = group, action = "Next mode", modes = options, selectMode = selectMode,
-        value = function() return readouts.Mode(key) end,
-        adjust = function(direction)
-            local _, index = readouts.Mode(key)
-            selectMode((index - 1 + direction) % #options + 1)
-        end}
-end
-
-function readouts.PlayerCoordinatesEnabled()
-    local settings = QuestieControllerDetailsSettings
-    if type(settings) ~= "table" then return true end
-    -- Older profiles used Auto, Always and Off. Only an explicit Off opts out.
-    return settings.playerMapCoords ~= false and settings.playerMapCoords ~= "Off"
-end
-
-function readouts.TogglePlayerCoordinates(settings)
-    settings.playerMapCoords = not readouts.PlayerCoordinatesEnabled()
+    return {label, toggle, key, group = group}
 end
 
 -- Only change opacity. A provider can still update or hide its own frame.

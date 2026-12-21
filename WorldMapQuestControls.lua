@@ -352,7 +352,7 @@ end
 
 local LayoutMapHeader
 local function ShowZone(title, mapID)
-    local zone = readouts.Mode("mapZoneText") ~= "Off" and IsMapValue(title, "string") and title ~= ""
+    local zone = readouts.Enabled("mapZoneText") and IsMapValue(title, "string") and title ~= ""
     local name, summary = panZoneLabel.title, panZoneLabel.summary
     local counts = zone and addon.GetZoneQuestText(mapID, true)
     if zone and name:GetText() ~= title then name:SetText(title) end
@@ -2158,7 +2158,7 @@ local mapFooter = addon.CreateMapFooter(hint)
 mapFooter:SetFrameLevel(hint.panel:GetFrameLevel() + 1)
 
 local function UpdatePlayerReadout()
-    local visible = readouts.PlayerCoordinatesEnabled()
+    local visible = readouts.Enabled("playerMapCoords")
     if visible then
         local ok, _, x, y = pcall(GetPanPlayerPosition)
         if not ok then x, y = nil, nil end
@@ -2451,7 +2451,7 @@ local function UpdateMapReadouts(view)
     if not (view and panInput:IsShown()) then
         diamondCoordinates:Hide()
         local title, zoneID
-        if readouts.Mode("mapZoneText") == "On" then
+        if readouts.Enabled("mapZoneText") then
             local display = addon.GetOpenMapDisplay(OpenMapAPI)
             local module = OpenMap and OpenMap.GetModule and OpenMap:GetModule("worldmap")
             local camera = display == "stitched" and OpenMapAPI.GetView or display == "pad" and module and module.ViewNow

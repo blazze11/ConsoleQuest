@@ -81,11 +81,7 @@ local descriptions = {
         ["Selected pin"] = "Start pan mode at the selected pin when one is available.",
     },
     ["Player coordinates"] = "Show your position beside the arrow on the world map. The diamond shows the crosshair position in pan mode.",
-    ["Zone text"] = {
-        Auto = "Show the zone banner only while panning.",
-        On = "Show the zone banner while browsing the map and while panning.",
-        Off = "Hide the zone name and quest counts without changing coordinates.",
-    },
+    ["Zone text"] = "Show the zone name and quest counts on the world map. Coordinates are controlled separately.",
     ["Waypoint provider"] = {
         Blizzard = "Place quest waypoints on the Blizzard map.",
         TomTom = "Send quest waypoints to TomTom when it’s available.",

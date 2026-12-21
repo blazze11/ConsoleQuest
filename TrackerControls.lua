@@ -366,7 +366,7 @@ local categories = {
         {"Reopen journal after combat", "resume", "resumeAfterCombat", group = "Journal"},
         {"Skip Questie objectives with map cursor", "skipobjectives", "skipObjectives", group = "Map Cursor"},
         panStartChoice,
-        {"Player coordinates", addon.MapReadouts.TogglePlayerCoordinates, "playerMapCoords", group = "Map display"},
+        addon.MapReadouts.Choice("Player coordinates", "playerMapCoords", "Map display"),
         addon.MapReadouts.Choice("Zone text", "mapZoneText"),
         {"Waypoint provider", action = "Next provider", group = "Waypoints",
             value = function() return addon.AdjustWaypointProvider() end,
@@ -1764,7 +1764,7 @@ local canAutoFocus = updateReasons.QUEST_UPDATED
     and C_QuestLog.GetQuestObjectives and C_QuestLog.IsComplete and C_QuestLog.IsFailed
 
 GetSettingValue = function(key)
-    if key == "playerMapCoords" then return addon.MapReadouts.PlayerCoordinatesEnabled() end
+    if key == "playerMapCoords" or key == "mapZoneText" then return addon.MapReadouts.Enabled(key) end
     if key == "autoFocusOnProgress" and not canAutoFocus then return end
     if key == "skipObjectives" and not addon.ApplyObjectiveFilter then return end
     if key == "showQuestObjectNameplates" and not addon.RefreshQuestObjectNameplate then return end
