@@ -2448,7 +2448,6 @@ local function AddWowheadAction(options, id)
     options[#options + 1] = {
         text = "Wowhead Link",
         description = "Open a window with a copyable Wowhead link for this quest.",
-        icon = "focus",
         leaveTracker = true,
         allowOutsideLog = true,
         func = function() ShowWowheadLink(id) end,
@@ -2496,7 +2495,6 @@ local function AddQuestPinAction(options, id, actions)
     end
     options[#options + 1] = {
         text = hidden and "Show Questie Objective Pins" or "Hide Questie Objective Pins",
-        icon = hidden and "focus" or "conceal",
         description = hidden and "Allow Questie to show this quest's objective pins again."
             or "Hides this quest's objective pins on the map and minimap. Turn-in pins stay visible.",
         func = function() pcall(Apply) end,
@@ -2532,7 +2530,6 @@ local function AddQuestLinkActions(options, id, quest)
         options[#options + 1] = {
             text = labelPrefix .. label,
             description = description,
-            icon = "send",
             func = function()
                 if channel == "SAY" or channel == GroupChatDestination() then C_ChatInfo.SendChatMessage(link, channel) end
             end,
@@ -2759,16 +2756,14 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
             row:RegisterForClicks("LeftButtonUp")
             addon.EnableJournalBack(row)
             addon.StyleJournalChoice(row)
-            row.icon = addon.CreateJournalChoiceIcon(row, 20)
             row.label = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-            row.label:SetPoint("LEFT", 39, 0)
+            row.label:SetPoint("LEFT", 10, 0)
             row:SetScript("OnClick", function() ActivateQuestAction(i) end)
             addon.HookJournalRowHover(row, function()
                 if not questActions.pressed and i ~= questActions.index then SelectQuestAction(i) end
             end)
             questActions.rows[i] = row
         end
-        addon.SetJournalIconTexture(row.icon, addon.GetJournalIcon(action.icon))
         row.label:SetText(action.text)
         row:Show()
     end
@@ -2798,7 +2793,6 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
         options[#options + 1] = {
             text = "Open Quest Details",
             description = entry.fromPin and "Read the full objectives and rewards in the journal.",
-            icon = "journal",
             keepPanel = true,
             allowOutsideLog = entry.fromPin,
             func = function()
@@ -2816,7 +2810,6 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
         if route then
             options[#options + 1] = {
                 text = existing and "Back to chain" or "Show chain",
-                icon = "chain",
                 allowOutsideLog = true,
                 func = function() details:OpenQuestChain() end,
             }
@@ -2827,7 +2820,6 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
         options[#options + 1] = {
             text = "Set Waypoint",
             description = entry.waypoint and "Place a waypoint at this map marker.",
-            icon = "waypoint",
             allowOutsideLog = true,
             func = function() addon.SetQuestWaypoint(waypoint, entry.text) end,
         }
@@ -2838,14 +2830,12 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
     if map and (showTurnIn or showUnloggedQuest) then
         options[#options + 1] = {
             text = turnIn and "Show Turn-in on Map" or "Show Quest on Map",
-            icon = turnIn and "turnIn" or "dungeon",
             allowOutsideLog = not accepted,
             func = function() ShowTrackerQuestOnMap(entry) end,
         }
     elseif mappedQuest and capabilities and capabilities.canShowFinisher then
         options[#options + 1] = {
             text = "Show Turn-in on Map",
-            icon = "turnIn",
             leaveTracker = true,
             func = function() ShowFallbackTurnIn(id, capabilities.quest) end,
         }
@@ -2853,7 +2843,6 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
     if addon.GetQuestWaypoint() then
         options[#options + 1] = {
             text = "Clear Waypoint",
-            icon = "conceal",
             allowOutsideLog = true,
             func = function() addon.ClearQuestWaypoint() end,
         }
@@ -2869,7 +2858,6 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
             text = tracked and "Stop Tracking Quest Chain" or "Track Quest Chain",
             description = tracked and "Remove this quest chain from your Tracked Chains list."
                 or "Add this quest chain to your Tracked Chains list.",
-            icon = tracked and "restore" or "chain",
             allowOutsideLog = true,
             func = function()
                 addon.UpdateChainTracking(target, tracked and "untrack" or "track")
@@ -2882,7 +2870,6 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
         options[#options + 1] = {
             text = tracked and "Hide Quest from Tracker" or "Show Quest in Tracker",
             description = tracked and "The quest stays in your quest log." or nil,
-            icon = tracked and "conceal" or "focus",
             func = function() ChangeVisibility(id) end,
         }
     end
@@ -2891,7 +2878,6 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
         options[#options + 1] = {
             text = "Share Quest with Party",
             description = "Offer this quest to party members who can accept it.",
-            icon = "share",
             allowOutsideLog = not accepted,
             func = function() addon.ShareQuests({id}) end,
         }
@@ -2901,7 +2887,6 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
         options[#options + 1] = {
             text = ("Share Dungeon Quests (%d)"):format(#shareable),
             description = "Offer the shareable quests for this dungeon to your party.",
-            icon = "party",
             allowOutsideLog = true,
             func = function() addon.ShareQuests(addon.GetDungeonShareQuests(route)) end,
         }
@@ -2913,7 +2898,6 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
         options[#options + 1] = {
             text = "Abandon Quest",
             description = "Ask for confirmation before removing the quest from your log.",
-            icon = "abandon",
             leaveTracker = true,
             func = function()
                 if not addon.RequestQuestAbandon(id) then
