@@ -211,7 +211,7 @@ local function FindQuestTitleRows(tooltip, byTitle, matchNPC)
                 end
             end
             if id then
-                rows[#rows + 1] = {font = row, prefix = prefix or "", title = title or text, id = id, compact = matchNPC ~= nil}
+                rows[#rows + 1] = {font = row, prefix = prefix or "", title = title or text, id = id, map = not matchNPC}
                 if not seen[id] then
                     ids[#ids + 1], seen[id] = id, true
                 end
@@ -221,8 +221,7 @@ local function FindQuestTitleRows(tooltip, byTitle, matchNPC)
     return rows, ids
 end
 
-local function AnnotatedTitle(title, tag, xp)
-    if tag then title = FormatTaggedTitle(title, tag) end
+local function AnnotatedTitle(title, xp)
     if xp then title = WithReward(title, xp) end
     return title
 end
@@ -242,22 +241,24 @@ local function CompactTitle(id, name, profile, detail, repeatOffer)
 end
 addon.CompactQuestTooltipTitle = CompactTitle
 
-local function UpdateQuestTitles(rows, details, addXP)
+local function UpdateQuestTitles(rows, details, addXP, showTags)
     local added
     for _, row in ipairs(rows) do
         local detail = details[row.id]
-        local tag = detail and detail.tag
         local xp = addXP and addon.GetQuestRewardXPText(row.id)
-        local title = row.title
-        if row.compact then
-            local name = addon.QuestData.Quest(row.id, "name")
-            if not IsSecret(name) and type(name) == "string" and name ~= "" then
-                title = CompactTitle(row.id, name, addon.QuestieDisplayOptions, detail)
-                tag = nil
+        local name = addon.QuestData.Quest(row.id, "name")
+        if not IsSecret(name) and type(name) == "string" and name ~= "" then
+            local title = CompactTitle(row.id, name, addon.QuestieDisplayOptions, showTags ~= false and detail)
+            local prefix = row.prefix
+            if row.map then
+                local state = PrintedState(row.title)
+                if state == 0 then state = addon.GetQuestLogState(row.id) end
+                local marker = state == -1 and "locked" or state == 1 and "ready"
+                    or addon.IsQuestInLog(row.id) and "active" or detail and detail.state == "locked" and "locked"
+                    or "available"
+                prefix = prefix .. addon.JournalIconMarkup(marker, 16, row.id) .. " "
             end
-        end
-        if row.compact or tag or xp then
-            row.font:SetText(row.prefix .. AnnotatedTitle(title, tag, xp))
+            row.font:SetText(prefix .. AnnotatedTitle(title, xp))
             added = true
         end
     end
@@ -274,13 +275,11 @@ local function RequirementKey(text)
 end
 
 -- Only a single-quest tooltip has an unambiguous place for extra requirements.
-local function AddQuestRequirements(tooltip, quest, showOptional)
+local function AddQuestRequirements(tooltip, quest)
     if not quest then return end
-    local optional = showOptional and quest.optional
     local restriction = quest.state == "locked" and quest.status
-    if not (optional or restriction or quest.missing or quest.requirement) then return end
+    if not (restriction or quest.missing or quest.requirement) then return end
     tooltip:AddLine(" ")
-    if optional then AddColoredLine(tooltip, "Optional step", colors.heading) end
     if restriction then AddColoredLine(tooltip, restriction, colors.locked) end
     if quest.missing then AddColoredLine(tooltip, quest.missing, colors.locked) end
     local note = quest.requirement
@@ -293,11 +292,7 @@ end
 function addon.AddQuestTooltipDetails(tooltip, ids)
     local settings = QuestieControllerDetailsSettings or {}
     local single = #ids == 1
-    if not single and settings.mapQuestTags == false then return end
     local details = addon.GetQuestTooltipDetails(ids, single)
-    if settings.mapQuestTags == false then
-        return AddQuestRequirements(tooltip, details[ids[1]])
-    end
     local profile = addon.QuestieDisplayOptions
     local byTitle = {}
     for id, quest in pairs(details) do
@@ -316,9 +311,9 @@ function addon.AddQuestTooltipDetails(tooltip, ids)
         end
     end
     local rows = FindQuestTitleRows(tooltip, byTitle)
-    local added = UpdateQuestTitles(rows, details)
-
-    return AddQuestRequirements(tooltip, single and details[ids[1]], true) or added
+    if #rows == 0 then return end
+    local added = UpdateQuestTitles(rows, details, false, settings.mapQuestTags)
+    return AddQuestRequirements(tooltip, single and details[ids[1]]) or added
 end
 
 local function PublicText(value)
@@ -707,6 +702,8 @@ local function ReadPanEntry(entry, expanded, questie, profile, settings, showPar
         local useWaypoint = not questie and not expanded and not (entry.party and entry.party.hasPlayerObjectives)
         entry.objectives = active and PanObjectiveText(entry, expanded, useWaypoint, rows)
     end
+    entry.missingProgress = counters and showProgress and not entry.offer and not entry.objectives
+        and not entry.party and not entry.remote and not entry.extras
     if expanded and profile then
         entry.xp, entry.money = PanRewards(id, settings)
         local giver = entry.offer or entry.turnIn
@@ -721,6 +718,10 @@ local function ReadPanEntry(entry, expanded, questie, profile, settings, showPar
     -- A teammate's tooltip may cover just one of several nearby objectives.
     for _, index in ipairs(indices) do
         if not entry.covered[index] then
+            if questie and showProgress and not entry.remote then
+                local row = rows and rows[index]
+                if not IsPublicTable(row) or IsSecret(row.finished) or not row.finished then entry.missingProgress = true end
+            end
             local names = entry.names[index]
             local description = showProgress and entry.remoteText and entry.remoteText[index]
             if names or description then
@@ -736,8 +737,8 @@ local function ReadPanEntry(entry, expanded, questie, profile, settings, showPar
         entry.breadcrumbs and "1" or "", entry.followUps and "1" or ""}, "\t")
 end
 
-function addon.ShowPanQuestTooltip(hover)
-    local tooltip, expanded = hover.tooltip, hover.mode == "expanded"
+local function DrawMapQuestRows(hover, tooltip)
+    local expanded = hover.mode == "expanded"
     local profile = addon.IsQuestieReady() and addon.QuestieDisplayOptions
     local settings = QuestieControllerDetailsSettings or {}
     local showParty = profile and settings.panProgress ~= false
@@ -752,16 +753,42 @@ function addon.ShowPanQuestTooltip(hover)
         ids[#ids + 1] = entry.id
         keys[#keys + 1] = ReadPanEntry(entry, expanded, hover.questie, profile, settings, showParty)
     end
-    local key = table.concat(keys, "\n")
-    if key == hover.key and tooltip:IsShown() then return end
-    hover.key = key
-    if not tooltip:IsShown() then
-        -- Keep the pin as owner, but avoid following its fractional movement during zoom.
-        tooltip:SetOwner(hover.node, "ANCHOR_NONE")
-        tooltip:ClearAllPoints()
-        tooltip:SetPoint("BOTTOMLEFT", hover.anchor, "TOPRIGHT", 8, 0)
+    if hover.cursor then
+        -- If the provider knows more quests than the current pin scan, leave
+        -- its rows alone. Grouping off deliberately shows only the selected pin.
+        local found = {}
+        for _, entry in ipairs(entries) do
+            if entry.missingProgress or not PublicText(addon.QuestData.Quest(entry.id, "name")) then return end
+            found[entry.id] = true
+        end
+        if not found[hover.id] then return end
+        if settings.panGroupPins ~= false then
+            if not showParty then
+                -- Nearby party-only pins are intentionally filtered from PanEntries.
+                for _, pin in ipairs(hover.pins or {}) do
+                    if pin.ObjectiveData and pin.ObjectiveData.IsPartyObjective then found[pin.Id] = true end
+                end
+            end
+            for _, id in ipairs(hover.expected or {}) do
+                if not found[id] then return end
+            end
+        end
     end
-    tooltip:ClearLines()
+    local key = table.concat(keys, "\n")
+    if hover.cursor then
+        if key == hover.key then return false end
+        hover.key = key
+    else
+        if key == hover.key and tooltip:IsShown() then return end
+        hover.key = key
+        if not tooltip:IsShown() then
+            -- Keep the pin as owner, but avoid following its fractional movement during zoom.
+            tooltip:SetOwner(hover.node, "ANCHOR_NONE")
+            tooltip:ClearAllPoints()
+            tooltip:SetPoint("BOTTOMLEFT", hover.anchor, "TOPRIGHT", 8, 0)
+        end
+        tooltip:ClearLines()
+    end
     local details = profile and (#ids == 1 or settings.mapQuestTags ~= false)
         and addon.GetQuestTooltipDetails(ids, #ids == 1) or {}
     local giver
@@ -796,7 +823,72 @@ function addon.ShowPanQuestTooltip(hover)
         if expanded and profile then AddPanSummary(tooltip, entry, profile, detail, settings) end
     end
     if #ids == 1 then AddQuestRequirements(tooltip, details[ids[1]]) end
-    tooltip:Show()
+    return true
+end
+
+function addon.ShowPanQuestTooltip(hover)
+    if DrawMapQuestRows(hover, hover.tooltip) then hover.tooltip:Show() end
+end
+
+-- Stage cursor rows before clearing the provider's tooltip. Keep its owner,
+-- anchor and normal OnLeave behavior. A partial read must not leave a blank box.
+local cursorRows = {}
+function cursorRows:AddLine(...)
+    self[#self + 1] = {...}
+end
+function cursorRows:AddDoubleLine(...)
+    self[#self + 1] = {double = true, ...}
+end
+function cursorRows:GetEffectiveScale()
+    return self.scale
+end
+
+function addon.GetMapCursorRows(hover, tooltip)
+    local rows = setmetatable({scale = tooltip:GetEffectiveScale()}, {__index = cursorRows})
+    local drawn = DrawMapQuestRows(hover, rows)
+    if drawn == false then return false end
+    if drawn and #rows > 0 then return rows end
+end
+
+-- Only replace known native quest rows. Extra rewards, action hints and
+-- other providers' data stay in place when we cannot account for them.
+function addon.CheckMapCursorLines(hover, tooltip)
+    local count, id = tooltip:NumLines(), hover.id
+    if count == 0 then return end
+    local log = C_QuestLog
+    local objectives
+    for i = 1, count do
+        local left = tooltip:GetLeftLine(i)
+        local right = tooltip.GetRightLine and tooltip:GetRightLine(i)
+        local text, value = left and left:GetText(), right and right:GetText()
+        if IsSecret(text) or IsSecret(value) then return end
+        if not hover.questie then
+            if PublicText(value) or not PublicText(text) then return end
+            if i == 1 then
+                local title = MapTitleKey(text, false)
+                if title ~= PublicText(addon.QuestData.Quest(id, "name"))
+                    and title ~= PublicText(log and log.GetTitleForQuestID and log.GetTitleForQuestID(id)) then return end
+            elseif hover.openMapKind == "log" and i == count
+                and (text:match("^|cffffd100.-|r:") or text:match("^|cffffd100.-|r：")) then
+                hover.footer = text
+            elseif text ~= hover.target and text ~= QUEST_WATCH_QUEST_READY then
+                if not objectives then
+                    objectives = {}
+                    local rows = log and log.GetQuestObjectives and log.GetQuestObjectives(id)
+                    for _, row in ipairs(IsPublicTable(rows) and rows or {}) do
+                        local label = IsPublicTable(row) and PublicText(row.text)
+                        if label then objectives[label] = true end
+                    end
+                    local waypoint = PublicText(log and log.GetNextWaypointText and log.GetNextWaypointText(id))
+                    if waypoint then objectives[waypoint] = true end
+                end
+                local label, dash = text:gsub(colorCode, ""):gsub("|r", ""), QUEST_DASH or "- "
+                if label:sub(1, #dash) == dash then label = label:sub(#dash + 1) end
+                if not objectives[label] then return end
+            end
+        end
+    end
+    return true
 end
 
 local function NPCDetailsEnabled(settings, combat, instance)
@@ -843,7 +935,7 @@ function addon.PreviewNPCTooltip(tooltip, key, settings)
         end
         local title = PreviewCompactTitle(done and 825 or 784, settings.npcQuestTags)
         local xp = settings.npcQuestXP ~= false and (done and "700 XP" or "625 XP")
-        return addon.JournalIconMarkup(marker, 16) .. " " .. AnnotatedTitle(title, nil, xp)
+        return addon.JournalIconMarkup(marker, 16) .. " " .. AnnotatedTitle(title, xp)
     end
     PreviewHeading(tooltip, combat and "In combat" or instance and "In an instance" or "World NPC")
     local noGiverDetails = settings.npcOffers == false and settings.npcTurnIns == false
@@ -855,7 +947,7 @@ function addon.PreviewNPCTooltip(tooltip, key, settings)
         local progress = "   |cFFEEEEEE7/8 Rot Hide Ichor  |cFF999999[30%]|r"
         if enabled and settings.npcObjectives ~= false then
             title = PreviewCompactTitle(443, settings.npcQuestTags)
-            title = addon.JournalIconMarkup("active", 16) .. " " .. AnnotatedTitle(title, nil, settings.npcQuestXP ~= false and "1,250 XP")
+            title = addon.JournalIconMarkup("active", 16) .. " " .. AnnotatedTitle(title, settings.npcQuestXP ~= false and "1,250 XP")
             progress = NPCDropLine(progress)
         end
         tooltip:AddLine(title)
@@ -915,7 +1007,7 @@ function addon.PreviewMapTooltip(tooltip, key, settings)
     local profile = addon.QuestieDisplayOptions
     local objective = key == "panParty" or key == "panTargets" or key == "panProgress"
     local grouped = settings.panGroupPins ~= false
-    PreviewHeading(tooltip, grouped and "Pan RT · Nearby pins" or "Pan RT · Single pin")
+    PreviewHeading(tooltip, grouped and "Expanded · Nearby pins" or "Expanded · Single pin")
     if grouped or not objective then PreviewMapOffer(tooltip, settings, profile) end
     if grouped then tooltip:AddLine(" ") end
     if grouped or objective then PreviewMapObjective(tooltip, settings, profile) end

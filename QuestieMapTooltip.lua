@@ -74,6 +74,7 @@ end
 
 local pending
 function addon.RefreshCursorQuestTooltip(id)
+    if addon.RefreshMapCursorRows and addon.RefreshMapCursorRows() then return end
     local pin = CurrentMapIcon()
     if not pin then return end
     local tooltip, data = GameTooltip, pin.data
@@ -101,15 +102,14 @@ end
 
 local function ProgressChanged(id)
     if addon.RefreshPanQuestProgress then addon.RefreshPanQuestProgress() end
+    if addon.RefreshMapCursorRows and addon.RefreshMapCursorRows() then return end
     if not (issecretvalue and issecretvalue(id)) and type(id) == "number" then
         addon.RefreshCursorQuestTooltip(id)
     end
 end
 
 local listener = addon.CreateFrame("Frame", "MapTooltipEvents")
-if ConsolePort and ConsolePort.GetCursorNode and ConsolePort.IsCursorNode then
-    listener:RegisterEvent("MODIFIER_STATE_CHANGED")
-end
+listener:RegisterEvent("MODIFIER_STATE_CHANGED")
 for _, event in ipairs({"QUEST_WATCH_UPDATE", "QUEST_LOG_UPDATE", "UNIT_QUEST_LOG_CHANGED",
     "GROUP_ROSTER_UPDATE", "GROUP_LEFT", "QUEST_DATA_LOAD_RESULT", "SUPER_TRACKING_CHANGED",
     "PLAYER_LEVEL_UP", "UPDATE_FACTION"}) do
@@ -125,7 +125,10 @@ listener:SetScript("OnEvent", function(_, event, key)
         end
     elseif (key == "LSHIFT" or key == "RSHIFT") and CanRefreshFocusedTooltip() then
         -- Let the client and Questie's mouse-hover handler process the event first.
-        C_Timer.After(0, RefreshFocusedTooltip)
+        if addon.RefreshMapCursorRows and addon.RefreshMapCursorRows() then return end
+        if ConsolePort and ConsolePort.GetCursorNode and ConsolePort.IsCursorNode then
+            C_Timer.After(0, RefreshFocusedTooltip)
+        end
     end
 end)
 

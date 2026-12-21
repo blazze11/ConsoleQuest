@@ -383,7 +383,7 @@ local categories = {
     }),
     TooltipCategory("Map Tooltips", addon.PreviewMapTooltip, {
         {"Chain and dungeon tags", nil, "mapQuestTags", group = "Cursor and pan"},
-        {"Group nearby pins", nil, "panGroupPins", group = "Pan mode"},
+        {"Group nearby pins", nil, "panGroupPins"},
         {"Quest giver names", nil, "panGivers"},
         {"Objective progress", nil, "panProgress"},
         TooltipMode("Party progress", "panParty"),

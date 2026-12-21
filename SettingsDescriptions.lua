@@ -8,7 +8,7 @@ local descriptions = {
     ["Dungeons"] = "Choose which dungeon quests and run details appear in your tracker.",
     ["Journal & Map"] = "Set how the journal, map cursor, and waypoints behave.",
     ["NPC Tooltips"] = "Choose what Console Quest adds to quest lines when you hover over an NPC.",
-    ["Map Tooltips"] = "Choose map annotations and what appears on quest pins in pan mode.",
+    ["Map Tooltips"] = "Choose what quest pins show under the cursor and in pan mode. Hold Shift to expand a cursor tooltip.",
     ["Quest Object Nameplates"] = "Choose what appears above objects you need for quests.",
     ["XP Tracker"] = "Choose which XP estimates appear in the Field Journal.",
     ["Reset all window positions"] = "Return the tracker, journal, and detail windows to their default positions.",
@@ -106,7 +106,7 @@ local descriptions = {
     ["Active objectives"] = "Add details to your active quests on an objective NPC.",
     ["Reset NPC Tooltips"] = "Restore XP and tags for all quest types, including in combat. Leave instances off.",
 
-    ["Group nearby pins"] = "Group nearby quests on Questie pins with LT or RT. On WoW and OpenMap pins, only RT groups quests.",
+    ["Group nearby pins"] = "Group nearby quests on Questie pins. WoW and OpenMap pins group only when expanded with Shift or pan RT.",
     ["Quest giver names"] = "Show the name above quests offered or completed at the same location.",
     ["Objective progress"] = "Show progress on active quests, including available party counts.",
     ["Party progress"] = {

@@ -1310,7 +1310,7 @@ local function GetTooltipQuests(tooltip, owner)
                 if secondQuestID == hovered then return false end
                 return firstQuestID < secondQuestID
             end)
-            return ids
+            return ids, hovered
         end
     end
     local id = GetPinQuest(owner)
@@ -1324,8 +1324,10 @@ end
 
 if GameTooltip then
     local tooltip = GameTooltip
-    local mapOwner, processed, refreshing
-    tooltip:HookScript("OnTooltipCleared", function() mapOwner, processed = nil, nil end)
+    local mapOwner, processed, refreshing, cursorHover
+    tooltip:HookScript("OnTooltipCleared", function()
+        if not refreshing then mapOwner, processed, cursorHover = nil, nil, nil end
+    end)
     local function IsMapOwner(owner)
         if not IsMapValue(owner, "table") or (owner.IsForbidden and owner:IsForbidden()) then return false end
         if owner == mapOwner then return true end
@@ -1358,25 +1360,97 @@ if GameTooltip then
         if tooltip.ShownAsMapIcon and (tooltip._owner == owner or IsMapOwner(tooltip._owner)) then
             tooltip._Rebuild, tooltip.ShownAsMapIcon = nil, false
         end
-        mapOwner, processed = nil, nil
+        mapOwner, processed, cursorHover = nil, nil, nil
         tooltip:Hide()
         return true
     end
+
+    local function CursorRows(owner, previous)
+        if not addon.GetMapCursorRows or not addon.QuestData.IsReady() then return end
+        local mode = IsShiftKeyDown() and "expanded" or "normal"
+        local hover = QuestieIcons.PrepareMapHover(owner, mode, true, previous)
+        if not hover or hover.mixed then return end
+        if previous then
+            if hover.id ~= previous.id or hover.pin ~= previous.pin or hover.questie ~= previous.questie
+                or hover.source ~= previous.source or hover.openMapKind ~= previous.openMapKind then return end
+            hover.footer = previous.footer
+        elseif not addon.CheckMapCursorLines(hover, tooltip) then
+            return
+        end
+        -- The provider's original list is only current on its initial Show.
+        -- Nearby pins can disappear while the selected quest remains active.
+        if hover.questie and not previous then
+            local ids, hovered = GetTooltipQuests(tooltip, owner)
+            if not hovered or hovered ~= hover.id then return end
+            hover.expected = ids
+        end
+        return addon.GetMapCursorRows(hover, tooltip), hover
+    end
+
+    local function DrawCursor(owner, previous)
+        local ok, rows, hover = pcall(CursorRows, owner, previous)
+        if not ok or rows == nil or not tooltip:IsShown() then return end
+        local current = tooltip:GetOwner()
+        if not IsMapValue(current, "table") or current ~= owner then return end
+        if rows == false then
+            cursorHover = hover
+            return true
+        end
+        refreshing = true
+        tooltip:ClearLines()
+        for _, row in ipairs(rows) do
+            if row.double then tooltip:AddDoubleLine(unpack(row)) else tooltip:AddLine(unpack(row)) end
+        end
+        if hover.footer then tooltip:AddLine(hover.footer, 0.6, 0.6, 0.6) end
+        cursorHover = hover
+        tooltip:Show()
+        refreshing = nil
+        return true
+    end
+
+    -- Coalesce log and party events. A fresh provider Show, leave, R3 or
+    -- recycled pin invalidates the queued redraw before it can touch another tip.
+    function addon.RefreshMapCursorRows(invalidate)
+        local hover = cursorHover
+        if not hover or not map:IsShown() or tooltip:IsForbidden() or not tooltip:IsShown() then return end
+        if invalidate then hover.key = nil end
+        if not hover.queued then
+            hover.queued = true
+            C_Timer.After(0, function()
+                hover.queued = nil
+                if cursorHover ~= hover or not map:IsShown() or InCombatLockdown() or addon.IsMapPanning()
+                    or (GameMenuFrame and GameMenuFrame:IsShown()) or tooltip:IsForbidden() or not tooltip:IsShown()
+                    or not addon.IsQuestieReady() then return end
+                local owner = tooltip:GetOwner()
+                if not IsMapOwner(owner) or owner ~= hover.node then return end
+                -- Native log rows can briefly disappear while WoW updates.
+                -- Retry on the next event without losing the current anchor.
+                if not DrawCursor(owner, hover) and hover.questie and addon.RefreshCursorQuestTooltip then
+                    cursorHover = nil
+                    addon.RefreshCursorQuestTooltip()
+                end
+            end)
+        end
+        return true
+    end
+
     hooksecurefunc(tooltip, "Show", function(self)
         if refreshing or not map:IsShown() or self:IsForbidden() or not self:IsShown() then return end
         local owner = self:GetOwner()
         if not IsMapOwner(owner) then return end
-        if mapOwner ~= owner then mapOwner, processed = owner, nil end
+        if mapOwner ~= owner then mapOwner, processed, cursorHover = owner, nil, nil end
         if GameMenuFrame and GameMenuFrame:IsShown() then return addon.HideMapTooltip() end
         if addon.IsMapPanning() and addon.HideMapTooltip(true) then return end
-        if not cursorAPI or processed or InCombatLockdown() or not addon.IsQuestieReady() then return end
+        if processed or InCombatLockdown() or not addon.IsQuestieReady() then return end
         processed = true
         local dungeons = GetPinDungeons(owner)
         local added
-        if dungeons then
+        if dungeons and cursorAPI then
             AddDungeonTooltipProgress(self, dungeons)
             added = true
-        else
+        elseif not addon.IsMapPanning() and DrawCursor(owner) then
+            return
+        elseif cursorAPI then
             local ids = GetTooltipQuests(self, owner)
             added = ids and addon.AddQuestTooltipDetails(self, ids)
         end
@@ -1691,7 +1765,9 @@ local function UpdatePanPins(hover, now)
         local ok, location = pcall(GetPinWaypoint, hover.node)
         if ok then point = location end
     end
-    if not grouped or (native and not point) then
+    -- A mixed cursor tooltip can include manual markers like a mailbox.
+    -- Check for those even with quest grouping off before replacing its rows.
+    if (not grouped and (native or not hover.cursor)) or (native and not point) then
         local changed = hover.match ~= nil or (hover.pins and #hover.pins > 0)
         hover.pins = native and {} or {pin.data}
         -- Positions may load after the badge. Keep the usual late-pin retry.
@@ -1738,7 +1814,8 @@ local function UpdatePanPins(hover, now)
     for _, other in ipairs(hover.nearby) do
         if QuestieIcons.IsMapIcon(other, index) and Near(other) then
             local data = other.data
-            if data.QuestData and IsMapValue(data.Id, "number") and data.Id > 0 then
+            if hover.cursor and not native and not data.QuestData then hover.mixed = true end
+            if grouped and data.QuestData and IsMapValue(data.Id, "number") and data.Id > 0 then
                 if native and data.Id == hover.id and (data.Type == "available" or data.Type == "complete") then
                     -- Keep the native quest once, with its closest matching giver.
                     if data.Type == (hover.offer and "available" or "complete") then
@@ -1757,6 +1834,27 @@ local function UpdatePanPins(hover, now)
     for i, data in ipairs(pins) do
         if old[i] ~= data then return true end
     end
+end
+
+function QuestieIcons.PrepareMapHover(node, mode, cursor, previous)
+    local id, name, questie, pin, openMapKind, nativeOffer = GetPinQuest(node)
+    local row = cursor and not id and IsQuestRow(node, GetQuestList())
+    if row then id, pin = node.questID, node end
+    if not id then return end
+    local hover = {node = node, mode = mode, id = id, pin = pin, questie = questie,
+        cursor = cursor, openMapKind = openMapKind, offer = nativeOffer or openMapKind == "offer"}
+    if cursor and (questie or openMapKind) then hover.source = pin.data end
+    hover.name = IsMapValue(name, "string") and name or nil
+    if openMapKind == "offer" and IsMapValue(pin.data.line, "string") and pin.data.line ~= hover.name then
+        hover.target = pin.data.line
+    end
+    if previous and previous.id == id and previous.pin == pin and previous.mode == mode then
+        hover.key = previous.key
+        hover.nearby, hover.scanAt, hover.range = previous.nearby, previous.scanAt, previous.range
+        hover.x, hover.y, hover.area = previous.x, previous.y, previous.area
+    end
+    if not row then UpdatePanPins(hover, GetTime()) end
+    return hover
 end
 
 local function SetPanHover(node, mode)
@@ -1778,20 +1876,13 @@ local function SetPanHover(node, mode)
     end
     if not node or InCombatLockdown() then return end
 
-    local id, name, questie, pin, openMapKind, nativeOffer = GetPinQuest(node)
-    local hover = {node = node, mode = mode, id = id}
-    if id then
-        hover.name = IsMapValue(name, "string") and name or nil
-        hover.pin, hover.questie = pin, questie
-        hover.offer = nativeOffer or openMapKind == "offer"
-        if openMapKind == "offer" and IsMapValue(pin.data.line, "string") and pin.data.line ~= hover.name then
-            hover.target = pin.data.line
-        end
-        hover.tooltip = questie and panQuestieTooltip or panLogTooltip
+    local hover = QuestieIcons.PrepareMapHover(node, mode)
+    if hover then
+        hover.tooltip = hover.questie and panQuestieTooltip or panLogTooltip
         hover.anchor = panCrosshair
-        UpdatePanPins(hover, GetTime())
         addon.ShowPanQuestTooltip(hover)
     elseif cursor and cursor.OnEnterNode then
+        hover = {node = node, mode = mode}
         panHover = hover
         cursor:OnEnterNode(node)
         AnchorPanTooltip(node)
@@ -1826,6 +1917,7 @@ end
 
 -- Settings, tags, requirements and follow-ups are outside the progress key.
 function addon.InvalidatePanQuestTooltip()
+    if addon.RefreshMapCursorRows then addon.RefreshMapCursorRows(true) end
     if panHover and panHover.tooltip then
         panHover.key, panHover.dirty = nil, true
     end
