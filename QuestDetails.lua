@@ -1827,7 +1827,9 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.badges:SetPoint("RIGHT", row, "RIGHT", -8, 0)
     end
     row.text:ClearAllPoints()
-    if (boss and not bossDescription) or (quest and quest.followUps) or (style == "quest" and card.questList == true) then
+    -- Both the quest log and the map's list of offers have title-only rows.
+    local titleOnlyList = style == "quest" and (card.questList or card.followUpList)
+    if titleOnlyList or (boss and not bossDescription) or (quest and quest.followUps) then
         row.text:SetPoint("LEFT", row, "LEFT", inset, 0)
     else
         row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset, prerequisite and -4 or tile and -7 or -headingInset)
