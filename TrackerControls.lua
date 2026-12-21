@@ -1028,11 +1028,15 @@ local function FocusMethod(key)
 end
 
 local function GetDisplayedFocusId()
+    local displayed
     if C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID then
         local ok, id = pcall(C_SuperTrack.GetSuperTrackedQuestID)
-        if ok and ValidFocusId(id) then return id end
+        if ok and ValidFocusId(id) then displayed = id end
     end
-    return (GetQuestieFocusId())
+    -- Let the details heading mirror the current tracker/log highlight.
+    -- Actions still require a fresh, verified focus read.
+    addon.displayedQuestFocus = displayed or GetQuestieFocusId()
+    return addon.displayedQuestFocus
 end
 addon.GetDisplayedTrackerFocusID = GetDisplayedFocusId
 

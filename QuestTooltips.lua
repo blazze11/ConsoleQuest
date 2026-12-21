@@ -151,17 +151,14 @@ local function FindQuestTitleRows(tooltip, byTitle, matchNPC)
         local row = tooltip:GetLeftLine(i)
         local text = row and row:GetText()
         if not IsSecret(text) and type(text) == "string" then
-            local prefix, title, id
+            local prefix, title, id, marker
             if matchNPC then
                 -- Questie uses different icons on offers, turn-ins and item drops.
                 local icon
                 prefix, icon, title = text:match("^(|TInterface\\Addons\\Questie\\Icons\\([^:]+):[^|]*|t)(.*)$")
                 id = matchNPC(icon, title or text)
-                local marker = id and npcIcons[icon]
-                -- Keep the blue turn-in already present on a repeatable NPC row.
-                if marker and not (marker == "ready" and addon.GetQuestDisplayType(id) == "Repeatable") then
-                    prefix = addon.JournalIconMarkup(marker, 14, id)
-                end
+                marker = id and npcIcons[icon]
+                if marker then prefix = addon.JournalIconMarkup(marker, 16, id) .. " " end
             else
                 -- Questie may indent giver lines with spaces or a reputation texture.
                 prefix, title = text:match("^(%s*|T[^|]*|t%s*)(.*)$")
@@ -178,7 +175,7 @@ local function FindQuestTitleRows(tooltip, byTitle, matchNPC)
                 end
             end
             if id then
-                rows[#rows + 1] = {font = row, prefix = prefix or "", title = title or text, id = id}
+                rows[#rows + 1] = {font = row, prefix = prefix or "", title = title or text, id = id, marker = marker}
                 if not seen[id] then
                     ids[#ids + 1], seen[id] = id, true
                 end
@@ -194,14 +191,28 @@ local function AnnotatedTitle(title, tag, xp)
     return title
 end
 
+local function OfferTitle(id, name, profile, detail)
+    local title, levelShown = addon.GetQuestStyleTitle(id, name, profile.enableTooltipsQuestLevel, profile.tooltipQuestIDs)
+    local label = addon.GetQuestStyleLabel(id, detail, true, levelShown)
+    return label and (title .. "  " .. label) or title
+end
+
 local function UpdateQuestTitles(rows, details, addXP)
     local added
     for _, row in ipairs(rows) do
         local detail = details[row.id]
         local tag = detail and detail.tag
         local xp = addXP and addon.GetQuestRewardXPText(row.id)
-        if tag or xp then
-            row.font:SetText(row.prefix .. AnnotatedTitle(row.title, tag, xp))
+        local title = row.title
+        if row.marker == "available" then
+            local name = addon.QuestData.Quest(row.id, "name")
+            if name then
+                title = OfferTitle(row.id, name, addon.QuestieDisplayOptions, detail)
+                tag = nil
+            end
+        end
+        if row.marker or tag or xp then
+            row.font:SetText(row.prefix .. AnnotatedTitle(title, tag, xp))
             added = true
         end
     end
@@ -213,24 +224,25 @@ local function AddColoredLine(tooltip, text, color)
 end
 
 -- Only a single-quest tooltip has an unambiguous place for extra requirements.
-local function AddSingleQuestDetails(tooltip, quest, hasTitle, showTag)
+local function AddSingleQuestDetails(tooltip, quest, hasTitle, showTag, optionalInTitle)
     if not quest then return end
+    local optional = quest.optional and not optionalInTitle
     local journal = not (hasTitle and quest.journal == quest.name) and quest.journal
     local chainName = quest.chainName ~= quest.name and quest.chainName ~= quest.journal and quest.chainName
     local color = colors[quest.state]
     -- GetQuestStatus already reports a class lock for the current character.
-    if not (journal or chainName or quest.optional or (quest.journal and color) or quest.missing or quest.requirement
+    if not (journal or chainName or optional or (quest.journal and color) or quest.missing or quest.requirement
         or quest.state == "locked") then return end
     tooltip:AddLine(" ")
     if journal then
         local label = journal
-        if quest.optional then
+        if optional then
             label = label .. "  ·  Optional step"
         elseif showTag and quest.tag then
             label = label .. "  ·  " .. quest.tag
         end
         AddColoredLine(tooltip, label, colors.heading)
-    elseif quest.optional then
+    elseif optional then
         AddColoredLine(tooltip, "Optional step", colors.heading)
     end
     if chainName then AddColoredLine(tooltip, chainName, colors.secondary) end
@@ -620,7 +632,7 @@ local function ReadPanEntry(entry, expanded, questie, profile, settings, showPar
     local active = addon.IsQuestInLog(id)
     local complete = active and C_QuestLog.IsComplete and C_QuestLog.IsComplete(id)
     entry.complete = entry.turnIn or (not IsSecret(complete) and complete == true)
-    if entry.offer and not entry.turnIn then entry.kind, entry.tint = addon.GetQuestDisplayType(id) end
+    if entry.offer and not entry.turnIn then entry.kind = addon.GetQuestDisplayType(id) end
     local counters = entry.native or not entry.extras or next(entry.indices)
     local showProgress = settings.panProgress ~= false and not entry.complete
     local rows = counters and active and showProgress and C_QuestLog.GetQuestObjectives and C_QuestLog.GetQuestObjectives(id)
@@ -708,24 +720,34 @@ function addon.ShowPanQuestTooltip(hover)
     tooltip:ClearLines()
     local details = profile and (#ids == 1 or settings.mapQuestTags ~= false)
         and addon.GetQuestTooltipDetails(ids, #ids == 1) or {}
-    local giver
+    local giver, optionalInTitle
     for i, entry in ipairs(entries) do
         if i > 1 and (giver ~= entry.giver or (expanded and not giver)) then tooltip:AddLine(" ") end
         if settings.panGivers ~= false and entry.giver and entry.giver ~= giver then
             tooltip:AddLine(entry.giver, 0.2, 1, 0.2)
         end
         giver = entry.giver
-        local title = PanTitle(entry, expanded, profile)
+        local detail = details[entry.id]
+        local showTag = settings.mapQuestTags ~= false
+        local name = profile and entry.offer and not entry.turnIn and addon.QuestData.Quest(entry.id, "name")
+        local title, prefix, status
+        if name then
+            title = OfferTitle(entry.id, name, profile, showTag and detail)
+            optionalInTitle = showTag and detail and detail.optional
+            local marker = detail and detail.state == "locked" and "locked" or "available"
+            prefix = addon.JournalIconMarkup(marker, 16, entry.id) .. " "
+        else
+            title = PanTitle(entry, expanded, profile)
+            if title and showTag and detail and detail.tag then title = FormatTaggedTitle(title, detail.tag) end
+            status = entry.turnIn and "Complete" or entry.offer and "Available"
+            if entry.offer and detail and detail.state == "locked" then status = nil end
+            if not entry.offer and not status and entries[1].giver and not giver then status = "Active" end
+        end
         if not title then
             hover.key = nil
             title = "Quest #" .. entry.id
         end
-        local detail = details[entry.id]
-        if settings.mapQuestTags ~= false and detail and detail.tag then title = FormatTaggedTitle(title, detail.tag) end
-        local status = entry.turnIn and "Complete" or entry.offer and (entry.kind or "Available")
-        if entry.offer and detail and detail.state == "locked" then status = nil end
-        if not entry.offer and not status and entries[1].giver and not giver then status = "Active" end
-        AddPanTitle(tooltip, title, entry.xp, entry.money, status, nil, entry.tint)
+        AddPanTitle(tooltip, title, entry.xp, entry.money, status, prefix)
         for _, extra in ipairs(entry.extras or {}) do
             if extra.names then tooltip:AddLine(IndentLines(targetInset, extra.names), 0.87, 0.87, 0.87, true) end
             if extra.description then
@@ -743,7 +765,7 @@ function addon.ShowPanQuestTooltip(hover)
         if expanded and profile then AddPanSummary(tooltip, entry, profile, detail, settings) end
     end
     if #ids == 1 and settings.mapQuestNotes ~= false then
-        AddSingleQuestDetails(tooltip, details[ids[1]], true)
+        AddSingleQuestDetails(tooltip, details[ids[1]], true, false, optionalInTitle)
     end
     tooltip:Show()
 end
@@ -764,6 +786,10 @@ end
 local sampleOffer = "|cffff8040[7] Vanquish the Betrayers|r"
 local sampleTag = "[QC 1/2]"
 
+local function PreviewOfferTitle(tags)
+    return "|cffff8040[7]|r Vanquish the Betrayers" .. (tags ~= false and "  |cffeac27a(QC 1/2)|r" or "")
+end
+
 function addon.PreviewNPCTooltip(tooltip, key, settings)
     local combat, instance = key == "npcInCombat", key == "npcInInstances"
     local enabled = NPCDetailsEnabled(settings, combat, instance)
@@ -781,9 +807,13 @@ function addon.PreviewNPCTooltip(tooltip, key, settings)
         tooltip:AddLine("   4/10 Kul Tiras Sailors slain", 0.9, 0.9, 0.9)
     else
         tooltip:AddLine("Gar'Thok", 0.2, 1, 0.2)
-        tooltip:AddLine(addon.JournalIconMarkup("available", 14) .. QuestLine(sampleOffer, sampleTag, "625 XP", settings.npcOffers))
+        local offer = sampleOffer
+        if enabled and settings.npcOffers ~= false then
+            offer = AnnotatedTitle(PreviewOfferTitle(settings.npcQuestTags), nil, settings.npcQuestXP ~= false and "625 XP")
+        end
+        tooltip:AddLine(addon.JournalIconMarkup("available", 16) .. " " .. offer)
         local done = "|cffffff00[5] Report to Gar'Thok|r |cff40ff40(Complete)|r"
-        tooltip:AddLine(addon.JournalIconMarkup("ready", 14) .. QuestLine(done, "[QC 2/2]", "450 XP", settings.npcTurnIns))
+        tooltip:AddLine(addon.JournalIconMarkup("ready", 16) .. " " .. QuestLine(done, "[QC 2/2]", "450 XP", settings.npcTurnIns))
     end
     if settings.npcQuestXP == false and settings.npcQuestTags == false then
         AddColoredLine(tooltip, "Enable quest XP or tags to see added details.", colors.muted)
@@ -797,8 +827,8 @@ local function PreviewMapOffer(tooltip, settings, profile)
     local coins = GetCoinTextureString or (C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString)
     local money = settings.panMoney ~= false and (coins and coins(175) or "1s 75c")
     local xp = settings.panXP ~= false
-    local title = AnnotatedTitle(sampleOffer, settings.mapQuestTags ~= false and sampleTag)
-    AddPanTitle(tooltip, title, xp and "625 XP", money, "Available")
+    local title = PreviewOfferTitle(settings.mapQuestTags)
+    AddPanTitle(tooltip, title, xp and "625 XP", money, nil, addon.JournalIconMarkup("available", 16) .. " ")
     if settings.panDescriptions ~= false then
         AddPanDescription(tooltip, "Defeat the Kul Tiras troops and return to Gar'Thok in Razor Hill.")
     end

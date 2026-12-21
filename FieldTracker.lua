@@ -7,7 +7,6 @@ end)
 if not imported or type(trackerData) ~= "table" or (issecretvalue and issecretvalue(trackerData))
     or (issecrettable and issecrettable(trackerData)) then trackerData = nil end
 local colors = addon.JournalColors
-local weeklyQuests = addon.foreverDungeonWeeklies or {}
 local questLog = C_QuestLog
 local field = {}
 addon.FieldTracker = field
@@ -978,10 +977,8 @@ local function UpdateHoverLabel(button)
     local red, green, blue = unpack(button.labelColor)
     if button.textHovered then
         red, green, blue = hoverRed / 255, hoverGreen / 255, hoverBlue / 255
-        if button.entry and button.entry.id then
-            -- Only tint the quest name. Questie's inline state keeps its own color.
-            text = text:gsub("^|c(%x%x)%x%x%x%x%x%x", hoverTextCode, 1)
-        else
+        -- Quest names inherit the hover color. Keep their difficulty prefix.
+        if not (button.entry and button.entry.id) then
             text = text:gsub("|c(%x%x)%x%x%x%x%x%x", hoverTextCode)
         end
     end
@@ -1185,12 +1182,12 @@ local function BuildQuests(sort)
             local autoCollapsible = autoCollapse and ready and not timed
             local entry = {
                 id = id, key = id, name = label.name,
-                text = addon.GetQuestLogTitle(label, showLevel),
+                text = addon.GetQuestLogTitle(label, showLevel, nil, true),
                 level = label.level, groupName = QuestZone(label),
                 isCollapsed = collapsed[id] == true or (autoCollapsible and not expandedCompletedQuests[id]) or false,
                 autoCollapsible = autoCollapsible, expandable = true,
                 state = completion == -1 and "locked" or ready and "ready" or "active",
-                weekly = weeklyQuests[id] ~= nil,
+                markerType = addon.GetQuestDisplayType(id),
             }
             if completion ~= -1 then
                 if not entry.isCollapsed and type(timed) == "number" then entry.timerEnd = timed end
@@ -1780,7 +1777,7 @@ local function DrawRow(row, entry, width, size, bodySize, focusId)
             addon.SnapJournalTexture(icon)
             row.statusIcon = icon
         end
-        SetTrackerMarker(row.statusIcon, entry.weekly and "weekly" or entry.state, row, inset + 8, titleTop, size, entry.id)
+        SetTrackerMarker(row.statusIcon, entry.state, row, inset + 8, titleTop, size, entry.id)
         row.statusIcon:Show()
         inset = inset + 20
     elseif row.statusIcon then
@@ -1790,7 +1787,6 @@ local function DrawRow(row, entry, width, size, bodySize, focusId)
     local itemReserve, itemHeight = questItems:LayoutIcon(row, entry, titleTop, reserve)
     local itemBottom = titleTop + itemHeight
     local title = entry.text
-    if entry.weekly then title = title .. " " .. addon.JournalColorCodes.active .. "(Weekly)|r" end
     if entry.expandable and not entry.state then
         title = (entry.isCollapsed and expandIcon or collapseIcon) .. title
     end
@@ -1800,7 +1796,6 @@ local function DrawRow(row, entry, width, size, bodySize, focusId)
     local titleColor = entry.heading and colors.heading or (entry.id or entry.chain) and colors.questTitle or whiteText
     if entry.id and entry.id == focusId then
         titleColor = colors.active
-        title = title:gsub("^|c%x%x%x%x%x%x%x%x", addon.JournalColorCodes.active, 1)
     end
     SetHoverLabel(row, title, titleColor)
     local titleHeight = math.ceil(row.title:GetStringHeight())
@@ -2017,7 +2012,7 @@ local function SuppressOtherTrackers()
     SuppressTracker(ObjectiveTrackerFrame)
 end
 
-local visibleFields = {"key", "text", "depth", "count", "heading", "expandable", "isCollapsed", "state",
+local visibleFields = {"key", "text", "depth", "count", "heading", "expandable", "isCollapsed", "state", "markerType",
     "chain", "stepProgress", "hasCompleted", "showCompleted", "combatCollapsed",
     "itemID", "itemLink", "itemTexture", "itemCharges", "displayID", "rare", "optional", "summoned", "spotted", "possible"}
 local function SameObjectives(currentObjectives, previousObjectives)
