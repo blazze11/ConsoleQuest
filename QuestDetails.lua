@@ -777,25 +777,32 @@ addon.JournalTitles = journalTitles
 
 local symbolSheet = "Interface\\AddOns\\" .. addonName .. "\\Media\\JournalSymbols.tga"
 local symbolSize, sheetWidth, sheetHeight = 64, 256, 512
-local questBang = {x = 0, y = 0}
 local symbols = {
-    available = questBang, ready = {x = 64, y = 0},
+    available = {x = 0, y = 0}, ready = {x = 64, y = 0},
     active = {x = 128, y = 0}, completed = {x = 192, y = 0},
     locked = {x = 0, y = 64}, dungeon = {x = 64, y = 64},
     chain = {x = 128, y = 64}, boss = {x = 192, y = 64},
     journal = {x = 0, y = 128}, key = {x = 64, y = 128},
     tools = {x = 128, y = 128}, restore = {x = 192, y = 128},
     focus = {x = 0, y = 192}, watch = {x = 64, y = 192},
-    conceal = {x = 128, y = 192},
+    conceal = {x = 128, y = 192}, weekly = {x = 192, y = 192},
     waypoint = {x = 0, y = 256}, turnIn = {x = 64, y = 256},
     note = {x = 128, y = 256}, send = {x = 192, y = 256},
     share = {x = 0, y = 320}, abandon = {x = 64, y = 320},
-    weekly = {x = questBang.x, y = questBang.y, tint = colors.active},
+    mouse = {x = 128, y = 320}, journalMap = {x = 192, y = 320},
+    npcTooltips = {x = 0, y = 384}, mapTooltips = {x = 64, y = 384},
+    nameplates = {x = 128, y = 384}, xp = {x = 192, y = 384},
+    reputation = {x = 0, y = 448}, nextQuest = {x = 64, y = 448},
+    breadcrumb = {x = 128, y = 448}, party = {x = 192, y = 448},
 }
 
 local function SymbolMarkup(symbol, size)
     return ("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d|t"):format(symbolSheet, size, size, sheetWidth, sheetHeight,
         symbol.x, symbol.x + symbolSize, symbol.y, symbol.y + symbolSize)
+end
+
+function addon.JournalIconMarkup(key, size)
+    return SymbolMarkup(symbols[key], size)
 end
 
 function addon.SnapJournalTexture(texture)
@@ -813,7 +820,6 @@ function addon.CreateQuestSectionDivider(parent, width)
 end
 
 function addon.SetJournalIconTexture(texture, icon)
-    local tint = type(icon) == "table" and icon.tint
     if type(icon) == "table" then
         texture:SetTexture(symbolSheet)
         texture:SetTexCoord(icon.x / sheetWidth, (icon.x + symbolSize) / sheetWidth,
@@ -822,9 +828,9 @@ function addon.SetJournalIconTexture(texture, icon)
         texture:SetTexture(icon or 134400)
         texture:SetTexCoord(0.06, 0.94, 0.06, 0.94)
     end
-    -- Row textures are reused for ordinary quests and item icons.
-    texture:SetDesaturated(not not tint)
-    if tint then texture:SetVertexColor(unpack(tint)) else texture:SetVertexColor(1, 1, 1) end
+    -- Row textures can be reused after displaying a defeated boss.
+    texture:SetDesaturated(false)
+    texture:SetVertexColor(1, 1, 1)
 end
 
 function addon.GetJournalIcon(key)

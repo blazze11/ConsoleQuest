@@ -280,7 +280,7 @@ local function TooltipMode(label, key)
         adjust = function(direction) Select((Index() - 1 + direction) % #options + 1) end}
 end
 
-local function TooltipCategory(title, preview, choices)
+local function TooltipCategory(title, icon, preview, choices)
     local keys = {}
     local function Refresh(key)
         if preview == addon.PreviewNPCTooltip then
@@ -307,7 +307,7 @@ local function TooltipCategory(title, preview, choices)
         for _, key in ipairs(keys) do settings[key] = nil end
         Refresh()
     end
-    return {title = title, icon = "note", choices = choices, reset = Reset, preview = preview,
+    return {title = title, icon = icon, choices = choices, reset = Reset, preview = preview,
         layout = #choices > 9 and "compact" or nil}
 end
 
@@ -355,14 +355,14 @@ local categories = {
         FieldSettingChoice("In combat", "combatMode", "Combat"),
         minimizeChoice,
     }},
-    {title = "Mouse Bindings", reset = "resetmouse", icon = "focus"},
+    {title = "Mouse Bindings", reset = "resetmouse", icon = "mouse"},
     {title = "Dungeons", reset = "resetdungeons", icon = "dungeon", choices = {
         {"Auto-select current dungeon", "autodungeon", "autoSelectDungeon", group = "Dungeon Quests"},
         {"Track current dungeon quests", "trackdungeon", "trackCurrentDungeonQuests"},
         {"Hide completed dungeon quests", "hidecompleted", "hideCompletedDungeonQuests"},
         {"Show dungeon run tracker", "runtracker", "showDungeonRun", group = "Dungeon Run"},
     }},
-    {title = "Journal & Map", reset = "resetjournalmap", icon = "note", choices = {
+    {title = "Journal & Map", reset = "resetjournalmap", icon = "journalMap", choices = {
         {"Reopen journal after combat", "resume", "resumeAfterCombat", group = "Journal"},
         {"Skip Questie objectives with map cursor", "skipobjectives", "skipObjectives", group = "Map Cursor"},
         panStartChoice,
@@ -372,7 +372,7 @@ local categories = {
             value = function() return addon.AdjustWaypointProvider() end,
             adjust = function(direction) addon.AdjustWaypointProvider(direction) end},
     }},
-    TooltipCategory("NPC Tooltips", addon.PreviewNPCTooltip, {
+    TooltipCategory("NPC Tooltips", "npcTooltips", addon.PreviewNPCTooltip, {
         {"Quest XP", nil, "npcQuestXP"},
         {"Chain and dungeon tags", nil, "npcQuestTags"},
         {"Show in combat", nil, "npcInCombat", group = "Visibility"},
@@ -381,7 +381,7 @@ local categories = {
         {"Turn-ins", nil, "npcTurnIns"},
         {"Active objectives", nil, "npcObjectives"},
     }),
-    TooltipCategory("Map Tooltips", addon.PreviewMapTooltip, {
+    TooltipCategory("Map Tooltips", "mapTooltips", addon.PreviewMapTooltip, {
         {"Chain and dungeon tags", nil, "mapQuestTags", group = "Cursor and pan"},
         {"Journal notes and requirements", nil, "mapQuestNotes"},
         {"Group nearby pins", nil, "panGroupPins", group = "Pan mode"},
@@ -396,8 +396,8 @@ local categories = {
         TooltipMode("Next in chain", "panFollowUps"),
         TooltipMode("Breadcrumb quests", "panBreadcrumbs"),
     }),
-    {title = "Quest Object Nameplates", reset = "resetnameplates", icon = "focus", choices = nameplateChoices},
-    {title = "XP Tracker", reset = "resetxp", icon = "watch", choices = xpOptions},
+    {title = "Quest Object Nameplates", reset = "resetnameplates", icon = "nameplates", choices = nameplateChoices},
+    {title = "XP Tracker", reset = "resetxp", icon = "xp", choices = xpOptions},
 }
 
 local mouse = {
@@ -2894,7 +2894,7 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
         options[#options + 1] = {
             text = ("Share Dungeon Quests (%d)"):format(#shareable),
             description = "Offer the shareable quests for this dungeon to your party.",
-            icon = "share",
+            icon = "party",
             allowOutsideLog = true,
             func = function() addon.ShareQuests(addon.GetDungeonShareQuests(route)) end,
         }

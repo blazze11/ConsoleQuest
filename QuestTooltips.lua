@@ -137,6 +137,13 @@ local function NPCQuestMatcher(npc, data, profile, settings)
     end
 end
 
+-- Match Questie's original markers before styling the lines we annotate.
+-- Leave special markers such as quest-starting item drops intact.
+local npcIcons = {
+    ["tooltip_available.png"] = addon.JournalIconMarkup("available", 14),
+    ["tooltip_complete.png"] = addon.JournalIconMarkup("ready", 14),
+}
+
 local function FindQuestTitleRows(tooltip, byTitle, matchNPC)
     local rows, ids, seen = {}, {}, {}
     if not (tooltip.GetLeftLine and (matchNPC or next(byTitle))) then return rows, ids end
@@ -150,6 +157,7 @@ local function FindQuestTitleRows(tooltip, byTitle, matchNPC)
                 local icon
                 prefix, icon, title = text:match("^(|TInterface\\Addons\\Questie\\Icons\\([^:]+):[^|]*|t)(.*)$")
                 id = matchNPC(icon, title or text)
+                prefix = npcIcons[icon] or prefix
             else
                 -- Questie may indent giver lines with spaces or a reputation texture.
                 prefix, title = text:match("^(%s*|T[^|]*|t%s*)(.*)$")
@@ -511,9 +519,9 @@ local function AddPanTitle(tooltip, title, xp, money, status, prefix)
 end
 
 local panIcons = {
-    reputation = "|TInterface\\AddOns\\Questie\\Icons\\reputation.blp:16:16|t" .. iconGap,
-    chain = "|TInterface\\AddOns\\Questie\\Icons\\nextquest.blp:16:16|t" .. iconGap,
-    breadcrumb = "|TInterface\\AddOns\\Questie\\Icons\\breadcrumbtooltip.png:16:16|t" .. iconGap,
+    reputation = addon.JournalIconMarkup("reputation", 16) .. iconGap,
+    chain = addon.JournalIconMarkup("nextQuest", 16) .. iconGap,
+    breadcrumb = addon.JournalIconMarkup("breadcrumb", 16) .. iconGap,
 }
 
 local function AddPanReputation(tooltip, text, rewards)
@@ -746,10 +754,9 @@ function addon.PreviewNPCTooltip(tooltip, key, settings)
         tooltip:AddLine("   4/10 Kul Tiras Sailors slain", 0.9, 0.9, 0.9)
     else
         tooltip:AddLine("Gar'Thok", 0.2, 1, 0.2)
-        local icons = "|TInterface\\AddOns\\Questie\\Icons\\tooltip_"
-        tooltip:AddLine(icons .. "available.png:14:14|t" .. QuestLine(sampleOffer, sampleTag, "625 XP", settings.npcOffers))
+        tooltip:AddLine(npcIcons["tooltip_available.png"] .. QuestLine(sampleOffer, sampleTag, "625 XP", settings.npcOffers))
         local done = "|cffffff00[5] Report to Gar'Thok|r |cff40ff40(Complete)|r"
-        tooltip:AddLine(icons .. "complete.png:14:14|t" .. QuestLine(done, "[QC 2/2]", "450 XP", settings.npcTurnIns))
+        tooltip:AddLine(npcIcons["tooltip_complete.png"] .. QuestLine(done, "[QC 2/2]", "450 XP", settings.npcTurnIns))
     end
     if settings.npcQuestXP == false and settings.npcQuestTags == false then
         AddColoredLine(tooltip, "Enable quest XP or tags to see added details.", colors.muted)
