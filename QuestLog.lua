@@ -485,10 +485,12 @@ end
 
 local difficultyColors = {Trivial = "|cFFC0C0C0", Easy = "|cFF40C040", Fair = "|cFFFFFF00",
     Difficult = "|cFFFF8040", Impossible = "|cFFFF1A1A"}
-local nativeColors = {}
+local nativeColors, difficultyRGB = {}, {}
 for key, color in pairs(difficultyColors) do
     local value = Enum and Enum.RelativeContentDifficulty and Enum.RelativeContentDifficulty[key]
     if value then nativeColors[value] = color end
+    local r, g, b = color:match("^|cFF(%x%x)(%x%x)(%x%x)$")
+    difficultyRGB[color] = {tonumber(r, 16) / 255, tonumber(g, 16) / 255, tonumber(b, 16) / 255}
 end
 
 -- An uncached quest can report Fair regardless of its actual difficulty.
@@ -615,7 +617,10 @@ function addon.GetQuestLogTitle(label, showLevel, showId, compact)
         prefix = suffix and ("[" .. level .. suffix .. "]") or TitlePrefix(level, tag, text)
     end
     if compact then
-        return prefix and (DifficultyColor(nil, level) .. prefix .. "|r " .. name) or name
+        -- Only the tracker uses the second result. Keep the name free of
+        -- inline color so focus and hover can tint it separately from the level.
+        local color = DifficultyColor(nil, level)
+        return prefix and (color .. prefix .. "|r " .. name) or name, difficultyRGB[color]
     end
     local state = label.completionState
     if IsSecret(state) then state = nil end

@@ -1180,9 +1180,10 @@ local function BuildQuests(sort)
             if not ready then expandedCompletedQuests[id] = nil end
             local timed = timedQuests and timedQuests[id] or (not timedQuests and label.trackTimedQuest)
             local autoCollapsible = autoCollapse and ready and not timed
+            local text, titleColor = addon.GetQuestLogTitle(label, showLevel, nil, true)
             local entry = {
                 id = id, key = id, name = label.name,
-                text = addon.GetQuestLogTitle(label, showLevel, nil, true),
+                text = text, titleColor = titleColor,
                 level = label.level, groupName = QuestZone(label),
                 isCollapsed = collapsed[id] == true or (autoCollapsible and not expandedCompletedQuests[id]) or false,
                 autoCollapsible = autoCollapsible, expandable = true,
@@ -1796,6 +1797,8 @@ local function DrawRow(row, entry, width, size, bodySize, focusId)
     local titleColor = entry.heading and colors.heading or (entry.id or entry.chain) and colors.questTitle or whiteText
     if entry.id and entry.id == focusId then
         titleColor = colors.active
+    elseif entry.titleColor then
+        titleColor = entry.titleColor
     end
     SetHoverLabel(row, title, titleColor)
     local titleHeight = math.ceil(row.title:GetStringHeight())
@@ -2012,7 +2015,7 @@ local function SuppressOtherTrackers()
     SuppressTracker(ObjectiveTrackerFrame)
 end
 
-local visibleFields = {"key", "text", "depth", "count", "heading", "expandable", "isCollapsed", "state", "markerType",
+local visibleFields = {"key", "text", "titleColor", "depth", "count", "heading", "expandable", "isCollapsed", "state", "markerType",
     "chain", "stepProgress", "hasCompleted", "showCompleted", "combatCollapsed",
     "itemID", "itemLink", "itemTexture", "itemCharges", "displayID", "rare", "optional", "summoned", "spotted", "possible"}
 local function SameObjectives(currentObjectives, previousObjectives)
