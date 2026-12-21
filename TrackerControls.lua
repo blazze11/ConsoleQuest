@@ -1989,11 +1989,12 @@ local function OpenDungeonRunDetails(entry)
     if view then OpenDetails({id = view.id, text = view.name}, view) end
 end
 
-local function OpenTrackerQuest(entry)
+local function OpenTrackerQuest(entry, fromActions)
     local chain = entry.chain
     local selected = entry.id and entry or chain and chain.current
     if not selected then return end
-    local order, seen = {}, {}
+    -- This order follows the page through quest changes and nested views.
+    local order, seen = {fromActions = fromActions}, {}
     for _, row in ipairs(entries) do
         local track = row.chain
         local quest = row.key == entry.key and selected or row.id and row or track and track.current
@@ -2905,7 +2906,7 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
                 if fromMap then
                     OpenDetails(entry, entry.fromPin and {pinQuest = entry, returnToPinActions = true, scroll = 0} or nil)
                 else
-                    OpenTrackerQuest(entry)
+                    OpenTrackerQuest(entry, true)
                 end
                 if closePanel then panel.closeWithDetails = true end
             end,
@@ -3008,6 +3009,35 @@ end
 
 function addon.OpenMapQuestActions(entry, fromMap)
     if not InCombatLockdown() then return OpenQuestActions(entry, details.pinQuest ~= nil, fromMap) end
+end
+
+function details:BackToTrackerActions()
+    -- Rebuild actions from the current row. A refresh may have removed it
+    -- or the player may have browsed to a different quest in Details.
+    local id, key = self.questId
+    for _, quest in ipairs(self.questOrder) do
+        if quest.id == id then key = quest.key break end
+    end
+    local entry = panel.fieldTracking and entries[index]
+    if not (key and entry and entry.key == key and addon.IsQuestInLog(id))
+        or InCombatLockdown() then return self:Hide() end
+    if entry.chain then
+        local group = entry.chain.group
+        local step = group and group.id == id and group
+        if group and not step then
+            for _, candidate in ipairs(group.prerequisites) do
+                if candidate.id == id then step = candidate break end
+            end
+        end
+        if not step then return self:Hide() end
+        entry = {key = entry.key, id = id, text = step.name, chain = entry.chain, step = step}
+    elseif entry.id ~= id then
+        return self:Hide()
+    end
+    local closePanel = panel.closeWithDetails
+    panel.closeWithDetails = nil
+    self:Hide()
+    if not OpenQuestActions(entry, false, false, closePanel) and closePanel then panel:Hide() end
 end
 
 local function OpenTrackerQuestActions(entry)

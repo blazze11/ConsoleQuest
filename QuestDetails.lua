@@ -3805,6 +3805,8 @@ function card:Back()
             self:Close()
         end
         addon.OpenMapQuestActions(pin, not restored)
+    elseif not restored and self.questOrder and self.questOrder.fromActions then
+        self:BackToTrackerActions()
     elseif not restored then
         self:Hide()
     end
