@@ -528,8 +528,25 @@ local function Parentheses(text)
     return LabelText("(") .. text .. LabelText(")")
 end
 
--- Offers and details share the same difficulty colors. Leave the original
--- Questie-compatible title below intact for matching and party tooltips.
+function addon.FormatQuestName(name, id)
+    if id then return name .. " " .. Parentheses(id) end
+    return name
+end
+
+-- Previews supply a fixed difficulty prefix without querying the player's log.
+function addon.FormatQuestStyleTitle(name, id, prefix, focused)
+    name = addon.FormatQuestName(name, id)
+    local colors = addon.JournalColorCodes
+    local ink = colors and (focused and colors.active or colors.questTitle)
+    if ink then name = ink .. name .. "|r" end
+    if prefix then return prefix .. "|r " .. name, true end
+    return name, false
+end
+
+function addon.FormatCompactQuestLabel(text, tint)
+    if text then return (tint or "|cffeac27a") .. Parentheses(text) .. "|r" end
+end
+
 function addon.GetQuestStyleTitle(id, name, showLevel, showId, details, focused)
     local level
     if details then
@@ -537,16 +554,14 @@ function addon.GetQuestStyleTitle(id, name, showLevel, showId, details, focused)
         local number, plain = name:match("^%[(%d+)[^%]]*%]%s+(.+)$")
         if number then name, level = plain, tonumber(number) end
     end
-    if showId then name = name .. " " .. Parentheses(id) end
-    -- Different tooltip owners supply different default line colors.
-    local colors = addon.JournalColorCodes
-    local ink = colors and (focused and colors.active or colors.questTitle)
-    if ink then name = ink .. name .. "|r" end
-    if not showLevel then return name, false end
-    level = level or addon.GetEffectiveQuestLevel(id)
-    if not level or level <= 0 then return name, false end
-    local prefix = details and TitlePrefix(level) or TitlePrefix(level, TitleTag(id))
-    return DifficultyColor(nil, level) .. prefix .. "|r " .. name, true
+    local prefix
+    if showLevel then
+        level = level or addon.GetEffectiveQuestLevel(id)
+        if level and level > 0 then
+            prefix = DifficultyColor(nil, level) .. (details and TitlePrefix(level) or TitlePrefix(level, TitleTag(id)))
+        end
+    end
+    return addon.FormatQuestStyleTitle(name, showId and id, prefix, focused)
 end
 
 function addon.GetQuestStyleLabel(id, detail, forOffer, levelShown)
@@ -561,8 +576,7 @@ function addon.GetQuestStyleLabel(id, detail, forOffer, levelShown)
         if not label and (levelShown == false or TitleSuffix(tag, text) == "") then
             label = event or tag == correctedTags.PvP and LabelText("PvP") or frequency or zone or text
         end
-        if label then return tint .. Parentheses(label) .. "|r" end
-        return
+        return addon.FormatCompactQuestLabel(label, tint)
     end
     local parts = {}
     local function Add(value, ink)
@@ -578,7 +592,7 @@ end
 
 local function FormatTitle(id, name, prefix, showId, state, color)
     if prefix then name = prefix .. " " .. name end
-    if showId then name = name .. " " .. Parentheses(id) end
+    name = addon.FormatQuestName(name, showId and id)
     if state == 1 then
         name = name .. " |cFF00ff00" .. Parentheses(LabelText("Complete")) .. "|r"
     elseif state == -1 then

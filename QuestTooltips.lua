@@ -211,7 +211,7 @@ local function FindQuestTitleRows(tooltip, byTitle, matchNPC)
                 end
             end
             if id then
-                rows[#rows + 1] = {font = row, prefix = prefix or "", title = title or text, id = id, marker = marker}
+                rows[#rows + 1] = {font = row, prefix = prefix or "", title = title or text, id = id, compact = matchNPC ~= nil}
                 if not seen[id] then
                     ids[#ids + 1], seen[id] = id, true
                 end
@@ -227,11 +227,20 @@ local function AnnotatedTitle(title, tag, xp)
     return title
 end
 
-local function CompactTitle(id, name, profile, detail)
-    local title, levelShown = addon.GetQuestStyleTitle(id, name, profile.enableTooltipsQuestLevel, profile.tooltipQuestIDs)
-    local label = addon.GetQuestStyleLabel(id, detail, true, levelShown)
+local function WithLabel(title, label)
     return label and (title .. "  " .. label) or title
 end
+
+local function CompactTitle(id, name, profile, detail, repeatOffer)
+    local title, levelShown = addon.GetQuestStyleTitle(id, name, profile.enableTooltipsQuestLevel, profile.tooltipQuestIDs)
+    if repeatOffer then
+        -- A same-name terminal repeat is a separate offer, even with tags hidden.
+        local kind, tint = addon.GetQuestDisplayType(id)
+        return WithLabel(title, addon.FormatCompactQuestLabel(kind, tint))
+    end
+    return WithLabel(title, addon.GetQuestStyleLabel(id, detail, true, levelShown))
+end
+addon.CompactQuestTooltipTitle = CompactTitle
 
 local function UpdateQuestTitles(rows, details, addXP)
     local added
@@ -240,14 +249,14 @@ local function UpdateQuestTitles(rows, details, addXP)
         local tag = detail and detail.tag
         local xp = addXP and addon.GetQuestRewardXPText(row.id)
         local title = row.title
-        if row.marker then
+        if row.compact then
             local name = addon.QuestData.Quest(row.id, "name")
-            if name then
+            if not IsSecret(name) and type(name) == "string" and name ~= "" then
                 title = CompactTitle(row.id, name, addon.QuestieDisplayOptions, detail)
                 tag = nil
             end
         end
-        if row.marker or tag or xp then
+        if row.compact or tag or xp then
             row.font:SetText(row.prefix .. AnnotatedTitle(title, tag, xp))
             added = true
         end
@@ -554,17 +563,13 @@ local function PanTitle(entry, expanded, profile, detail, showTag)
     return title, prefix
 end
 
-local function AddPanTitle(tooltip, title, xp, money, status, prefix, tint)
+local function AddPanTitle(tooltip, title, xp, money, prefix)
     local reward = {}
     if xp then
         local color = title:match("^" .. colorCode) or colorCodes.ready
         reward[#reward + 1] = color .. "(" .. xp .. ")|r"
     end
     if money then reward[#reward + 1] = "|cffffffff(" .. money .. ")|r" end
-    if status then
-        local label = "(" .. status .. ")"
-        reward[#reward + 1] = tint and (tint .. label .. "|r") or label
-    end
     if prefix then title = prefix .. title end
     if #reward == 0 then
         -- Size the tooltip to the header so the chain step stays beside the name.
@@ -617,12 +622,13 @@ end
 local function AddPanLinks(tooltip, label, ids, profile, settings, repeatID)
     if #ids == 0 then return end
     AddLinkHeading(tooltip, label)
+    local details = settings.mapQuestTags ~= false and addon.GetQuestTooltipDetails(ids) or {}
     for _, id in ipairs(ids) do
-        local title = GetTooltipQuestTitle(id, profile)
+        local name = PublicText(addon.QuestData.Quest(id, "name"))
+        local title = name and CompactTitle(id, name, profile, details[id], id == repeatID)
+            or GetTooltipQuestTitle(id, profile)
         local xp, money = PanRewards(id, settings)
-        local status, tint
-        if id == repeatID then status, tint = addon.GetQuestDisplayType(id) end
-        AddPanTitle(tooltip, title, xp, money, status, linkInset, tint)
+        AddPanTitle(tooltip, title, xp, money, linkInset)
     end
 end
 
@@ -772,7 +778,7 @@ function addon.ShowPanQuestTooltip(hover)
             hover.key = nil
             title = "Quest #" .. entry.id
         end
-        AddPanTitle(tooltip, title, entry.xp, entry.money, nil, prefix)
+        AddPanTitle(tooltip, title, entry.xp, entry.money, prefix)
         for _, extra in ipairs(entry.extras or {}) do
             if extra.names then tooltip:AddLine(IndentLines(targetInset, extra.names), 0.87, 0.87, 0.87, true) end
             if extra.description then
@@ -806,10 +812,24 @@ local function PreviewHeading(tooltip, context)
     tooltip:AddLine(" ")
 end
 
-local sampleOffer = "|cffff8040[7] Vanquish the Betrayers|r"
-local function PreviewCompactTitle(level, name, tags, step)
-    return level .. "|r " .. colorCodes.questTitle .. name .. "|r"
-        .. (tags ~= false and ("  |cffeac27a(QC " .. step .. ")|r") or "")
+local samples = {
+    [784] = {"|cffff8040[7]", "Vanquish the Betrayers", "QC 1/2"},
+    [825] = {"|cffff4040[8]", "From The Wreckage....", "QC 2/2"},
+    [443] = {"|cffffff00[17]", "Rot Hide Ichor", "QC 4/8"},
+    [805] = {"|cffffff00[5]", "Report to Sen'jin Village"},
+    [792] = {"|cffffff00[4]", "Vile Familiars"},
+}
+local function PreviewCompactTitle(id, tags)
+    local sample, profile = samples[id], addon.QuestieDisplayOptions
+    local title = addon.FormatQuestStyleTitle(sample[2], profile.tooltipQuestIDs and id,
+        profile.enableTooltipsQuestLevel and sample[1])
+    return WithLabel(title, tags ~= false and addon.FormatCompactQuestLabel(sample[3]))
+end
+
+local function PreviewOriginalTitle(id)
+    local sample, profile = samples[id], addon.QuestieDisplayOptions
+    local prefix = profile.enableTooltipsQuestLevel and (sample[1] .. " ") or sample[1]:sub(1, 10)
+    return prefix .. addon.FormatQuestName(sample[2], profile.tooltipQuestIDs and id) .. "|r"
 end
 
 function addon.PreviewNPCTooltip(tooltip, key, settings)
@@ -818,12 +838,11 @@ function addon.PreviewNPCTooltip(tooltip, key, settings)
     local function QuestLine(marker, visible)
         local done = marker == "ready"
         if not enabled or visible == false then
-            if done then return "|cffffff00? [5] Report to Gar'Thok|r |cff40ff40(Complete)|r" end
-            return (marker == "available" and "|cffff8040!|r " or "") .. sampleOffer
+            if done then return "|cffffff00?|r " .. PreviewOriginalTitle(825) .. " |cff40ff40(Complete)|r" end
+            return "|cffff8040!|r " .. PreviewOriginalTitle(784)
         end
-        local title = done and PreviewCompactTitle("|cffffff00[5]", "Report to Gar'Thok", settings.npcQuestTags, "2/2")
-            or PreviewCompactTitle("|cffff8040[7]", "Vanquish the Betrayers", settings.npcQuestTags, "1/2")
-        local xp = settings.npcQuestXP ~= false and (done and "450 XP" or "625 XP")
+        local title = PreviewCompactTitle(done and 825 or 784, settings.npcQuestTags)
+        local xp = settings.npcQuestXP ~= false and (done and "700 XP" or "625 XP")
         return addon.JournalIconMarkup(marker, 16) .. " " .. AnnotatedTitle(title, nil, xp)
     end
     PreviewHeading(tooltip, combat and "In combat" or instance and "In an instance" or "World NPC")
@@ -832,10 +851,10 @@ function addon.PreviewNPCTooltip(tooltip, key, settings)
         and (noGiverDetails or ((combat or instance) and settings.npcObjectives ~= false)))
     if useObjective then
         tooltip:AddLine("Rot Hide Plague Weaver", 1, 0.35, 0.3)
-        local title = "|cffffff00[17] Rot Hide Ichor|r"
+        local title = PreviewOriginalTitle(443)
         local progress = "   |cFFEEEEEE7/8 Rot Hide Ichor  |cFF999999[30%]|r"
         if enabled and settings.npcObjectives ~= false then
-            title = PreviewCompactTitle("|cffffff00[17]", "Rot Hide Ichor", settings.npcQuestTags, "4/8")
+            title = PreviewCompactTitle(443, settings.npcQuestTags)
             title = addon.JournalIconMarkup("active", 16) .. " " .. AnnotatedTitle(title, nil, settings.npcQuestXP ~= false and "1,250 XP")
             progress = NPCDropLine(progress)
         end
@@ -858,8 +877,8 @@ local function PreviewMapOffer(tooltip, settings, profile)
     local coins = GetCoinTextureString or (C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString)
     local money = settings.panMoney ~= false and (coins and coins(175) or "1s 75c")
     local xp = settings.panXP ~= false
-    local title = PreviewCompactTitle("|cffff8040[7]", "Vanquish the Betrayers", settings.mapQuestTags, "1/2")
-    AddPanTitle(tooltip, title, xp and "625 XP", money, nil, addon.JournalIconMarkup("available", 16) .. " ")
+    local title = PreviewCompactTitle(784, settings.mapQuestTags)
+    AddPanTitle(tooltip, title, xp and "625 XP", money, addon.JournalIconMarkup("available", 16) .. " ")
     if settings.panDescriptions ~= false then
         AddPanDescription(tooltip, "Defeat the Kul Tiras troops and return to Gar'Thok in Razor Hill.")
     end
@@ -868,17 +887,17 @@ local function PreviewMapOffer(tooltip, settings, profile)
     end
     if UsePanOption(settings.panBreadcrumbs, profile.enableTooltipsBreadcrumbQuests) then
         AddLinkHeading(tooltip, panIcons.breadcrumb .. "Breadcrumb Quests")
-        AddPanTitle(tooltip, "|cffffff00[5] Report to Gar'Thok|r", xp and "450 XP", nil, nil, linkInset)
+        AddPanTitle(tooltip, PreviewCompactTitle(805, settings.mapQuestTags), xp and "450 XP", nil, linkInset)
     end
     if UsePanOption(settings.panFollowUps, profile.enableTooltipsNextInChain) then
         AddLinkHeading(tooltip, panIcons.chain .. "Next in chain")
-        AddPanTitle(tooltip, "|cffff4040[8] From The Wreckage....|r", xp and "700 XP", nil, nil, linkInset)
+        AddPanTitle(tooltip, PreviewCompactTitle(825, settings.mapQuestTags), xp and "700 XP", nil, linkInset)
     end
 end
 
 local function PreviewMapObjective(tooltip, settings, profile)
-    AddPanTitle(tooltip, "|cffffff00[4]|r " .. colorCodes.questTitle .. "Vile Familiars|r",
-        settings.panXP ~= false and "360 XP", nil, nil, addon.JournalIconMarkup("active", 16) .. " ")
+    AddPanTitle(tooltip, PreviewCompactTitle(792, settings.mapQuestTags),
+        settings.panXP ~= false and "360 XP", nil, addon.JournalIconMarkup("active", 16) .. " ")
     local target = settings.panTargets ~= false and "Vile Familiar (3-4)"
     if settings.panProgress ~= false and UsePanOption(settings.panParty, profile.showPartyQuestObjectives) then
         local party = {{index = 1, title = "Vile Familiar slain", {name = "You", value = "4/12"},
