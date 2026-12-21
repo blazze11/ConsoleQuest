@@ -280,7 +280,7 @@ local function TooltipMode(label, key)
         adjust = function(direction) Select((Index() - 1 + direction) % #options + 1) end}
 end
 
-local function TooltipCategory(title, icon, preview, choices)
+local function TooltipCategory(title, preview, choices)
     local keys = {}
     local function Refresh(key)
         if preview == addon.PreviewNPCTooltip then
@@ -307,7 +307,7 @@ local function TooltipCategory(title, icon, preview, choices)
         for _, key in ipairs(keys) do settings[key] = nil end
         Refresh()
     end
-    return {title = title, icon = icon, choices = choices, reset = Reset, preview = preview,
+    return {title = title, choices = choices, reset = Reset, preview = preview,
         layout = #choices > 9 and "compact" or nil}
 end
 
@@ -346,7 +346,7 @@ local function ToggleTrackerPartyTooltips(settings)
 end
 
 local categories = {
-    {title = "Tracker", reset = "resettracker", icon = "journal", choices = {
+    {title = "Tracker", reset = "resettracker", choices = {
         {"Sort quests by", action = "Next sort", value = function() return TrackerSort() end,
             adjust = function(direction) TrackerSort(direction) end},
         {"Auto-focus on quest progress", "autofocus", "autoFocusOnProgress"},
@@ -355,14 +355,14 @@ local categories = {
         FieldSettingChoice("In combat", "combatMode", "Combat"),
         minimizeChoice,
     }},
-    {title = "Mouse Bindings", reset = "resetmouse", icon = "mouse"},
-    {title = "Dungeons", reset = "resetdungeons", icon = "dungeon", choices = {
+    {title = "Mouse Bindings", reset = "resetmouse"},
+    {title = "Dungeons", reset = "resetdungeons", choices = {
         {"Auto-select current dungeon", "autodungeon", "autoSelectDungeon", group = "Dungeon Quests"},
         {"Track current dungeon quests", "trackdungeon", "trackCurrentDungeonQuests"},
         {"Hide completed dungeon quests", "hidecompleted", "hideCompletedDungeonQuests"},
         {"Show dungeon run tracker", "runtracker", "showDungeonRun", group = "Dungeon Run"},
     }},
-    {title = "Journal & Map", reset = "resetjournalmap", icon = "journalMap", choices = {
+    {title = "Journal & Map", reset = "resetjournalmap", choices = {
         {"Reopen journal after combat", "resume", "resumeAfterCombat", group = "Journal"},
         {"Skip Questie objectives with map cursor", "skipobjectives", "skipObjectives", group = "Map Cursor"},
         panStartChoice,
@@ -372,7 +372,7 @@ local categories = {
             value = function() return addon.AdjustWaypointProvider() end,
             adjust = function(direction) addon.AdjustWaypointProvider(direction) end},
     }},
-    TooltipCategory("NPC Tooltips", "npcTooltips", addon.PreviewNPCTooltip, {
+    TooltipCategory("NPC Tooltips", addon.PreviewNPCTooltip, {
         {"Quest XP", nil, "npcQuestXP"},
         {"Chain and dungeon tags", nil, "npcQuestTags"},
         {"Show in combat", nil, "npcInCombat", group = "Visibility"},
@@ -381,7 +381,7 @@ local categories = {
         {"Turn-ins", nil, "npcTurnIns"},
         {"Active objectives", nil, "npcObjectives"},
     }),
-    TooltipCategory("Map Tooltips", "mapTooltips", addon.PreviewMapTooltip, {
+    TooltipCategory("Map Tooltips", addon.PreviewMapTooltip, {
         {"Chain and dungeon tags", nil, "mapQuestTags", group = "Cursor and pan"},
         {"Journal notes and requirements", nil, "mapQuestNotes"},
         {"Group nearby pins", nil, "panGroupPins", group = "Pan mode"},
@@ -396,8 +396,8 @@ local categories = {
         TooltipMode("Next in chain", "panFollowUps"),
         TooltipMode("Breadcrumb quests", "panBreadcrumbs"),
     }),
-    {title = "Quest Object Nameplates", reset = "resetnameplates", icon = "nameplates", choices = nameplateChoices},
-    {title = "XP Tracker", reset = "resetxp", icon = "xp", choices = xpOptions},
+    {title = "Quest Object Nameplates", reset = "resetnameplates", choices = nameplateChoices},
+    {title = "XP Tracker", reset = "resetxp", choices = xpOptions},
 }
 
 local mouse = {
@@ -812,17 +812,17 @@ do
     dungeonRunMenu.GetValue = function(_, key) return GetSettingValue(key) end
 
     mainMenu = CreatePanelMenu("Field Journal", {
-        {"Restore quest tracker", "restore", icon = "restore", value = addon.GetDungeonTrackingScope,
+        {"Restore quest tracker", "restore", value = addon.GetDungeonTrackingScope,
             hideWhenEmpty = true, action = "Confirm"},
-        {BINDING_NAME_QUESTIE_CONTROLLER_TRACKER, icon = "journal", xpForecastAbove = true},
-        {journalTitles.questLog, "quests", icon = "note"},
-        {journalTitles.dungeons, "dungeon", icon = "dungeon", value = GetCurrentDungeonName},
-        {"Dungeon Run", "run", icon = "watch", value = function()
+        {BINDING_NAME_QUESTIE_CONTROLLER_TRACKER, xpForecastAbove = true},
+        {journalTitles.questLog, "quests"},
+        {journalTitles.dungeons, "dungeon", value = GetCurrentDungeonName},
+        {"Dungeon Run", "run", value = function()
             return addon.GetDungeonRunStatus() or "No tracked run"
         end},
-        {journalTitles.questChains, "chains", icon = "chain"},
-        {"Keys & Attunements", "attunements", icon = "key"},
-        {journalTitles.settings, "settings", icon = "tools"},
+        {journalTitles.questChains, "chains"},
+        {"Keys & Attunements", "attunements"},
+        {journalTitles.settings, "settings"},
     }, function(choice)
         if choice == "restore" then
             RestoreDungeonTracker()
@@ -852,7 +852,7 @@ do
     end
 
     local function SettingsPageChoice(page)
-        return {page.title, page, icon = page.icon,
+        return {page.title, page,
             value = function() return "|TInterface\\ChatFrame\\ChatFrameExpandArrow:12:12|t" end}
     end
 
@@ -977,7 +977,7 @@ do
         categoryChoices[#categoryChoices + 1] = SettingsPageChoice(category)
     end
     categoryChoices[#categoryChoices + 1] = {
-        "Reset all window positions", "reset", icon = "restore", action = "Reset positions", gapBefore = true,
+        "Reset all window positions", "reset", action = "Reset positions", gapBefore = true,
     }
     settingsMenu = CreateSettingsMenu(journalTitles.settings, categoryChoices, ChooseSetting, ShowMainMenu, "Back")
 end
