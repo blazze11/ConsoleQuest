@@ -1257,11 +1257,29 @@ function addon.FindDungeonQuestChainEntry(groups, id, preferredId)
     return ownEntry or firstStep or firstBreadcrumb
 end
 
+-- A terminal repeat of the same quest (e.g. Counting Out Time) is an offer
+-- unlocked by the last turn-in. Keep the actual prerequisite and follow-up
+-- for availability and browsing, but stop numbering at the one-time quest.
+function addon.GetRepeatablePredecessor(id)
+    if not IsRepeatable(id) then return end
+    local following = questData.Quest(id, "nextQuestInChain")
+    if following and following ~= 0 then return end
+    local any, all = ReadPrerequisites(id)
+    local required = any or all
+    local previous = required and #required == 1 and required[1]
+    if not previous or previous <= 0 or questData.Quest(previous, "nextQuestInChain") ~= id then return end
+    local name = QuestName(id)
+    if name and name == QuestName(previous) and not IsRepeatable(previous) then return previous end
+end
+
 local function GetSinglePrerequisite(id)
     local any, all = ReadPrerequisites(id)
     local required = any or all
     if not required or not next(required) then return end
-    if #required == 1 and required[1] > 0 then return required[1] end
+    if #required == 1 and required[1] > 0 then
+        if addon.GetRepeatablePredecessor(id) then return end
+        return required[1]
+    end
     return nil, required
 end
 
@@ -1353,7 +1371,10 @@ local function RetryDungeonTags()
     pendingTags = nil
     local changed
     for id in pairs(pending) do
-        if ReadDungeonTag(id) then changed = true end
+        if ReadDungeonTag(id) then
+            changed = true
+            if addon.InvalidatePartyQuestTag then addon.InvalidatePartyQuestTag(id) end
+        end
     end
     if changed then
         if addon.InvalidatePanQuestTooltip then addon.InvalidatePanQuestTooltip() end

@@ -736,7 +736,8 @@ function addon.GetMapQuestPreview(id, waypoint, loadedObjectives)
     local questType = ReadAPIResult(addon.GetMapQuestTag, id)
     local facts = {}
     if zoneName and zoneName ~= "" then facts[#facts + 1] = zoneName end
-    if weekly then facts[#facts + 1] = "Weekly" end
+    if weekly then facts[#facts + 1] = "Weekly"
+    elseif addon.IsRepeatableQuest(id) then facts[#facts + 1] = "Repeatable" end
     if type(level) == "number" and level > 0 then facts[#facts + 1] = "Quest level " .. level end
     if not (issecretvalue and issecretvalue(questType)) and type(questType) == "string" and questType ~= "" then
         facts[#facts + 1] = questType
@@ -792,15 +793,24 @@ for index, key in ipairs({
     symbols[key] = {x = offset % sheetWidth, y = math.floor(offset / sheetWidth) * symbolSize}
 end
 
--- Multiply only the gold markers. Active holidays take precedence over PvP.
-local function MarkerTint(symbol, id)
-    if not id or (symbol ~= symbols.available and symbol ~= symbols.active and symbol ~= symbols.ready) then return end
-    if addon.IsQuestEventActive and addon.IsQuestEventActive(id) then return 90, 255, 65 end
-    if addon.IsPvPQuest and addon.IsPvPQuest(id) then return 255, 115, 90 end
+-- The 64px boss portrait occupies the left half of the last two rows.
+local repeatMarkers = {
+    [symbols.available] = {x = 64, y = 192},
+    [symbols.active] = {x = 96, y = 192},
+    [symbols.ready] = {x = 64, y = 224},
+}
+local function MarkerStyle(symbol, id)
+    if not id or not repeatMarkers[symbol] then return symbol end
+    local kind = addon.GetQuestDisplayType(id)
+    if kind == "Event" then return symbol, 90, 255, 65 end
+    if kind == "PvP" then return symbol, 255, 115, 90 end
+    if kind == "Repeatable" or kind == "Weekly" then return repeatMarkers[symbol] end
+    return symbol
 end
 
 local function SymbolMarkup(symbol, size, id)
-    local r, g, b = MarkerTint(symbol, id)
+    local r, g, b
+    symbol, r, g, b = MarkerStyle(symbol, id)
     local tint = r and (":%d:%d:%d"):format(r, g, b) or ""
     return ("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d%s|t"):format(symbolSheet, size, size, sheetWidth, sheetHeight,
         symbol.x, symbol.x + symbolSize, symbol.y, symbol.y + symbolSize, tint)
@@ -825,6 +835,8 @@ function addon.CreateQuestSectionDivider(parent, width)
 end
 
 function addon.SetJournalIconTexture(texture, icon, id)
+    local r, g, b
+    icon, r, g, b = MarkerStyle(icon, id)
     if type(icon) == "table" then
         texture:SetTexture(symbolSheet)
         texture:SetTexCoord(icon.x / sheetWidth, (icon.x + symbolSize) / sheetWidth,
@@ -835,7 +847,6 @@ function addon.SetJournalIconTexture(texture, icon, id)
     end
     -- Rows are recycled across quests, rewards and defeated bosses.
     texture:SetDesaturated(false)
-    local r, g, b = MarkerTint(icon, id)
     if r then texture:SetVertexColor(r / 255, g / 255, b / 255)
     else texture:SetVertexColor(1, 1, 1) end
 end
@@ -954,13 +965,6 @@ zone:SetWidth(238)
 zone:SetJustifyH("LEFT")
 zone:SetMaxLines(1)
 zone:SetTextColor(unpack(colors.secondary))
-local weeklyIconInset = 18
-local weeklyHeaderIcon = card:CreateTexture(nil, "OVERLAY")
-weeklyHeaderIcon:SetPoint("TOPLEFT", nameText, "BOTTOMLEFT", 0, -9)
-weeklyHeaderIcon:SetSize(14, 14)
-addon.SnapJournalTexture(weeklyHeaderIcon)
-addon.SetJournalIconTexture(weeklyHeaderIcon, symbols.weekly)
-weeklyHeaderIcon:Hide()
 local bossMeta = card:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 bossMeta:SetPoint("TOPLEFT", 20, -64)
 bossMeta:SetPoint("TOPRIGHT", -103, -64)
@@ -1405,6 +1409,7 @@ end
 
 -- Make the tooltip available to skins that discover named frames at login.
 rewardTooltip = addon.CreateFrame("GameTooltip", "RewardTooltip", UIParent, "GameTooltipTemplate")
+addon.JournalRewardTooltip = rewardTooltip
 rewardTooltip:SetClampedToScreen(true)
 rewardTooltip:Hide()
 
@@ -1424,6 +1429,15 @@ local function ShowReward(row)
         tip:AddLine("Vendor price unavailable", unpack(colors.muted))
     end
     tip:Show()
+end
+
+-- Reapply the vendor line when refreshing an open reward's quest text.
+function addon.RefreshJournalRewardTooltip()
+    local row = card.focused
+    if card.hoveredReward and row and row.key == card.hoveredReward and row.reward
+        and not card.refreshing and not card.expandedLootKey and rewardTooltip:IsShown() then
+        ShowReward(row)
+    end
 end
 
 local function QuestStatusIcon(state)
@@ -1806,9 +1820,10 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         icon = reward.icon
     end
     local dungeonComplete = dungeon and quest.total and quest.completed == quest.total
+    local logIcon = style == "quest" and card.questList == true
     row.icon:SetShown(showIcon and not hasArtwork)
     if showIcon then
-        local size = prerequisite and 14 or 24
+        local size = prerequisite and 14 or logIcon and 20 or 24
         row.icon:SetSize(size, size)
         addon.SetJournalIconTexture(row.icon, icon, quest and quest.id)
     end
@@ -2021,7 +2036,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     row:SetHeight(rowHeight)
     if showIcon then
         row.icon:ClearAllPoints()
-        local iconLeft = hasArtwork and 7 + (dungeonThumbnailWidth - 24) / 2 or prerequisite and 22 or 5
+        local iconLeft = hasArtwork and 7 + (dungeonThumbnailWidth - 24) / 2 or prerequisite and 22 or logIcon and 7 or 5
         if prerequisite then
             row.icon:SetPoint("TOPLEFT", row, "TOPLEFT", iconLeft, -4)
         else
@@ -2139,10 +2154,8 @@ local function AddQuestLogRows(addRow)
             state = "ready"
             ready = ready + 1
         end
-        local text = addon.ColorJournalQuestPrefix(addon.GetQuestLogTitle(quest, true))
-        local weekly = weeklyQuests[quest.Id]
-        local label = weekly and (text .. " " .. colorCodes.active .. "(Weekly)|r") or text
-        addRow(label, "quest", weekly and symbols.weekly or QuestStatusIcon(state), quest.Id, nil,
+        local text = addon.GetQuestLogTitle(quest, true, nil, true)
+        addRow(text, "quest", QuestStatusIcon(state), quest.Id, nil,
             {id = quest.Id, text = text, zoneName = category, zoneHeading = zoneHeading, isFocused = quest.Id == focusedId}, nil, status)
     end
     if #quests == 0 then addRow("No quests in your quest log.") end
@@ -2405,6 +2418,7 @@ local function FinishedLogObjectives(id)
 end
 
 local function QuestPageTitle(name, id, quest, accepted, credit)
+    name = addon.GetQuestStyleTitle(id, name, true, false, true, accepted and addon.displayedQuestFocus == id)
     local state
     if accepted then
         local status = addon.GetQuestLogState(id, quest, true)
@@ -2416,7 +2430,7 @@ local function QuestPageTitle(name, id, quest, accepted, credit)
         state = ReadAPIResult(PreviewStatus, id)
     end
     if not state then return name end
-    local icon = addon.QuestStatusIconMarkup(state, id)
+    local icon = SymbolMarkup(QuestStatusIcon(state), 18, id)
     if credit and credit ~= id then icon = icon .. addon.QuestStatusIconMarkup("chain") end
     return icon .. " " .. name
 end
@@ -2432,8 +2446,11 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     local levelRequirement = minimumLevel and minimumLevel > 0 and ("Requires level " .. minimumLevel)
     local zoneName = ZoneName(id, quest)
     local weekly = weeklyQuests[id]
-    if weekly then zoneName = (zoneName or "Booty Bay") .. "  ·  " .. colorCodes.active .. "Weekly|r" end
-    local zoneWidth = detailContentWidth - (weekly and weeklyIconInset or 0)
+    if weekly and not zoneName then zoneName = "Booty Bay" end
+    local details = ReadAPIResult(addon.GetQuestTooltipDetails, {id})
+    local label = addon.GetQuestStyleLabel(id, details and details[id])
+    if label then zoneName = zoneName and (zoneName .. "  ·  " .. label) or label end
+    local zoneWidth = detailContentWidth
     zone:SetWidth(zoneWidth)
     zone:SetMaxLines(0)
     if zoneName and levelRequirement then
@@ -2838,7 +2855,12 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
                 AddAccessItem(item, self.dungeon.id)
             end
             for _, weekly in ipairs(addon.GetDungeonWeeklyQuests(self.dungeon.id)) do
-                Add(weekly.text, "quest", symbols.weekly, weekly.id, nil, weekly, "Weekly  ·  Collect " .. weekly.objective)
+                local state = "available"
+                if addon.IsQuestInLog(weekly.id) then
+                    local status = addon.GetQuestLogState(weekly.id)
+                    state = status == -1 and "locked" or status == 1 and "ready" or "active"
+                end
+                Add(weekly.text, "quest", QuestStatusIcon(state), weekly.id, nil, weekly, "Weekly  ·  Collect " .. weekly.objective)
             end
         end
         local beforeQuests = index
@@ -2966,16 +2988,13 @@ end
 function card:UpdateKeyHint()
     local dungeon = self:GetSummaryDungeon()
     local reading = self:IsQuestPage()
-    local showWeeklyIcon = not not (reading and weeklyQuests[self.questId])
-    local iconInset = showWeeklyIcon and weeklyIconInset or 0
-    weeklyHeaderIcon:SetShown(showWeeklyIcon)
     zone:SetShown(not (self.dungeons or dungeon or self:UsesCompactHeader()))
     if reading then
-        zone:SetPoint("TOPLEFT", nameText, "BOTTOMLEFT", iconInset, -9)
+        zone:SetPoint("TOPLEFT", nameText, "BOTTOMLEFT", 0, -9)
     else
         zone:SetPoint("TOPLEFT", 20, self.lootDungeon and -49 or -58)
     end
-    zone:SetWidth(self.boss and 270 or (reading or self.lootDungeon) and detailContentWidth - iconInset or 238)
+    zone:SetWidth(self.boss and 270 or (reading or self.lootDungeon) and detailContentWidth or 238)
     local showBoss = self.boss ~= nil
     bossMeta:SetShown(showBoss)
     bossRule:SetShown(showBoss)

@@ -388,19 +388,36 @@ local function TitleTag(id)
     return addon.ReadNativeQuestTag(id)
 end
 
-function addon.IsPvPQuest(id)
-    return TitleTag(id) == correctedTags.PvP
+function addon.IsRepeatableQuest(id)
+    local flags = ReadStoredField(id, "specialFlags")
+    return not IsSecret(flags) and type(flags) == "number" and flags % 2 == 1
 end
 
-local function TitlePrefix(level, tag, name)
-    local suffix = ""
+local styleColors = {Weekly = "|cff50d5ff", Repeatable = "|cff50d5ff", Event = "|cff83e35c", PvP = "|cffff8165"}
+
+-- Recurrence determines the shape, then events and PvP supply the marker tint.
+-- Keep overlapping types for the longer subtitle on the quest page.
+function addon.GetQuestDisplayType(id)
+    local tag, text = TitleTag(id)
+    local event = addon.IsQuestEventActive and addon.IsQuestEventActive(id) and "Event" or nil
+    local frequency = addon.foreverDungeonWeeklies and addon.foreverDungeonWeeklies[id] and "Weekly"
+        or addon.IsRepeatableQuest(id) and "Repeatable" or nil
+    local kind = frequency or event or tag == correctedTags.PvP and "PvP" or tag == correctedTags.Dungeon and "Dungeon" or nil
+    return kind, styleColors[kind], tag, text, event, frequency
+end
+
+local function TitleSuffix(tag, name)
     if tag and name then
         local language = addon.GetQuestLabelLocale and addon.GetQuestLabelLocale() or locale
         -- Never split a UTF-8 character, even in a Latin locale (e.g. Événement).
-        suffix = fixedSuffix[tag] or (shortLocales[language] and (shortSuffix[tag] or ""))
+        return fixedSuffix[tag] or (shortLocales[language] and (shortSuffix[tag] or ""))
             or name:match("^.[\128-\191]*") or ""
     end
-    return "[" .. level .. suffix .. "]"
+    return ""
+end
+
+local function TitlePrefix(level, tag, name)
+    return "[" .. level .. TitleSuffix(tag, name) .. "]"
 end
 
 local function NumberFrom(api, ...)
@@ -468,10 +485,12 @@ end
 
 local difficultyColors = {Trivial = "|cFFC0C0C0", Easy = "|cFF40C040", Fair = "|cFFFFFF00",
     Difficult = "|cFFFF8040", Impossible = "|cFFFF1A1A"}
-local nativeColors = {}
+local nativeColors, difficultyRGB = {}, {}
 for key, color in pairs(difficultyColors) do
     local value = Enum and Enum.RelativeContentDifficulty and Enum.RelativeContentDifficulty[key]
     if value then nativeColors[value] = color end
+    local r, g, b = color:match("^|cFF(%x%x)(%x%x)(%x%x)$")
+    difficultyRGB[color] = {tonumber(r, 16) / 255, tonumber(g, 16) / 255, tonumber(b, 16) / 255}
 end
 
 -- An uncached quest can report Fair regardless of its actual difficulty.
@@ -498,8 +517,7 @@ end
 local function QuestTypeColor(id, tag)
     if seasonalTitles[id] or (questInfo[id] and questInfo[id].status == "event") then return "|cFF6ce314" end
     if tag == 41 then return "|cFFE35639" end
-    local flags = ReadStoredField(id, "specialFlags")
-    if not IsSecret(flags) and type(flags) == "number" and flags % 2 == 1 then return "|cFF21CCE7" end
+    if addon.IsRepeatableQuest(id) then return "|cFF21CCE7" end
 end
 
 local function LabelText(key)
@@ -510,9 +528,70 @@ local function Parentheses(text)
     return LabelText("(") .. text .. LabelText(")")
 end
 
+function addon.FormatQuestName(name, id)
+    if id then return name .. " " .. Parentheses(id) end
+    return name
+end
+
+-- Previews supply a fixed difficulty prefix without querying the player's log.
+function addon.FormatQuestStyleTitle(name, id, prefix, focused)
+    name = addon.FormatQuestName(name, id)
+    local colors = addon.JournalColorCodes
+    local ink = colors and (focused and colors.active or colors.questTitle)
+    if ink then name = ink .. name .. "|r" end
+    if prefix then return prefix .. "|r " .. name, true end
+    return name, false
+end
+
+function addon.FormatCompactQuestLabel(text, tint)
+    if text then return (tint or "|cffeac27a") .. Parentheses(text) .. "|r" end
+end
+
+function addon.GetQuestStyleTitle(id, name, showLevel, showId, details, focused, level)
+    if details then
+        -- The tracker, chain list and map may pass a prefixed or bare title.
+        local number, plain = name:match("^%[(%d+)[^%]]*%]%s+(.+)$")
+        if number then name, level = plain, tonumber(number) end
+    end
+    local prefix
+    if showLevel then
+        level = level or addon.GetEffectiveQuestLevel(id)
+        if level and level > 0 then
+            prefix = DifficultyColor(nil, level) .. (details and TitlePrefix(level) or TitlePrefix(level, TitleTag(id)))
+        end
+    end
+    return addon.FormatQuestStyleTitle(name, showId and id, prefix, focused)
+end
+
+function addon.GetQuestStyleLabel(id, detail, forOffer, levelShown)
+    local _, color, tag, text, event, frequency = addon.GetQuestDisplayType(id)
+    local tint = color or "|cffeac27a"
+    local token = detail and detail.tag
+    local step = token and token:match("^%[(%u+ %d+/%d+)")
+    local zone = token and (token:match(" · (.-)%]$") or not step and token:match("^%[(.-)%]$"))
+    if detail and detail.optional then step = "Optional step" end
+    if forOffer then
+        local label = step
+        if not label and (levelShown == false or TitleSuffix(tag, text) == "") then
+            label = event or tag == correctedTags.PvP and LabelText("PvP") or frequency or zone or text
+        end
+        return addon.FormatCompactQuestLabel(label, tint)
+    end
+    local parts = {}
+    local function Add(value, ink)
+        if value and value ~= "" then parts[#parts + 1] = (ink or tint) .. value .. "|r" end
+    end
+    Add(text, tag == correctedTags.PvP and styleColors.PvP)
+    Add(event, styleColors.Event)
+    Add(frequency, styleColors[frequency])
+    Add(zone)
+    Add(step)
+    if #parts > 0 then return table.concat(parts, " · ") end
+end
+
 local function FormatTitle(id, name, prefix, showId, state, color)
     if prefix then name = prefix .. " " .. name end
-    if showId then name = name .. " " .. Parentheses(id) end
+    name = addon.FormatQuestName(name, showId and id)
     if state == 1 then
         name = name .. " |cFF00ff00" .. Parentheses(LabelText("Complete")) .. "|r"
     elseif state == -1 then
@@ -532,7 +611,7 @@ end
 
 -- Tracker difficulty follows the displayed level, even when WoW has cached
 -- a different difficulty for the quest ID. Only enriched rows get type colors.
-function addon.GetQuestLogTitle(label, showLevel, showId)
+function addon.GetQuestLogTitle(label, showLevel, showId, compact)
     if not IsReadableTable(label) or not IsQuestID(label.Id) then return "" end
     local id = label.Id
     local name = ReadTitle(label.name) or ("Quest #" .. id)
@@ -549,6 +628,12 @@ function addon.GetQuestLogTitle(label, showLevel, showId)
     local prefix
     if showLevel then
         prefix = suffix and ("[" .. level .. suffix .. "]") or TitlePrefix(level, tag, text)
+    end
+    if compact then
+        -- Only the tracker uses the second result. Keep the name free of
+        -- inline color so focus and hover can tint it separately from the level.
+        local color = DifficultyColor(nil, level)
+        return prefix and (color .. prefix .. "|r " .. name) or name, difficultyRGB[color]
     end
     local state = label.completionState
     if IsSecret(state) then state = nil end

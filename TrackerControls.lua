@@ -287,7 +287,7 @@ local function TooltipCategory(title, preview, choices)
             if addon.RefreshNPCTooltip then addon.RefreshNPCTooltip() end
         else
             if addon.InvalidatePanQuestTooltip then addon.InvalidatePanQuestTooltip() end
-            if (not key or key == "mapQuestTags" or key == "mapQuestNotes") and addon.RefreshCursorQuestTooltip then
+            if (not key or key == "mapQuestTags") and addon.RefreshCursorQuestTooltip then
                 addon.RefreshCursorQuestTooltip()
             end
         end
@@ -383,8 +383,7 @@ local categories = {
     }),
     TooltipCategory("Map Tooltips", addon.PreviewMapTooltip, {
         {"Chain and dungeon tags", nil, "mapQuestTags", group = "Cursor and pan"},
-        {"Journal notes and requirements", nil, "mapQuestNotes"},
-        {"Group nearby pins", nil, "panGroupPins", group = "Pan mode"},
+        {"Group nearby pins", nil, "panGroupPins"},
         {"Quest giver names", nil, "panGivers"},
         {"Objective progress", nil, "panProgress"},
         TooltipMode("Party progress", "panParty"),
@@ -1028,11 +1027,15 @@ local function FocusMethod(key)
 end
 
 local function GetDisplayedFocusId()
+    local displayed
     if C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID then
         local ok, id = pcall(C_SuperTrack.GetSuperTrackedQuestID)
-        if ok and ValidFocusId(id) then return id end
+        if ok and ValidFocusId(id) then displayed = id end
     end
-    return (GetQuestieFocusId())
+    -- Let the details heading mirror the current tracker/log highlight.
+    -- Actions still require a fresh, verified focus read.
+    addon.displayedQuestFocus = displayed or GetQuestieFocusId()
+    return addon.displayedQuestFocus
 end
 addon.GetDisplayedTrackerFocusID = GetDisplayedFocusId
 
