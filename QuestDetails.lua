@@ -776,25 +776,21 @@ local journalTitles = {
 addon.JournalTitles = journalTitles
 
 local symbolSheet = "Interface\\AddOns\\" .. addonName .. "\\Media\\JournalSymbols.tga"
-local symbolSize, sheetWidth, sheetHeight = 64, 256, 512
-local symbols = {
-    available = {x = 0, y = 0}, ready = {x = 64, y = 0},
-    active = {x = 128, y = 0}, completed = {x = 192, y = 0},
-    locked = {x = 0, y = 64}, dungeon = {x = 64, y = 64},
-    chain = {x = 128, y = 64}, boss = {x = 192, y = 64},
-    journal = {x = 0, y = 128}, key = {x = 64, y = 128},
-    tools = {x = 128, y = 128}, restore = {x = 192, y = 128},
-    focus = {x = 0, y = 192}, watch = {x = 64, y = 192},
-    conceal = {x = 128, y = 192}, weekly = {x = 192, y = 192},
-    waypoint = {x = 0, y = 256}, turnIn = {x = 64, y = 256},
-    note = {x = 128, y = 256}, send = {x = 192, y = 256},
-    share = {x = 0, y = 320}, abandon = {x = 64, y = 320},
-    mouse = {x = 128, y = 320}, journalMap = {x = 192, y = 320},
-    npcTooltips = {x = 0, y = 384}, mapTooltips = {x = 64, y = 384},
-    nameplates = {x = 128, y = 384}, xp = {x = 192, y = 384},
-    reputation = {x = 0, y = 448}, nextQuest = {x = 64, y = 448},
-    breadcrumb = {x = 128, y = 448}, party = {x = 192, y = 448},
-}
+-- One 32px cell per small icon, in row order. Both textures and inline
+-- tooltip markup use these coordinates.
+local symbolSize, sheetWidth, sheetHeight = 32, 128, 256
+local symbols = {}
+for index, key in ipairs({
+    "available", "ready", "active", "completed",
+    "locked", "dungeon", "chain", "boss",
+    "journal", "restore", "focus", "watch",
+    "conceal", "weekly", "waypoint", "turnIn",
+    "note", "send", "share", "abandon",
+    "reputation", "nextQuest", "breadcrumb", "party",
+}) do
+    local offset = (index - 1) * symbolSize
+    symbols[key] = {x = offset % sheetWidth, y = math.floor(offset / sheetWidth) * symbolSize}
+end
 
 local function SymbolMarkup(symbol, size)
     return ("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d|t"):format(symbolSheet, size, size, sheetWidth, sheetHeight,
@@ -944,7 +940,9 @@ local bossHeaderPortrait = card:CreateTexture(nil, "ARTWORK")
 bossHeaderPortrait:SetPoint("CENTER", card, "TOPRIGHT", -62, -57)
 bossHeaderPortrait:SetSize(56, 56)
 addon.SnapJournalTexture(bossHeaderPortrait)
-addon.SetJournalIconTexture(bossHeaderPortrait, symbols.boss)
+-- Keep the 64px fallback for this larger portrait below the six icon rows.
+bossHeaderPortrait:SetTexture(symbolSheet)
+bossHeaderPortrait:SetTexCoord(0, 64 / sheetWidth, 192 / sheetHeight, 1)
 bossHeaderPortrait:Hide()
 local showBossHeaderBorder = CreateBossPortraitBorder(bossHeaderPortrait)
 local zone = card:CreateFontString(nil, "OVERLAY", "GameFontHighlight")

@@ -1489,21 +1489,8 @@ local function DrawRowCount(row, entry, font, size, flags, top, maxWidth)
     return width + 8
 end
 
--- 32px artwork leaves room for UI scaling in the 16-unit title slots.
-local trackerSheet = "Interface\\AddOns\\" .. addonName .. "\\Media\\TrackerSymbols.tga"
-local trackerSlots = {
-    available = 0, ready = 1, active = 2, completed = 3,
-    locked = 4, weekly = 5, chain = 6, boss = 7,
-}
 local function SetTrackerMarker(icon, state, parent, x, top, fontSize)
-    local slot = trackerSlots[state]
-    if slot then
-        local left, upper = slot % 4 / 4, math.floor(slot / 4) / 2
-        icon:SetTexture(trackerSheet)
-        icon:SetTexCoord(left, left + 0.25, upper, upper + 0.5)
-    else
-        addon.SetJournalIconTexture(icon, addon.GetJournalIcon(state))
-    end
+    addon.SetJournalIconTexture(icon, addon.GetJournalIcon(state))
     -- Align with the first line even when a title wraps.
     icon:SetPoint("CENTER", parent, "TOPLEFT", x, -top - math.ceil(fontSize / 2))
 end
