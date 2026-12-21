@@ -284,22 +284,13 @@ targetGlow:SetAllPoints()
 targetGlow:SetTexture(panMedia .. "PanTargetGlow.tga")
 panTarget:Hide()
 
-do
-    local panCrosshair = addon.CreateFrame("Frame", "MapPanReticle", panInput)
-    panCrosshair:SetFrameStrata("FULLSCREEN_DIALOG")
-    panCrosshair:SetSize(30, 30)
-    panCrosshair:SetPoint("CENTER", map.ScrollContainer or map, "CENTER")
-    -- Match Blizzard's metallic gamepad cursor, including its one-pixel shadow.
-    local reticleAtlas = "gamepad-reticletargeting-indicator-x1"
-    local shadow = panCrosshair:CreateTexture(nil, "BACKGROUND")
-    shadow:SetAtlas(reticleAtlas)
-    shadow:SetSize(30, 30)
-    shadow:SetPoint("CENTER", panCrosshair, "CENTER", 1, 0)
-    shadow:SetVertexColor(0, 0, 0)
-    local reticle = panCrosshair:CreateTexture(nil, "ARTWORK")
-    reticle:SetAllPoints()
-    reticle:SetAtlas(reticleAtlas)
-end
+local panCrosshair = addon.CreateFrame("Frame", "MapPanReticle", panInput)
+panCrosshair:SetFrameStrata("FULLSCREEN_DIALOG")
+panCrosshair:SetSize(32, 32)
+panCrosshair:SetPoint("CENTER", map.ScrollContainer or map, "CENTER")
+local reticle = panCrosshair:CreateTexture(nil, "ARTWORK")
+reticle:SetAllPoints()
+reticle:SetTexture(panMedia .. "PanReticle.tga")
 
 local function CreateCoordinatePill(parent, role)
     local pill = addon.CreateFrame("Frame", role, parent, "BackdropTemplate")
