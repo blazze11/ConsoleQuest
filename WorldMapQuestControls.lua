@@ -1870,12 +1870,33 @@ ClearPanPreview = function()
     panTargetNode, nextPanPreview, lastPanScan = nil, nil, nil
 end
 
+function panCrosshair:OutsideTooltipRange(pin)
+    local px, py = pin:GetCenter()
+    local cx, cy = self:GetCenter()
+    if not (px and py and cx and cy) then return end
+    local pinScale, crosshairScale = pin:GetEffectiveScale(), self:GetEffectiveScale()
+    local dx, dy = px * pinScale - cx * crosshairScale, py * pinScale - cy * crosshairScale
+    return dx * dx + dy * dy > 20 * 20
+end
+
 UpdatePanPreview = function(force)
     if not (padPan or (OpenMapAPI and OpenMapAPI.GetView)) then return end
     local now = GetTime()
     local last = lastPanScan
     local heldQuest = last and last.focusId
-    if heldQuest and (zoomTilt ~= 0 or (panStickX and (panStickX ~= 0 or panStickY ~= 0))) then
+    local moving = panStickX and (panStickX ~= 0 or panStickY ~= 0)
+    if panHover then
+        -- Follow pan easing after stick release, but ignore zoom-only motion.
+        -- Check just the open pin between full scans.
+        local x, y, zoom = GetPanPosition()
+        local moved = x ~= panHover.viewX or y ~= panHover.viewY
+        local zooming = zoomTilt ~= 0 or zoom ~= panHover.viewZoom
+        panHover.viewX, panHover.viewY, panHover.viewZoom = x, y, zoom
+        if moved and (moving or not zooming) and panCrosshair:OutsideTooltipRange(panHover.node) then
+            SetPanHover(nil)
+        end
+    end
+    if heldQuest and (zoomTilt ~= 0 or moving) then
         heldQuest, force = nil, true
     elseif heldQuest and not panTargetNode and now >= last.focusUntil then
         force = true
@@ -1934,6 +1955,7 @@ TogglePanTooltip = function(mode)
         SetPanHover(nil)
     else
         SetPanHover(panTargetNode, mode)
+        if panHover then panHover.viewX, panHover.viewY, panHover.viewZoom = GetPanPosition() end
     end
 end
 
