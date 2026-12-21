@@ -22,13 +22,17 @@ function readouts.Visible(key)
 end
 
 function readouts.Choice(label, key, group)
+    local function canToggle()
+        return key == "mapZoneBanner" or readouts.Enabled("mapZoneBanner")
+    end
     local function toggle(settings)
+        if not canToggle() then return end
         if key == "mapZoneText" and settings.mapQuestCounts == nil then
             settings.mapQuestCounts = readouts.Enabled("mapQuestCounts")
         end
         settings[key] = not readouts.Enabled(key)
     end
-    return {label, toggle, key, group = group}
+    return {label, toggle, key, group = group, canToggle = canToggle}
 end
 
 -- Only change opacity. A provider can still update or hide its own frame.

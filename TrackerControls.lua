@@ -680,11 +680,17 @@ do
                     if choice[3] then
                         local enabled = self:GetValue(choice[3])
                         row.settingValue = enabled
-                        row.unavailable = enabled == nil
+                        row.unavailable = enabled == nil or (choice.canToggle ~= nil and not choice.canToggle())
                         row.action = row.unavailable and "Unavailable" or (enabled and "Turn off" or "Turn on")
                         ReserveAction("Turn on")
                         ReserveAction("Turn off")
                         value = enabled == nil and "Unavailable" or (enabled and colorCodes.completed .. "On|r" or "Off")
+                        if choice.canToggle then
+                            local shade = row.unavailable and 0.55 or 1
+                            row.label:SetTextColor(shade, shade, shade)
+                            row.value:SetTextColor(shade, shade, shade)
+                            if row.unavailable and enabled then value = "On" end
+                        end
                     end
                     ReserveAction(row.action)
                     if choice.adjust then hasAdjust = true end
@@ -1814,7 +1820,9 @@ function addon.PopulateMapSettingsMenu(root)
                     if not InCombatLockdown() then ApplyTrackerSetting(command) end
                     return MenuResponse.Refresh
                 end)
-                checkbox:SetEnabled(function() return GetSettingValue(key) ~= nil end)
+                checkbox:SetEnabled(function()
+                    return GetSettingValue(key) ~= nil and (not choice.canToggle or choice.canToggle())
+                end)
             end
         end
     end
