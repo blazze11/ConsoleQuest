@@ -2890,7 +2890,11 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
                     details:Activate(true)
                     return
                 end
-                if fromMap then OpenDetails(entry) else OpenTrackerQuest(entry) end
+                if fromMap then
+                    OpenDetails(entry, entry.fromPin and {pinQuest = entry, returnToPinActions = true, scroll = 0} or nil)
+                else
+                    OpenTrackerQuest(entry)
+                end
                 if closePanel then panel.closeWithDetails = true end
             end,
         }
@@ -2990,8 +2994,8 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
     return ShowQuestActions(entry, options, fromMap, closePanel)
 end
 
-function addon.OpenMapQuestActions(entry)
-    if not InCombatLockdown() then return OpenQuestActions(entry, details.pinQuest ~= nil) end
+function addon.OpenMapQuestActions(entry, fromMap)
+    if not InCombatLockdown() then return OpenQuestActions(entry, details.pinQuest ~= nil, fromMap) end
 end
 
 local function OpenTrackerQuestActions(entry)
