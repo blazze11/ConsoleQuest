@@ -107,7 +107,7 @@ local descriptions = {
     ["Reset NPC Tooltips"] = "Restore XP and tags for all quest types, including in combat. Leave instances off.",
 
     ["Journal notes and requirements"] = "Show extra chain notes and restrictions for single quests, plus instance and level details in pan mode.",
-    ["Group nearby pins"] = "Include nearby Questie pins in both pan tooltips. Turn off to show only the selected pin.",
+    ["Group nearby pins"] = "Group nearby quests on Questie pins with LT or RT. On WoW and OpenMap pins, only RT groups quests.",
     ["Quest giver names"] = "Show the name above quests offered or completed at the same location.",
     ["Objective progress"] = "Show progress on active quests, including available party counts.",
     ["Party progress"] = {
@@ -115,10 +115,10 @@ local descriptions = {
         On = "Include available party counts when progress is visible.",
         Off = "Show only your own progress.",
     },
-    ["Quest descriptions"] = "Show the full objective text for offers and turn-ins.",
+    ["Quest descriptions"] = "Show objective text on pickups, turn-ins and WoW or OpenMap quest pins.",
     ["Targets and levels"] = "Show objective targets and known creature levels above your progress.",
     ["Money"] = "Show coin rewards for the quest and any follow-ups.",
-    ["Reputation"] = "Show faction rewards for offers and turn-ins.",
+    ["Reputation"] = "Show faction rewards on pickups, turn-ins and WoW or OpenMap quest pins.",
     ["Next in chain"] = {
         Questie = "Use Questie’s settings for follow-ups on offers, turn-ins and active quests.",
         On = "Show eligible follow-ups, including those for active quests.",

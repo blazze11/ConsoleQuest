@@ -191,7 +191,7 @@ local function AnnotatedTitle(title, tag, xp)
     return title
 end
 
-local function OfferTitle(id, name, profile, detail)
+local function CompactTitle(id, name, profile, detail)
     local title, levelShown = addon.GetQuestStyleTitle(id, name, profile.enableTooltipsQuestLevel, profile.tooltipQuestIDs)
     local label = addon.GetQuestStyleLabel(id, detail, true, levelShown)
     return label and (title .. "  " .. label) or title
@@ -207,7 +207,7 @@ local function UpdateQuestTitles(rows, details, addXP)
         if row.marker == "available" then
             local name = addon.QuestData.Quest(row.id, "name")
             if name then
-                title = OfferTitle(row.id, name, addon.QuestieDisplayOptions, detail)
+                title = CompactTitle(row.id, name, addon.QuestieDisplayOptions, detail)
                 tag = nil
             end
         end
@@ -317,11 +317,15 @@ local function PanEntries(hover, showParty)
     end
     local selected
     if not hover.questie then
-        local turnIn = hover.match and not hover.offer and addon.IsQuestInLog(hover.id)
+        -- LT has no nearby pin match. Read readiness independently of the
+        -- giver so both modes agree even before WoW's completion flag updates.
+        local ready = not hover.offer and addon.IsQuestInLog(hover.id)
             and addon.IsQuestReadyForTurnIn(hover.id)
+        local turnIn = hover.match and ready
         local giver = (hover.offer or turnIn) and hover.match and PublicText(hover.match.Name)
         selected = Add(hover.id, hover.name, giver or hover.target, hover.offer, turnIn)
         selected.native = true
+        selected.ready = ready
         if not hover.pins or #hover.pins == 0 then return entries end
     end
     for i, data in ipairs(hover.pins) do
@@ -505,17 +509,25 @@ local function AddPanPartyRows(tooltip, entry, expanded)
     end
 end
 
-local function PanTitle(entry, expanded, profile)
+local function PanTitle(entry, expanded, profile, detail, showTag)
     local id = entry.id
+    local marker = entry.marker
+    if marker == "available" and detail and detail.state == "locked" then marker = "locked" end
+    local prefix = addon.JournalIconMarkup(marker, 16, profile and id) .. " "
+    local name = PublicText(addon.QuestData.Quest(id, "name"))
+    if profile and name then
+        return CompactTitle(id, name, profile, showTag and detail), prefix, showTag and detail and detail.optional
+    end
+    -- Retain the native title while quest data is loading.
     local log = C_QuestLog
     local title = PublicText(log and log.GetTitleForQuestID and log.GetTitleForQuestID(id))
     if title and entry.native and not expanded then
         local decorated = SetQuestTitleLevelAndDifficultyColor and SetQuestTitleLevelAndDifficultyColor(id, title)
-        return PublicText(decorated) or title
+        title = PublicText(decorated) or title
     end
-    local name = addon.QuestData.Quest(id, "name")
-    if name and profile then return GetTooltipQuestTitle(id, profile) end
-    return title or PublicText(entry.name) or name
+    title = title or PublicText(entry.name) or name
+    if title and showTag and detail and detail.tag then title = FormatTaggedTitle(title, detail.tag) end
+    return title, prefix
 end
 
 local function AddPanTitle(tooltip, title, xp, money, status, prefix, tint)
@@ -630,9 +642,10 @@ end
 local function ReadPanEntry(entry, expanded, questie, profile, settings, showParty)
     local id = entry.id
     local active = addon.IsQuestInLog(id)
-    local complete = active and C_QuestLog.IsComplete and C_QuestLog.IsComplete(id)
-    entry.complete = entry.turnIn or (not IsSecret(complete) and complete == true)
-    if entry.offer and not entry.turnIn then entry.kind = addon.GetQuestDisplayType(id) end
+    local state = active and addon.GetQuestLogState(id)
+    entry.complete = state ~= -1 and (entry.turnIn or entry.ready or state == 1)
+    entry.marker = state == -1 and "locked" or entry.complete and "ready" or entry.offer and "available" or "active"
+    if profile then entry.kind = addon.GetQuestDisplayType(id) end
     local counters = entry.native or not entry.extras or next(entry.indices)
     local showProgress = settings.panProgress ~= false and not entry.complete
     local rows = counters and active and showProgress and C_QuestLog.GetQuestObjectives and C_QuestLog.GetQuestObjectives(id)
@@ -688,7 +701,7 @@ local function ReadPanEntry(entry, expanded, questie, profile, settings, showPar
     end
     return table.concat({id, entry.giver or "", tostring(entry.offer), tostring(entry.turnIn), tostring(active), tostring(entry.complete),
         table.concat(targets, "\n"), entry.objectives or "", entry.party and entry.party.key or "", table.concat(indices, ","),
-        table.concat(extras, "\n"), entry.xp or "", entry.money or "", entry.kind or "",
+        table.concat(extras, "\n"), entry.xp or "", entry.money or "", entry.marker, entry.kind or "",
         entry.breadcrumbs and "1" or "", entry.followUps and "1" or ""}, "\t")
 end
 
@@ -729,25 +742,13 @@ function addon.ShowPanQuestTooltip(hover)
         giver = entry.giver
         local detail = details[entry.id]
         local showTag = settings.mapQuestTags ~= false
-        local name = profile and entry.offer and not entry.turnIn and addon.QuestData.Quest(entry.id, "name")
-        local title, prefix, status
-        if name then
-            title = OfferTitle(entry.id, name, profile, showTag and detail)
-            optionalInTitle = showTag and detail and detail.optional
-            local marker = detail and detail.state == "locked" and "locked" or "available"
-            prefix = addon.JournalIconMarkup(marker, 16, entry.id) .. " "
-        else
-            title = PanTitle(entry, expanded, profile)
-            if title and showTag and detail and detail.tag then title = FormatTaggedTitle(title, detail.tag) end
-            status = entry.turnIn and "Complete" or entry.offer and "Available"
-            if entry.offer and detail and detail.state == "locked" then status = nil end
-            if not entry.offer and not status and entries[1].giver and not giver then status = "Active" end
-        end
+        local title, prefix, optional = PanTitle(entry, expanded, profile, detail, showTag)
+        optionalInTitle = optional
         if not title then
             hover.key = nil
             title = "Quest #" .. entry.id
         end
-        AddPanTitle(tooltip, title, entry.xp, entry.money, status, prefix)
+        AddPanTitle(tooltip, title, entry.xp, entry.money, nil, prefix)
         for _, extra in ipairs(entry.extras or {}) do
             if extra.names then tooltip:AddLine(IndentLines(targetInset, extra.names), 0.87, 0.87, 0.87, true) end
             if extra.description then
@@ -846,7 +847,8 @@ local function PreviewMapOffer(tooltip, settings, profile)
 end
 
 local function PreviewMapObjective(tooltip, settings, profile)
-    AddPanTitle(tooltip, "|cffffff00[4] Vile Familiars|r", settings.panXP ~= false and "360 XP", nil, "Active")
+    AddPanTitle(tooltip, "|cffffff00[4]|r " .. colorCodes.questTitle .. "Vile Familiars|r",
+        settings.panXP ~= false and "360 XP", nil, nil, addon.JournalIconMarkup("active", 16) .. " ")
     local target = settings.panTargets ~= false and "Vile Familiar (3-4)"
     if settings.panProgress ~= false and UsePanOption(settings.panParty, profile.showPartyQuestObjectives) then
         local party = {{index = 1, title = "Vile Familiar slain", {name = "You", value = "4/12"},
