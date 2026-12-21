@@ -677,7 +677,12 @@ function addon.ShowPanQuestTooltip(hover)
     local key = table.concat(keys, "\n")
     if key == hover.key and tooltip:IsShown() then return end
     hover.key = key
-    if not tooltip:IsShown() then tooltip:SetOwner(hover.node, "ANCHOR_RIGHT", 8, 0) end
+    if not tooltip:IsShown() then
+        -- Keep the pin as owner, but avoid following its fractional movement during zoom.
+        tooltip:SetOwner(hover.node, "ANCHOR_NONE")
+        tooltip:ClearAllPoints()
+        tooltip:SetPoint("BOTTOMLEFT", hover.anchor, "TOPRIGHT", 8, 0)
+    end
     tooltip:ClearLines()
     local details = profile and (#ids == 1 or settings.mapQuestTags ~= false)
         and addon.GetQuestTooltipDetails(ids, #ids == 1) or {}

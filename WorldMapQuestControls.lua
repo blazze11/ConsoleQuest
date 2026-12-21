@@ -1788,6 +1788,7 @@ local function SetPanHover(node, mode)
             hover.target = pin.data.line
         end
         hover.tooltip = questie and panQuestieTooltip or panLogTooltip
+        hover.anchor = panCrosshair
         UpdatePanPins(hover, GetTime())
         addon.ShowPanQuestTooltip(hover)
     elseif cursor and cursor.OnEnterNode then
