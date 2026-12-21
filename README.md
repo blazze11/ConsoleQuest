@@ -6,7 +6,9 @@ Console Quest brings Questie quests, map pins, and dungeon information into a co
 
 ## Install
 
-Console Quest requires the **WoW Forever** versions of [Questie](https://www.curseforge.com/wow/addons/questie) and [QuestieDB](https://www.curseforge.com/wow/addons/questiedb). Install both, then choose one way to install Console Quest.
+Console Quest requires the **WoW Forever** versions of [Questie](https://www.curseforge.com/wow/addons/questie) and [QuestieDB](https://www.curseforge.com/wow/addons/questiedb). QuestieDB must support **contract 6**. We tested QuestieDB **1.1.15** on Forever. If you see a contract mismatch, check for updates to both QuestieDB and Console Quest.
+
+Install both addons, then choose one way to install Console Quest.
 
 - **WowUp.** Select your WoW Forever installation, open **Get Addons → Install from URL**, and paste the repository URL `https://github.com/blazze11/ConsoleQuest`. Using the repository URL lets WowUp check for updates.
 - **Manual install.** Open the [latest GitHub release](https://github.com/blazze11/ConsoleQuest/releases/latest). Under **Assets**, download the ZIP ending in `-forever.zip`. Extract it into `_forever_/Interface/AddOns/`. The ZIP already contains the `ConsoleQuest` folder. You should see `_forever_/Interface/AddOns/ConsoleQuest/ConsoleQuest.toc`.
@@ -31,6 +33,8 @@ Under **Key Bindings → Console Quest**, bind **Open Field Journal** to open th
 | RB | Open actions for the selected quest. |
 | B | Go back. |
 
+Expand a timed quest in the tracker to see the countdown below its title. A delivery can show **Complete** while the clock is still running. Hand it in before time runs out.
+
 Open **Quest Chains** to see chains **In Progress**. Press Y to track or untrack the selected chain. D-pad left or right switches between **In Progress** and **Tracked**. In **Tracked**, Y removes the selected chain from the tracker. Expand a chain to see its steps. From **Addon Settings**, you can change the tracker’s size, text, mouse bindings, and behavior in combat.
 
 ![Quest Log grouped by zone, with the selected quest and controller actions](docs/screenshots/quest_log.png)
@@ -41,9 +45,15 @@ When you target a quest object, its nameplate shows your objective progress. Dur
 
 ![Gunther's Books with 0/1 collected and 1.9 seconds left on the interaction](docs/screenshots/quest_obj_nameplate.png)
 
+## NPC and map tooltips
+
+Open **Field Journal → Addon Settings** and choose **NPC Tooltips** or **Map Tooltips**. Highlight a setting on either page to preview the tooltip. Each page has its own **Quest XP** setting. It adds XP to quest titles when you hover over an NPC or open the expanded map tooltip.
+
 ## Map controls
 
 With **OpenMap**, open the world map and press **R3** to enter pan mode. Move the reticle with the left stick, zoom with the right stick, and press **L3** to place a marker. Press **R3** again to leave pan mode. To clear markers across all zones, hold **LB** until **Release to clear** appears, then release it. This also removes saved OpenMap pins and TomTom waypoints.
+
+In pan mode, center the reticle on a quest pin. Press **LT (Tooltip)** for a quick look or **RT (Expanded tooltip)** for details such as quest descriptions and rewards. Press the same trigger again to hide the tooltip.
 
 ![World map with a quest under the reticle and pan controls along the bottom](docs/screenshots/map_controls.png)
 

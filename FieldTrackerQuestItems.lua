@@ -16,10 +16,7 @@ local function GetQuestItem(questID, ready)
     if not IsPublic(link, "string") then return end
     local showReady = IsPublic(showWhenComplete, "boolean") and showWhenComplete
         or IsPublic(showWhenComplete, "number") and showWhenComplete == 1
-    if not showReady then
-        local nativeReady = questLog.ReadyForTurnIn and questLog.ReadyForTurnIn(questID)
-        if ready or (IsPublic(nativeReady, "boolean") and nativeReady) then return end
-    end
+    if ready and not showReady then return end
     local itemID = tonumber(link:match("item:(%d+)"))
     if not itemID or not (IsPublic(texture, "number") or IsPublic(texture, "string")) then return end
     local owned = itemCount and itemCount(itemID)

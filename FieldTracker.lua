@@ -1,17 +1,22 @@
 local addonName, addon = ...
-local trackerData = QuestieLoader:ImportModule("TrackerData")
-local distanceUtils = QuestieLoader:ImportModule("DistanceUtils")
-local questieTracker = QuestieLoader:ImportModule("QuestieTracker")
+-- Questie can still supply matched objects for actions and incomplete log
+-- reads. Its compatibility loader need not expose the tracker to us.
+local imported, trackerData = pcall(function()
+    if QuestieLoader and QuestieLoader.ImportModule then return QuestieLoader:ImportModule("TrackerData") end
+end)
+if not imported or type(trackerData) ~= "table" or (issecretvalue and issecretvalue(trackerData))
+    or (issecrettable and issecrettable(trackerData)) then trackerData = nil end
 local colors = addon.JournalColors
 local weeklyQuests = addon.foreverDungeonWeeklies or {}
 local questLog = C_QuestLog
 local field = {}
 addon.FieldTracker = field
-local questSnapshot, snapshotRevision = nil, 0
-local cachedQuestStates, trackedChains, trackedAttunements
-local collapsed = {["field:chains"] = true, ["field:attunements"] = true}
+local questSnapshot, snapshotRevision, snapshotCurrent = nil, 0, false
+local questLabels, questSources, labelsComplete, retryLabelsAt
+local nativeFallback
+local cachedQuestStates, cachedStatesComplete, trackedChains, trackedAttunements
+local collapsed = {}
 local expandedCompletedQuests = {}
-local showCompleted = {}
 local stepObjectivesShown = {}
 local rows, entries, rowsByKey = {}, {}, {}
 local bossPortraits, bossPortraitCount = {}, 0
@@ -21,12 +26,77 @@ local selectedRowKey, isDragging, refreshQueued, runText, lastRender
 local combatScroll
 local appearanceOutline
 
-function addon.GetTrackerQuestSnapshot()
-    if not questSnapshot then
-        questSnapshot = trackerData.Refresh()
-        snapshotRevision = snapshotRevision + 1
+-- Questie updates its table in place. Its IDs can legitimately differ from
+-- the accepted list, so compare against the original sources, not the labels.
+local function SourcesChanged()
+    for id, quest in pairs(questSnapshot) do
+        if questSources[id] ~= quest then return true end
     end
-    return questSnapshot, snapshotRevision
+    for id in pairs(questSources) do
+        if not questSnapshot[id] then return true end
+    end
+end
+
+local function TrackerRefresh()
+    return trackerData.Refresh
+end
+
+local function GetTrackerRefresh()
+    if not trackerData then return end
+    local ok, refresh = pcall(TrackerRefresh)
+    if ok and type(refresh) == "function" then return refresh end
+end
+
+function addon.GetTrackerQuestSnapshot(withLabels, requireFresh)
+    if not questSnapshot or requireFresh then
+        -- Questie also reads the log and can encounter restricted rows.
+        local refresh = GetTrackerRefresh()
+        local ok, snapshot = false, nil
+        if refresh then ok, snapshot = pcall(refresh) end
+        snapshotCurrent = ok and type(snapshot) == "table" and not (issecretvalue and issecretvalue(snapshot))
+            and not (issecrettable and issecrettable(snapshot))
+        -- A display fallback may outlive a removed quest. Never authorize a
+        -- focus change from it when the live read failed.
+        if requireFresh and not snapshotCurrent then
+            questSnapshot = nil
+            return
+        end
+        questSnapshot = snapshotCurrent and snapshot or questSources or {}
+        questLabels, labelsComplete, retryLabelsAt = nil, nil, nil
+        snapshotRevision = snapshotRevision + 1
+        if addon.ResetObjectiveLocationCache then addon.ResetObjectiveLocationCache() end
+    end
+    if withLabels and (not questLabels or (retryLabelsAt and GetTime() >= retryLabelsAt) or SourcesChanged()) then
+        -- An incremental tracker update can replace a source between events.
+        -- Consumers of the previous labels must discard their zone totals too.
+        if questLabels then snapshotRevision = snapshotRevision + 1 end
+        questSources = {}
+        for id, quest in pairs(questSnapshot) do questSources[id] = quest end
+        questLabels, labelsComplete = addon.ReadQuestLogLabels(questSnapshot, addon.lastLevelUp, nativeFallback ~= nil)
+        -- With no source records, keep a verified list across a partial log
+        -- read. These display rows never enter the action or source cache.
+        if next(questSources) then
+            nativeFallback = nil
+        elseif labelsComplete then
+            nativeFallback = questLabels
+        elseif nativeFallback then
+            questLabels = nativeFallback
+        end
+        retryLabelsAt = labelsComplete == false and GetTime and GetTime() + 1 or nil
+    end
+    return questSnapshot, snapshotRevision, questLabels, snapshotCurrent, labelsComplete
+end
+
+function addon.GetCachedTrackerZone(id)
+    local label = questSnapshot and questLabels and questLabels[id]
+    if label and label.source == questSnapshot[id] then return label.header end
+end
+
+-- A preview must never trigger a full log refresh. While an update is
+-- pending the last display rows can still fill gaps in a live objective.
+function addon.GetCachedTrackerQuest(id)
+    local rows = questSnapshot or questSources
+    return rows and rows[id]
 end
 
 function field:InvalidateChains()
@@ -101,9 +171,24 @@ local function GetLayoutSettings()
     return layout
 end
 
+-- Section headings follow the layout. Quest rows and combat minimization
+-- are temporary, and each tracked chain has its own character record.
+local function SectionStates()
+    local layout = GetLayoutSettings()
+    if type(layout.collapsedSections) ~= "table" then
+        layout.collapsedSections = {["field:chains"] = true, ["field:attunements"] = true}
+    end
+    return layout.collapsedSections
+end
+
+function field:HasQuestSource()
+    return (questLog and type(questLog.GetInfo) == "function" and type(questLog.GetNumQuestLogEntries) == "function")
+        or GetTrackerRefresh() ~= nil
+end
+
 function field:IsAvailable()
-    return not not (Questie.IsForever and questLog and questLog.GetQuestWatchType and questLog.AddQuestWatch and questLog.RemoveQuestWatch
-        and trackerData.Refresh and trackerData.GetColoredQuestName and trackerData.GetQuest and trackerData.ContainsQuest)
+    return not not (addon.isForever and questLog and questLog.GetQuestWatchType and questLog.AddQuestWatch and questLog.RemoveQuestWatch
+        and self:HasQuestSource())
 end
 
 local function GetNumericLayoutSetting(key)
@@ -242,13 +327,15 @@ function field:IsWatched(id)
     if not self:IsAvailable() then return false end
     local scoped = addon.GetFieldDungeonQuestVisibility and addon.GetFieldDungeonQuestVisibility(id)
     if scoped ~= nil then return scoped end
-    local watch = questLog.GetQuestWatchType(id)
-    return not (issecretvalue and issecretvalue(watch)) and watch ~= nil
+    local ok, watch = pcall(questLog.GetQuestWatchType, id)
+    if ok and not (issecretvalue and issecretvalue(watch)) then return watch ~= nil end
 end
 
-function field:ToggleWatch(id)
+function field:ToggleWatch(id, showOnly)
     if InCombatLockdown() or not self:IsAvailable() then return end
-    local desired = not self:IsWatched(id)
+    local watched = self:IsWatched(id)
+    if watched == nil or (showOnly and watched) then return end
+    local desired = not watched
     if not (addon.SetFieldDungeonQuestVisibility and addon.SetFieldDungeonQuestVisibility(id, desired)) then
         if desired then questLog.AddQuestWatch(id) else questLog.RemoveQuestWatch(id) end
     end
@@ -372,6 +459,10 @@ end
 function field:ResetTrackerSettings()
     local settings = GetLayoutSettings()
     settings.sort, settings.combatMode, settings.combatSection = nil, nil, nil
+    settings.collapsedSections = nil
+    for _, chain in ipairs(addon.GetTrackedChains()) do
+        chain.saved.trackerCollapsed, chain.saved.showCompleted = nil, nil
+    end
     self:ResetAppearance("all")
 end
 
@@ -404,18 +495,13 @@ local function OpenRowDetails(self)
     if not InCombatLockdown() and field.OnClickRow then field.OnClickRow(self.entry) end
 end
 
-local forever = QuestieLoader:ImportModule("Forever")
-local questLib = QuestieLoader:ImportModule("QuestieLib")
-local questieTooltips = QuestieLoader:ImportModule("QuestieTooltips")
-local l10n = QuestieLoader:ImportModule("l10n")
-
 -- A quick layer invite shouldn't change the objective layout. Track each join
 -- independently of the open quest and keep the order of continuing members.
 local partyJoinDelay = 10
 local partyRoster, firstReady, rosterIncomplete
 local joinOrder = 0
 local function UpdatePartyRoster()
-    local roster, earliest = {}, nil
+    local roster, earliest, joined = {}, nil, false
     rosterIncomplete = false
     if IsInGroup() then
         local raid = IsInRaid()
@@ -433,6 +519,7 @@ local function UpdatePartyRoster()
                 local entry = partyRoster and partyRoster[guid]
                 if not entry then
                     joinOrder = joinOrder + 1
+                    if partyRoster then joined = true end
                     -- Members already present at login or reload are ready immediately.
                     entry = {order = joinOrder, ready = partyRoster and now + partyJoinDelay or now}
                 end
@@ -442,36 +529,107 @@ local function UpdatePartyRoster()
         end
     end
     partyRoster, firstReady = roster, earliest
+    -- The end of our join delay does not emit another roster event.
+    if joined and addon.RefreshPanQuestProgress then
+        C_Timer.After(partyJoinDelay, addon.RefreshPanQuestProgress)
+    end
+end
+
+-- Keep the existing Classic palette even if another addon changes the
+-- global class colors.
+local partyColors = {
+    DRUID = "|cFFFF7D0A", HUNTER = "|cFFABD473", MAGE = "|cFF69CCF0",
+    PALADIN = "|cFFF58CBA", PRIEST = "|cFFFFFFFF", ROGUE = "|cFFFFF569",
+    SHAMAN = "|cFF0070DE", WARLOCK = "|cFF9482C9", WARRIOR = "|cFFC79C6E",
+}
+
+local function IsSecret(value)
+    return issecretvalue and issecretvalue(value)
+end
+
+local function PublicTable(value)
+    return not IsSecret(value) and type(value) == "table" and not (issecrettable and issecrettable(value))
+end
+
+local function PartyClassColor(guid)
+    if not IsSecret(guid) and type(guid) == "string" and GetPlayerInfoByGUID then
+        local ok, _, class = pcall(GetPlayerInfoByGUID, guid)
+        if ok and not IsSecret(class) and type(class) == "string" then
+            return partyColors[class:upper()] or "|cffff0000"
+        end
+    end
+    return ""
+end
+
+local function PartyFields(row)
+    if not PublicTable(row) or IsSecret(row.args) then return end
+    if row.args and TooltipUtil and TooltipUtil.SurfaceArgs then
+        if not PublicTable(row.args) then return end
+        -- SurfaceArgs writes named fields. Leave the client's row untouched.
+        local copy = {}
+        for key, value in pairs(row) do copy[key] = value end
+        TooltipUtil.SurfaceArgs(copy)
+        return copy
+    end
+    return row
+end
+
+-- Each QuestPlayer line owns the objective lines up to the next player.
+-- Keep the GUID with that record so stale roster slots cannot inherit it.
+local function ReadPartyMembers(id)
+    local types = Enum and Enum.TooltipDataLineType
+    if not (types and types.QuestPlayer and types.QuestObjective and QUEST_PROGRESS_TOOLTIP_QUEST_ON_QUEST) then return end
+    local data = PartyFields(C_TooltipInfo.GetQuestPartyProgress(id, true, false))
+    if not data or not PublicTable(data.lines) then return end
+    local player = UnitGUID("player")
+    if IsSecret(player) or type(player) ~= "string" then return end
+    local members, member = {}
+    for _, raw in ipairs(data.lines) do
+        local line = PartyFields(raw)
+        if not line or IsSecret(line.type) or type(line.type) ~= "number" then return end
+        if line.type == types.QuestPlayer then
+            local name, guid = line.leftText, line.guid
+            if IsSecret(name) or type(name) ~= "string" then return end
+            if IsSecret(guid) or type(guid) ~= "string" then guid = nil end
+            member = {guid = guid, name = name, classColor = PartyClassColor(guid), isPlayer = guid == player,
+                complete = false, objectives = {}}
+            members[#members + 1] = member
+        elseif line.type == types.QuestObjective and member then
+            local text, done, total = line.leftText, line.numFulfilled, line.numRequired
+            if IsSecret(text) or IsSecret(done) or IsSecret(total) or IsSecret(line.completed)
+                or type(text) ~= "string" then return end
+            local counted = type(done) == "number" and type(total) == "number" and total > 0
+            if text == QUEST_PROGRESS_TOOLTIP_QUEST_ON_QUEST or (line.completed and not counted) then
+                member.complete = true
+            else
+                member.objectives[#member.objectives + 1] = {
+                    text = text, fulfilled = counted and done or nil, required = counted and total or nil,
+                }
+            end
+        end
+    end
+    if #members > 0 then return members end
 end
 
 local function VisiblePartyMembers(id)
     if not partyRoster or rosterIncomplete then UpdatePartyRoster() end
     local now = GetTime()
     if not firstReady or firstReady > now then return end
-    local data = C_TooltipInfo.GetQuestPartyProgress(id, true, false)
-    local members = forever.GetQuestPartyMembers and forever.GetQuestPartyMembers(data)
-    if not members then return nil, true end -- Restricted data needs the native tooltip.
-
-    -- Questie returns one member per QuestPlayer line, without the GUID. Use
-    -- the original line to reject stale entries even when party slots change.
-    local visible, index, hasCompanion, restricted = {}, 0, false, false
-    for _, line in ipairs(data.lines) do
-        if line.type == Enum.TooltipDataLineType.QuestPlayer then
-            index = index + 1
-            local member, guid = members[index], line.guid
-            if not member then return nil, true end
-            if member.isPlayer then
-                member.order = 0
+    local ok, members = pcall(ReadPartyMembers, id)
+    if not ok or not members then return nil, true end
+    local visible, hasCompanion, restricted = {}, false, false
+    for _, member in ipairs(members) do
+        if member.isPlayer then
+            member.order = 0
+            visible[#visible + 1] = member
+        elseif not member.guid then
+            restricted = true
+        else
+            local entry = partyRoster[member.guid]
+            if entry and entry.ready <= now and (member.complete or #member.objectives > 0) then
+                member.order = entry.order
                 visible[#visible + 1] = member
-            elseif (issecretvalue and issecretvalue(guid)) or type(guid) ~= "string" then
-                restricted = true
-            else
-                local entry = partyRoster[guid]
-                if entry and entry.ready <= now and (member.complete or #member.objectives > 0) then
-                    member.order = entry.order
-                    visible[#visible + 1] = member
-                    hasCompanion = true
-                end
+                hasCompanion = true
             end
         end
     end
@@ -480,46 +638,168 @@ local function VisiblePartyMembers(id)
     return visible
 end
 
--- Leave unfamiliar formats and instructions containing multiple fractions intact.
-local function SplitPartyObjective(text)
-    if not questLib.GetFullObjectiveText then return end
-    local _, last, count = text:find("(%d+/%d+)")
-    if not count or text:find("%d+/%d+", last + 1) then return end
-    local title = questLib.GetFullObjectiveText(text)
-    if title and title:find("%S") then return title, count end
+-- Some locales put a phrase after a trailing counter. Match only phrases
+-- declared by the client, including expanded singular and plural forms.
+local function IsProgressSuffix(suffix)
+    if suffix == "" then return true end
+    local template = (QUEST_MONSTERS_KILLED or ""):gsub("%%%d+%$", "%%")
+    local tail = template:match("%%d/%%d(.+)$")
+    if not tail or tail:find("%", 1, true) then return false end
+    if suffix == tail then return true end
+    local before, forms, after = tail:match("^(.-)|4([^;]+);(.*)$")
+    if forms then
+        for form in forms:gmatch("[^:]+") do
+            if suffix == before .. form .. after then return true end
+        end
+    end
+    return false
 end
 
-function field:GetPartyProgress(id)
+-- Keep optional labels in the heading. Only extract a single counter in
+-- the leading Forever or trailing Classic layout.
+local function SplitPartyObjective(text)
+    local first, last, count = text:find("(%d+/%d+)")
+    if not count or text:find("%d+/%d+", last + 1) then return end
+    local left, right = text:sub(1, first - 1), text:sub(last + 1)
+    local prefix, suffix = (OPTIONAL_QUEST_OBJECTIVE_DESCRIPTION or ""):match("^(.-)%%s(.*)$")
+    if prefix and left:sub(1, #prefix) == prefix and right:sub(#right - #suffix + 1) == suffix then
+        left, right = left:sub(#prefix + 1), right:sub(1, #right - #suffix)
+    else
+        prefix, suffix = "", ""
+    end
+    local title
+    if left == "" then
+        title = right:gsub("^%s+", "")
+    elseif IsProgressSuffix(right) then
+        local label = left:match("^(.*):%s*$") or left:match("^(.*)：%s*$")
+        if label then title = label .. right end
+    end
+    if title then
+        title = prefix .. title .. suffix
+        if title:find("%S") then return title, count end
+    end
+end
+
+-- The party tooltip omits blank rows. Pins refer to the original log indices.
+-- Only link a visible heading to a unique, readable native objective.
+local function PartyObjectiveIndices(rows)
+    if not rows or #rows == 0 then return end
+    local indices = {}
+    for index, row in ipairs(rows) do
+        if not (issecretvalue and issecretvalue(row)) and type(row) == "table"
+            and not (issecrettable and issecrettable(row)) and not (issecretvalue and issecretvalue(row.text))
+            and type(row.text) == "string" and row.text:find("%S") then
+            local title = SplitPartyObjective(row.text) or row.text
+            indices[title] = indices[title] == nil and index or false
+        end
+    end
+    return indices
+end
+
+-- Quest Details also uses the localized label after a hand-in.
+addon.SplitObjectiveCounter = SplitPartyObjective
+
+-- The journal needs the full player's list, even when the party tooltip
+-- includes only one of several counters. Keep live wording and order, but
+-- prefer party counts to a potentially stale cached count for the same goal.
+local function MergeJournalObjectives(player, rows, live)
+    if not rows or #rows == 0 then return player, PartyObjectiveIndices(player) end
+    local positions = {}
+    for i, row in ipairs(rows) do
+        local title = SplitPartyObjective(row.text) or row.text
+        local slots = positions[title] or {reported = {}}
+        slots[#slots + 1] = i
+        positions[title] = slots
+    end
+    for _, objective in ipairs(player) do
+        local title = SplitPartyObjective(objective.text) or objective.text
+        local slots = positions[title]
+        if slots then
+            local reported = slots.reported
+            reported[#reported + 1] = objective
+            if #reported > #slots then rows[#rows + 1] = objective end
+        else
+            rows[#rows + 1] = objective
+        end
+    end
+    -- For repeated titles use one coherent set of counts from the longer
+    -- source. A partial set cannot tell us which occurrence it describes.
+    for _, slots in pairs(positions) do
+        local reported = slots.reported
+        if #reported > #slots or (not live and #reported == #slots) then
+            for i, index in ipairs(slots) do rows[index] = reported[i] end
+        end
+    end
+    return rows, PartyObjectiveIndices(rows)
+end
+
+function field:GetPartyProgress(id, allowUntracked, nativeRows, journalRows)
     if not id or InCombatLockdown() or not IsInGroup() or not addon.IsQuestieReady()
-        or not Questie.db.profile.enableTooltips or not (C_TooltipInfo and C_TooltipInfo.GetQuestPartyProgress) then return end
-    local quest = trackerData.GetQuest(id)
-    if not quest then return end
+        or not addon.QuestieDisplayOptions.enableTooltips or not (C_TooltipInfo and C_TooltipInfo.GetQuestPartyProgress) then return end
+    -- A nearby pin can belong to a party member alone. A stale local row
+    -- must never supply player progress for that pin.
+    local accepted = addon.IsQuestInLog(id, true)
+    if accepted == nil and not allowUntracked then return nil, nil, nil, 0 end
+    if not accepted and not allowUntracked then return end
     local members, native = VisiblePartyMembers(id)
-    if not members then return nil, quest, native end
+    -- Keep an accepted hover alive through the roster delay without
+    -- querying quest state until there is something to draw.
+    if not members and not native then return nil, nil, nil, accepted and 0 or nil end
+    local quest = accepted and addon.GetCachedTrackerQuest(id)
+    if addon.GetTrackerDisplayField(quest, "Id") ~= id then quest = nil end
+    local state
+    if accepted then
+        local ok, status = pcall(addon.GetQuestLogState, id, quest)
+        state = ok and status or 0
+    end
+    if not members then return nil, quest, native, state end
 
     local groups, byIndex, statuses = {}, {}, {}
-    local progress = {}
+    local progress = {playerIndices = {}}
+    local indices = PartyObjectiveIndices(nativeRows)
+    local journalIndices
     for _, member in ipairs(members) do
         local name = member.classColor .. member.name .. "|r"
-        if member.complete or (member.isPlayer and (quest:IsComplete() == 1 or quest.isComplete)) then
-            statuses[#statuses + 1] = {name = name, value = Questie:Colorize(l10n("Quest Complete!"), "28FF28")}
+        if (member.complete and not (member.isPlayer and state == -1)) or (member.isPlayer and state == 1) then
+            statuses[#statuses + 1] = {name = name, value = "|cFF28FF28" .. addon.TranslateQuestLabel("Quest Complete!") .. "|r"}
         else
-            if member.isPlayer and #member.objectives > 0 then progress.hasPlayerObjectives = true end
-            for index, objective in ipairs(member.objectives) do
+            local objectives = member.objectives
+            local companionIndices
+            if journalRows and member.isPlayer and #objectives > 0 then
+                objectives, journalIndices = MergeJournalObjectives(objectives, journalRows(id, quest))
+            elseif journalIndices and not member.isPlayer then
+                companionIndices = PartyObjectiveIndices(objectives)
+            end
+            for position, objective in ipairs(objectives) do
                 -- A status such as "Not on quest" can occupy the first objective slot.
                 -- Match both position and wording before sharing a heading.
                 local title, count = SplitPartyObjective(objective.text)
-                local color = questLib:GetRGBForObjective(objective)
+                local color = count and addon.GetObjectiveCountColor(objective.fulfilled, objective.required)
                 title = title or objective.text
-                byIndex[index] = byIndex[index] or {}
-                local group = byIndex[index][title]
-                if not group then
-                    group = {title = title}
-                    byIndex[index][title] = group
-                    groups[#groups + 1] = group
+                local index = position
+                if indices then index = indices[title] end
+                if journalIndices and not member.isPlayer then
+                    -- Keep ambiguous companion rows separate from the player.
+                    if journalIndices[title] == false or companionIndices[title] == false then index = -position
+                    else index = journalIndices[title] or position end
                 end
-                if member.isPlayer or count then group.objective = true end
-                group[#group + 1] = {name = name, value = count and color .. count .. "|r"}
+                if index then
+                    if member.isPlayer then
+                        progress.hasPlayerObjectives = true
+                        progress.playerIndices[index] = true
+                    end
+                    byIndex[index] = byIndex[index] or {}
+                    local group = byIndex[index][title]
+                    if not group then
+                        group = {title = title, index = index}
+                        byIndex[index][title] = group
+                        groups[#groups + 1] = group
+                    end
+                    if member.isPlayer or count then group.objective = true end
+                    group[#group + 1] = {name = name, value = count and color .. count .. "|r"}
+                elseif not member.isPlayer and not count then
+                    statuses[#statuses + 1] = {name = name, value = addon.JournalColorCodes.muted .. title .. "|r"}
+                end
             end
         end
     end
@@ -536,16 +816,17 @@ function field:GetPartyProgress(id)
     end
     progress.objectiveCount = #progress
     if #statuses > 0 then progress[#progress + 1] = statuses end
-    if #progress == 0 then return nil, quest end
+    if #progress == 0 then return nil, quest, nil, state end
 
     -- The polling views only reflow when a visible cell or the local fallback changes.
     local key = {progress.hasPlayerObjectives and "1" or "0"}
     for _, group in ipairs(progress) do
+        key[#key + 1] = group.index or ""
         key[#key + 1] = group.title or ""
         for _, row in ipairs(group) do key[#key + 1] = row.name .. "\t" .. (row.value or "") end
     end
     progress.key = table.concat(key, "\n")
-    return progress, quest
+    return progress, quest, nil, state
 end
 
 function field:PartyOverflowText(progress, firstHidden)
@@ -555,10 +836,84 @@ function field:PartyOverflowText(progress, firstHidden)
     return count .. (firstHidden > 1 and " more" or "") .. suffix .. " in Details"
 end
 
-local partyTooltip, hoveredRow, hoverTicker
+local partyTooltip, hoveredRow, hoverTicker, nativePartyQuest
+
+-- SetQuestPartyProgress can still render when the structured read fails.
+-- Limit the line callbacks to this tooltip and keep Blizzard's completion marks.
+local function StyleNativePartyTooltip(tooltip)
+    local processor, types = TooltipDataProcessor, Enum and Enum.TooltipDataLineType
+    if not (processor and processor.AddLinePreCall and processor.AddLinePostCall and tooltip.GetLeftLine
+        and types and types.QuestTitle and types.QuestPlayer and types.QuestObjective) then return end
+
+    local member
+    local function Active(frame)
+        return frame == tooltip and nativePartyQuest and not frame:IsForbidden() and addon.QuestieDisplayOptions.enableTooltips
+    end
+    local function LeftLine(row)
+        local index = row.lineIndex
+        if not IsSecret(index) and type(index) == "number" then return tooltip:GetLeftLine(index) end
+    end
+    local function Title(id, quest)
+        local profile = addon.QuestieDisplayOptions
+        local showId = profile.tooltipQuestIDs
+        local name = addon.QuestData.Quest(id, "name")
+        if not IsSecret(name) and type(name) == "string" and name ~= "" then
+            local state = addon.GetQuestLogState(id, quest)
+            return addon.GetDatabaseQuestTitle(id, profile.enableTooltipsQuestLevel, showId, state)
+        end
+        return addon.GetQuestLogTitle(quest, profile.enableTooltipsQuestLevel, showId)
+    end
+    tooltip:HookScript("OnTooltipCleared", function() member = nil end)
+    processor.AddLinePostCall(types.QuestTitle, function(frame, row)
+        if frame ~= tooltip then return end
+        member = nil
+        if not Active(frame) or not PublicTable(row) then return end
+        local quest = nativePartyQuest
+        local id = hoveredRow and hoveredRow.entry and hoveredRow.entry.id
+        if not id or IsSecret(quest.Id) or quest.Id ~= id or (not IsSecret(row.id) and row.id ~= id) then return end
+        local line = LeftLine(row)
+        if not line then return end
+        -- Keep WoW's original line if quest state is unavailable during a rebuild.
+        local ok, title = pcall(Title, id, quest)
+        if ok and not IsSecret(title) and type(title) == "string" and title ~= "" then line:SetText(title) end
+    end)
+    processor.AddLinePreCall(types.QuestPlayer, function(frame, row)
+        if frame ~= tooltip then return end
+        member = nil
+        if not Active(frame) or not PublicTable(row) or IsSecret(row.leftText) or type(row.leftText) ~= "string"
+            or IsSecret(row.rightText) or row.rightText ~= nil then return end
+        member = PartyClassColor(row.guid) .. row.leftText .. "|r"
+        return true
+    end)
+    processor.AddLinePreCall(types.QuestObjective, function(frame, row)
+        if not member or not Active(frame) or not PublicTable(row) or IsSecret(row.completed) or row.completed
+            or IsSecret(row.leftText) or type(row.leftText) ~= "string" or IsSecret(row.rightText)
+            or row.rightText ~= nil or IsSecret(row.numFulfilled) or IsSecret(row.numRequired) then return end
+        local color = addon.GetObjectiveCountColor(row.numFulfilled, row.numRequired)
+        frame:AddLine("   " .. color .. row.leftText .. "|r (" .. member .. ")", 238 / 255, 238 / 255, 238 / 255, false)
+        return true
+    end)
+    processor.AddLinePostCall(types.QuestObjective, function(frame, row)
+        if not member or not Active(frame) or not PublicTable(row) then return end
+        local line = LeftLine(row)
+        if not line then return end
+        local text = row.leftText
+        if not IsSecret(text) and type(text) ~= "string" then return end
+        -- Native completed rows retain their checkmark. Only use public
+        -- counters for progress colors, never parse restricted display text.
+        local mode = addon.QuestieDisplayOptions.trackerColorObjectives
+        local color = mode and mode ~= "white" and mode ~= "minimal"
+            and not IsSecret(row.numFulfilled) and not IsSecret(row.numRequired)
+            and type(row.numFulfilled) == "number" and type(row.numRequired) == "number" and row.numRequired > 0
+            and addon.GetObjectiveCountColor(row.numFulfilled, row.numRequired)
+        local ok, value = pcall(string.format, color and (color .. "%s|r (%s)") or "%s (%s)", text, member)
+        if ok then line:SetText(value) end
+    end)
+end
 
 function field:HidePartyTooltip()
     hoveredRow = nil
+    nativePartyQuest = nil
     if hoverTicker then
         hoverTicker:Cancel()
         hoverTicker = nil
@@ -570,25 +925,28 @@ local function RefreshPartyTooltip()
     local row = hoveredRow
     if not row or not row:IsVisible() or not row:IsMouseOver() then return field:HidePartyTooltip() end
     local id = row.entry and row.entry.id
-    local progress, quest, native = field:GetPartyProgress(id)
-    if not quest then return field:HidePartyTooltip() end
+    local progress, source, native, state = field:GetPartyProgress(id)
+    nativePartyQuest = nil
+    if state == nil then return field:HidePartyTooltip() end
     if not progress and not native then
         -- Keep checking while the pointer is still over a newly formed party's quest.
         if partyTooltip then partyTooltip:Hide() end
         return
     end
+    local quest = addon.GetPartyQuestLabel(id, source, state)
+    if native and not progress then nativePartyQuest = quest end
     if not partyTooltip then
         partyTooltip = addon.CreateFrame("GameTooltip", "FieldQuestTooltip", UIParent, "GameTooltipTemplate")
         partyTooltip:SetClampedToScreen(true)
-        if questieTooltips.RegisterNativeQuestTooltip then questieTooltips.RegisterNativeQuestTooltip(partyTooltip) end
+        StyleNativePartyTooltip(partyTooltip)
     end
     local x = row:GetCenter()
     local onLeft = x and x * row:GetEffectiveScale() < UIParent:GetWidth() * UIParent:GetEffectiveScale() / 2
     partyTooltip:SetOwner(row, onLeft and "ANCHOR_RIGHT" or "ANCHOR_LEFT")
     if progress then
-        local profile = Questie.db.profile
-        partyTooltip:SetText(trackerData.GetColoredQuestName(quest, profile.enableTooltipsQuestLevel, true,
-            type(profile.showQuestIDs) == "table" and profile.showQuestIDs.tooltip))
+        local profile = addon.QuestieDisplayOptions
+        partyTooltip:SetText(addon.GetQuestLogTitle(quest, profile.enableTooltipsQuestLevel,
+            profile.tooltipQuestIDs))
         local screenHeight = UIParent:GetHeight() * UIParent:GetEffectiveScale() / partyTooltip:GetEffectiveScale()
         local remaining = math.floor((screenHeight - 60) / 18)
         for i, group in ipairs(progress) do
@@ -765,57 +1123,92 @@ local function QuestZone(quest)
     return quest.zoneName or "Other quests"
 end
 
-local function IsReadyForTurnIn(id)
-    local ready = questLog.ReadyForTurnIn and questLog.ReadyForTurnIn(id)
-    return not (issecretvalue and issecretvalue(ready)) and ready == true
+local function GetQuestProgress(objectives)
+    local count = 0
+    for _, objective in ipairs(objectives) do count = count + objective.progress end
+    return #objectives > 0 and count / #objectives or 0
 end
 
-local function GetQuestProgress(quest)
-    if quest:IsComplete() == 1 or quest.isComplete then return 1 end
-    local objectives, count = quest.Objectives or {}, 0
-    for _, objective in ipairs(objectives) do
-        if objective.Completed then count = count + 1
-        elseif objective.Needed and objective.Needed > 0 and objective.Collected then
-            count = count + math.min(1, math.max(0, objective.Collected / objective.Needed))
+local function IsTimerTable(value)
+    return not (issecretvalue and issecretvalue(value)) and type(value) == "table"
+        and not (issecrettable and issecrettable(value))
+end
+
+local function IsTimerDuration(seconds)
+    return not (issecretvalue and issecretvalue(seconds)) and type(seconds) == "number"
+        and seconds > 0 and seconds < math.huge
+end
+
+local function ReadQuestTimers()
+    if not questLog.GetQuestTimers then return end
+    local ok, timers = pcall(questLog.GetQuestTimers)
+    if not ok or not IsTimerTable(timers) then return end
+    local timed = {}
+    for _, timer in ipairs(timers) do
+        if IsTimerTable(timer) then
+            local id, seconds = timer.questID, timer.questTimer
+            if not (issecretvalue and issecretvalue(id)) and type(id) == "number" and id > 0 then
+                -- A known timed quest stays expanded even when its duration is unavailable.
+                timed[id] = true
+                if IsTimerDuration(seconds) then
+                    timed[id] = GetTime() + seconds
+                end
+            end
         end
     end
-    return #objectives > 0 and count / #objectives or 0
+    -- QuestInfo reads the selected quest only. Never change selection to time other rows.
+    if next(timed) and questLog.GetSelectedQuest and GetQuestLogTimeLeft then
+        local selected, id = pcall(questLog.GetSelectedQuest)
+        if selected and not (issecretvalue and issecretvalue(id)) and type(id) == "number" and timed[id] then
+            local readable, left = pcall(GetQuestLogTimeLeft)
+            if readable and IsTimerDuration(left) then timed[id] = GetTime() + left end
+        end
+    end
+    return timed
 end
 
 local function BuildQuests(sort)
     local watched = {}
     local autoCollapse = QuestieControllerDetailsSettings.autoCollapseCompletedQuests ~= false
-    local timedQuests
-    if autoCollapse and questLog.GetQuestTimers then
-        timedQuests = {}
-        for _, timer in ipairs(questLog.GetQuestTimers() or {}) do
-            local id = timer.questID
-            if type(id) == "number" and not (issecretvalue and issecretvalue(id)) then timedQuests[id] = true end
-        end
-    end
-    for id, quest in pairs(addon.GetTrackerQuestSnapshot()) do
+    local timedQuests = ReadQuestTimers()
+    local showLevel = addon.QuestieDisplayOptions.trackerShowQuestLevel
+    local colorMode = addon.QuestieDisplayOptions.trackerColorObjectives or "white"
+    local _, _, labels = addon.GetTrackerQuestSnapshot(true)
+    -- Compare all watched quests from the same position for this sort.
+    local origin = sort == "byProximity" and addon.QuestData.GetPlayerWorldPosition()
+    for id, label in pairs(labels) do
         if field:IsWatched(id) then
-            local completion = quest:IsComplete()
-            local ready = completion ~= -1 and (completion == 1 or quest.isComplete or IsReadyForTurnIn(id))
+            local completion, quest = addon.UpdateQuestLogLabelState(label)
+            local ready = completion == 1
             if not ready then expandedCompletedQuests[id] = nil end
-            local timed = timedQuests and timedQuests[id] or (not timedQuests and quest.trackTimedQuest)
+            local timed = timedQuests and timedQuests[id] or (not timedQuests and label.trackTimedQuest)
             local autoCollapsible = autoCollapse and ready and not timed
             local entry = {
-                id = id, key = id, name = quest.name,
-                text = trackerData.GetColoredQuestName(quest, Questie.db.profile.trackerShowQuestLevel, true),
-                level = quest.level, groupName = QuestZone(quest),
+                id = id, key = id, name = label.name,
+                text = addon.GetQuestLogTitle(label, showLevel),
+                level = label.level, groupName = QuestZone(label),
                 isCollapsed = collapsed[id] == true or (autoCollapsible and not expandedCompletedQuests[id]) or false,
                 autoCollapsible = autoCollapsible, expandable = true,
                 state = completion == -1 and "locked" or ready and "ready" or "active",
                 weekly = weeklyQuests[id] ~= nil,
             }
             if completion ~= -1 then
+                if not entry.isCollapsed and type(timed) == "number" then entry.timerEnd = timed end
                 entry.itemID, entry.itemLink, entry.itemTexture, entry.itemCharges = questItems.GetQuestItem(id, ready)
             end
-            if sort == "byComplete" then entry.progress = ready and 1 or GetQuestProgress(quest) end
-            if sort == "byProximity" and distanceUtils.GetNearestSpawnForQuest then
-                local _, _, _, range = distanceUtils.GetNearestSpawnForQuest(quest)
-                entry.range = range or math.huge
+            if sort == "byComplete" then
+                entry.progress = ready and 1 or 0
+                if not ready then
+                    local objectives = addon.GetFieldQuestObjectives(id, quest, colorMode) or {}
+                    entry.progress = GetQuestProgress(objectives)
+                    if not entry.isCollapsed then entry.objectives = objectives end
+                end
+            end
+            if origin then
+                -- A denied objective field leaves only this distance unknown.
+                local target = addon.GetDisplayLocationSource(label, quest)
+                local ok, _, _, _, range = pcall(addon.QuestData.GetNearestQuestLocation, target, origin, completion)
+                entry.range = ok and range or math.huge
             end
             watched[#watched + 1] = entry
         end
@@ -839,14 +1232,14 @@ local function BuildQuests(sort)
         return firstQuest.id < secondQuest.id
     end
     table.sort(watched, CompareQuests)
-    return watched
+    return watched, labels, colorMode
 end
 
 local function AddTrackerBranch(list, key, title, depth, count, combatSection)
     local combatCollapsed = key == combatSection
     local entry = {
         key = key, text = title, depth = depth, count = count, heading = true,
-        expandable = true, isCollapsed = combatCollapsed or collapsed[key] == true, combatCollapsed = combatCollapsed,
+        expandable = true, isCollapsed = combatCollapsed or SectionStates()[key] == true, combatCollapsed = combatCollapsed,
     }
     list[#list + 1] = entry
     return entry
@@ -858,6 +1251,10 @@ end
 
 local function SetChainRow(entry, chain)
     entry.heading, entry.chain = false, chain
+    local saved = chain.saved
+    -- Older records only carried the journal's expansion choice.
+    if saved.trackerCollapsed == nil then saved.trackerCollapsed = saved.collapsed == true end
+    entry.isCollapsed = saved.trackerCollapsed == true
     local group = chain.group
     if not group then
         if not entry.isCollapsed then entry.body = chain.status end
@@ -865,7 +1262,7 @@ local function SetChainRow(entry, chain)
     end
     entry.stepCount = group.stepCount
     entry.stepProgress = ("%d/%d"):format(chain.completed, entry.stepCount)
-    entry.showCompleted = showCompleted[entry.key] == true
+    entry.showCompleted = saved.showCompleted == true
     entry.hasCompleted = chain.completed > 0
     if not entry.hasCompleted then
         for _, step in ipairs(group.prerequisites) do
@@ -893,10 +1290,11 @@ local function SetChainRow(entry, chain)
 end
 
 local function AddChains(list, combatSection)
+    local _, _, labels, _, complete = addon.GetTrackerQuestSnapshot(true)
     local states, changed = {}, trackedChains == nil
-    for id, quest in pairs(addon.GetTrackerQuestSnapshot()) do
-        local state = quest:IsComplete() or 0
-        if quest.isComplete or IsReadyForTurnIn(id) then state = 1 end
+    for id, label in pairs(labels) do
+        local state, verified = addon.GetAcceptedQuestState(id, label.source)
+        if not verified then complete = false end
         states[id] = state
         if not changed and cachedQuestStates[id] ~= state then changed = true end
     end
@@ -905,8 +1303,11 @@ local function AddChains(list, combatSection)
             if states[id] == nil then changed = true break end
         end
     end
-    if changed then
-        cachedQuestStates = states
+    -- Recheck on recovery even when the displayed state did not change.
+    -- Repeated renders of the same incomplete snapshot can share one build.
+    local verified = complete ~= false
+    if changed or verified ~= cachedStatesComplete then
+        cachedQuestStates, cachedStatesComplete = states, verified
         trackedChains, trackedAttunements = {}, {}
         for _, chain in ipairs(addon.GetTrackedChains()) do
             local target = addon.IsAttunementChain(chain) and trackedAttunements or trackedChains
@@ -921,7 +1322,6 @@ local function AddChains(list, combatSection)
         if section.isCollapsed then return end
         for _, chain in ipairs(items) do
             local key = "field:chain:" .. chain.key
-            if collapsed[key] == nil then collapsed[key] = chain.saved and chain.saved.collapsed == true or false end
             local entry = AddTrackerBranch(list, key, chain.label, 1)
             SetChainRow(entry, chain)
         end
@@ -931,7 +1331,7 @@ local function AddChains(list, combatSection)
 end
 
 local function AddWatchedQuestRows(list, sort, combatSection)
-    local watched = BuildQuests(sort)
+    local watched, labels, colorMode = BuildQuests(sort)
     if #watched == 0 then return end
     local section = AddTrackerBranch(list, "field:quests", "Quests", 0, #watched, combatSection)
     section.sortable, section.destination = true, "dungeon"
@@ -945,7 +1345,9 @@ local function AddWatchedQuestRows(list, sort, combatSection)
         end
         if not group or not group.isCollapsed then
             entry.depth = group and 2 or 1
-            if not entry.isCollapsed then entry.objectives = addon.GetFieldQuestObjectives(entry.id) end
+            if not entry.isCollapsed and not entry.objectives then
+                entry.objectives = addon.GetFieldQuestObjectives(entry.id, labels[entry.id].source, colorMode)
+            end
             list[#list + 1] = entry
         end
     end
@@ -953,7 +1355,7 @@ end
 
 local function AddDungeonRunRows(list, combatSection, portraitColumns)
     local key = "field:run"
-    local run = addon.GetFieldDungeonRun and addon.GetFieldDungeonRun(not (collapsed[key] or key == combatSection))
+    local run = addon.GetFieldDungeonRun and addon.GetFieldDungeonRun(not (SectionStates()[key] == true or key == combatSection))
     if not run then return end
     local section = AddTrackerBranch(list, key, "Dungeon Run", 0, run.count, combatSection)
     section.destination = "dungeon"
@@ -994,7 +1396,13 @@ end
 function field:Toggle(entry)
     if not (entry and entry.expandable) or entry.combatCollapsed or (entry.id and InCombatLockdown()) then return end
     if entry.autoCollapsible then expandedCompletedQuests[entry.id] = entry.isCollapsed or nil end
-    collapsed[entry.key] = not entry.isCollapsed
+    if entry.chain then
+        entry.chain.saved.trackerCollapsed = not entry.isCollapsed
+    elseif entry.heading then
+        SectionStates()[entry.key] = not entry.isCollapsed or nil
+    else
+        collapsed[entry.key] = not entry.isCollapsed
+    end
     self:Refresh()
     if self.OnExpansionChanged then self.OnExpansionChanged(entry.key) end
 end
@@ -1010,17 +1418,17 @@ end
 
 function field:ToggleCompleted(entry)
     if not (entry and entry.hasCompleted) then return end
-    showCompleted[entry.key] = not entry.showCompleted or nil
-    if showCompleted[entry.key] then collapsed[entry.key] = false end
+    local saved = entry.chain.saved
+    saved.showCompleted = not entry.showCompleted or nil
+    if saved.showCompleted then saved.trackerCollapsed = false end
     self:Refresh()
     if self.OnExpansionChanged then self.OnExpansionChanged(entry.key) end
 end
 
 function field:RevealChain(chain)
     local section = addon.IsAttunementChain(chain) and "field:attunements" or "field:chains"
-    collapsed["field:all"] = false
-    collapsed[section] = false
-    collapsed["field:chain:" .. chain.key] = false
+    local sections = SectionStates()
+    sections["field:all"], sections[section] = nil, nil
     self:Refresh()
 end
 
@@ -1117,7 +1525,7 @@ local function DrawChainStep(line, step, number, status, objectives, width, font
     line.number:SetWidth(numberWidth)
     line.number:SetText(number and (number .. ".") or "")
     local lineHeight = math.max(iconSize, size, math.ceil(line.number:GetStringHeight()))
-    line.icon:SetPoint("CENTER", line, "TOPLEFT", 8, -lineHeight / 2)
+    line.icon:SetPoint("CENTER", line, "TOPLEFT", 8, -lineHeight / 2 + 3)
     line.number:SetTextColor(unpack(colors.muted))
     line.name:SetPoint("TOPLEFT", line, "TOPLEFT", nameLeft, 0)
     local titleColor = step.state == "completed" and colors.completed or colors.questTitle
@@ -1203,6 +1611,92 @@ local function DrawChainSteps(row, entry, width, headingHeight, font, size, flag
     return index > 0 and height + 2 or headingHeight
 end
 
+-- The countdown is presentation only. It never participates in objective
+-- counts, progress sorting, party progress or quest completion.
+local timerRows, timerAlarm, timerBoundary = {}
+
+local function SetQuestTimerText(row, now)
+    -- Match QuestInfo's SecondsToTime rounding while keeping the compact clock.
+    local seconds = math.max(0, math.floor(row.entry.timerEnd - now))
+    if seconds ~= row.timerSeconds then
+        row.timerSeconds = seconds
+        local clock = ("%02d:%02d"):format(math.floor(seconds / 60), seconds % 60)
+        row.questTimer:SetText(row.timerPrefix .. clock)
+        row.questTimer:SetTextColor(unpack(seconds <= 30 and colors.warning or colors.active))
+    end
+    if seconds > 0 then return row.entry.timerEnd - seconds end
+end
+
+local iconColumnWidth = 18
+local function DrawQuestTimer(row, inset, width, height, font, size, flags, itemReserve, itemBottom)
+    if not row.entry.timerEnd then
+        if row.questTimer then
+            row.questTimer:Hide()
+            row.questTimerIcon:Hide()
+        end
+        return height
+    end
+    if not row.questTimer then
+        local icon = row:CreateTexture(nil, "ARTWORK")
+        icon:SetSize(14, 14)
+        addon.SnapJournalTexture(icon)
+        addon.SetJournalIconTexture(icon, addon.GetJournalIcon("watch"))
+        row.questTimerIcon = icon
+        row.questTimer = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        row.questTimer:SetJustifyH("LEFT")
+        row.questTimer:SetWordWrap(false)
+    end
+    local lineHeight = math.max(size, 12)
+    row.questTimerIcon:SetPoint("CENTER", row, "TOPLEFT", inset + iconColumnWidth / 2, -height - lineHeight / 2)
+    row.questTimerIcon:Show()
+    local label = row.questTimer
+    label:SetFont(font, size, flags)
+    label:SetPoint("TOPLEFT", row, "TOPLEFT", inset + iconColumnWidth, -height)
+    local available = math.max(1, width - iconColumnWidth - (height < itemBottom and itemReserve or 0))
+    label:SetWidth(available)
+    -- Reserve the digits first, even at maximum font size beside a quest item.
+    label:SetText("Time left: 88:88")
+    row.timerPrefix = label:GetUnboundedStringWidth() <= available and "Time left: " or ""
+    row.timerSeconds = nil
+    SetQuestTimerText(row, GetTime())
+    label:Show()
+    timerRows[row] = true
+    return height + math.max(lineHeight, math.ceil(label:GetStringHeight())) + 2
+end
+
+local function NextQuestTimerBoundary(now)
+    if not next(timerRows) or not frame:IsVisible() then return end
+    local earliest
+    local top, bottom = scroll:GetTop(), scroll:GetBottom()
+    for row in pairs(timerRows) do
+        local y, base = row.questTimer:GetTop(), row.questTimer:GetBottom()
+        if not (top and bottom and y and base) or (y > bottom and base < top) then
+            local boundary = SetQuestTimerText(row, now)
+            if boundary and (not earliest or boundary < earliest) then earliest = boundary end
+        end
+    end
+    return earliest
+end
+
+local function SyncQuestTimers()
+    local now = GetTime()
+    local boundary = NextQuestTimerBoundary(now)
+    if timerBoundary == boundary then return end
+    if timerAlarm then timerAlarm:Cancel() end
+    timerAlarm, timerBoundary = nil, boundary
+    if boundary then
+        -- Wake just after the next displayed second changes, even after a late frame.
+        timerAlarm = C_Timer.NewTimer(boundary - now + 0.001, function()
+            timerAlarm, timerBoundary = nil, nil
+            SyncQuestTimers()
+        end)
+    end
+end
+
+frame:HookScript("OnHide", SyncQuestTimers)
+frame:HookScript("OnShow", SyncQuestTimers)
+scroll:HookScript("OnVerticalScroll", SyncQuestTimers)
+
 local function DrawQuestObjectives(row, objectives, inset, width, height, font, size, flags, itemReserve, itemBottom)
     local lines = row.objectiveLines
     if not lines then
@@ -1210,7 +1704,6 @@ local function DrawQuestObjectives(row, objectives, inset, width, height, font, 
         lines = {}
         row.objectiveLines = lines
     end
-    local iconColumnWidth = 18
     for i, objective in ipairs(objectives or {}) do
         local line = lines[i]
         if not line then
@@ -1283,7 +1776,7 @@ local function DrawRow(row, entry, width, size, bodySize, focusId)
             row.statusIcon = icon
         end
         addon.SetJournalIconTexture(row.statusIcon, addon.GetJournalIcon(entry.weekly and "weekly" or entry.state))
-        row.statusIcon:SetPoint("CENTER", row, "TOPLEFT", inset + 8, -titleTop - math.max(16, size) / 2)
+        row.statusIcon:SetPoint("CENTER", row, "TOPLEFT", inset + 8, -titleTop - math.max(16, size) / 2 + 3)
         row.statusIcon:Show()
         inset = inset + 20
     elseif row.statusIcon then
@@ -1329,6 +1822,7 @@ local function DrawRow(row, entry, width, size, bodySize, focusId)
             height = height + math.ceil(row.body:GetStringHeight()) + (isBanner and 5 or 2)
         end
     end
+    height = DrawQuestTimer(row, inset, textWidth, height, font, bodySize, flags, itemReserve, itemBottom)
     height = DrawQuestObjectives(row, entry.objectives, inset, textWidth, height, font, bodySize, flags,
         itemReserve, itemBottom)
     height = DrawChainSteps(row, entry, width, height, font, bodySize, flags)
@@ -1546,6 +2040,7 @@ local function SameVisibleEntries(previous)
     if #previous ~= #entries then return false end
     for i, entry in ipairs(entries) do
         if entry.key ~= "field:run:stats" and entry.body ~= previous[i].body then return false end
+        if (entry.timerEnd ~= nil) ~= (previous[i].timerEnd ~= nil) then return false end
         if not SameObjectives(entry.objectives, previous[i].objectives) then return false end
         if not SameStepObjectives(entry.stepObjectives, previous[i].stepObjectives) then return false end
         for _, key in ipairs(visibleFields) do
@@ -1591,12 +2086,14 @@ function field:Refresh()
             if entry.key == "field:run:stats" then field:UpdateRunStats(entry.body) end
         end
         AnchorFrame()
+        SyncQuestTimers()
         return
     end
     lastRender = {width = width, maxHeight = maxHeight, scale = scale,
         headerSize = headerSize, categorySize = categorySize, questNameSize = questNameSize, objectiveSize = objectiveSize,
         focusId = focusId, backgroundOpacity = backgroundOpacity, borderOpacity = borderOpacity, combat = combat}
     wipe(rowsByKey)
+    wipe(timerRows)
     questItems:ResetIcons()
     runText = nil
     frame:SetBackdropColor(0.065, 0.047, 0.03, backgroundOpacity)
@@ -1638,6 +2135,7 @@ function field:Refresh()
     frame:SetHeight(headerHeight + visibleHeight + 10)
     AnchorFrame()
     frame:Show()
+    SyncQuestTimers()
     UpdateBossPortraits()
     questItems:SyncButtons()
 end
@@ -1667,18 +2165,23 @@ local function RecheckAcceptedQuests()
     if field:IsAvailable() and addon.IsQuestieReady() then
         -- QUEST_ACCEPTED can arrive before the client exposes the new quest log row.
         questSnapshot = nil
-        snapshot = addon.GetTrackerQuestSnapshot()
+        local _, _, labels = addon.GetTrackerQuestSnapshot(true)
+        snapshot = labels
     end
-    local questAppeared
-    for id, attempts in pairs(pendingAcceptedQuests) do
-        if snapshot and snapshot[id] then
-            pendingAcceptedQuests[id] = nil
-            questAppeared = true
-        else
-            pendingAcceptedQuests[id] = attempts > 1 and attempts - 1 or nil
+    local changed
+    for id, pending in pairs(pendingAcceptedQuests) do
+        local label, previous = snapshot and snapshot[id], pending.label
+        -- Show native rows promptly, but keep the bounded retry alive for
+        -- Questie's late record, which enables actions such as focus.
+        if label and (not previous or label.source or label.name ~= previous.name
+            or label.level ~= previous.level or label.zoneName ~= previous.zoneName) then
+            changed = true
+            pending.label = label
         end
+        pending.remaining = pending.remaining - 1
+        if (label and label.source) or pending.remaining == 0 then pendingAcceptedQuests[id] = nil end
     end
-    if questAppeared then
+    if changed then
         if addon.QueueDungeonTracking then addon.QueueDungeonTracking() end
         field:QueueRefresh()
     end
@@ -1699,26 +2202,52 @@ local questDataEvents = {
     QUEST_TURNED_IN = true,
     PLAYER_LEVEL_UP = true,
 }
-for _, event in ipairs({"ADDON_LOADED", "PLAYER_ENTERING_WORLD", "GROUP_ROSTER_UPDATE", "GROUP_LEFT", "QUEST_ACCEPTED", "QUEST_LOG_UPDATE",
+for _, event in ipairs({"ADDON_LOADED", "PLAYER_ENTERING_WORLD", "PLAYER_LEAVING_WORLD", "LOADING_SCREEN_ENABLED",
+    "GROUP_ROSTER_UPDATE", "GROUP_LEFT", "QUEST_ACCEPTED", "QUEST_LOG_UPDATE",
     "QUEST_WATCH_UPDATE", "QUEST_WATCH_LIST_CHANGED", "QUEST_REMOVED", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP", "UPDATE_FACTION",
     "BAG_UPDATE_DELAYED", "ZONE_CHANGED_NEW_AREA", "SUPER_TRACKING_CHANGED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "PLAYER_REGEN_DISABLED",
     "PLAYER_REGEN_ENABLED", "EDIT_MODE_LAYOUTS_UPDATED"}) do
     pcall(events.RegisterEvent, events, event)
 end
 events:SetScript("OnEvent", function(_, event, name)
+    if event == "PLAYER_LEAVING_WORLD" or event == "LOADING_SCREEN_ENABLED" then
+        addon.ProtectQuestTurnIns()
+        return
+    end
     if event == "GROUP_ROSTER_UPDATE" or event == "GROUP_LEFT" then
         UpdatePartyRoster()
         return
     end
-    if event == "PLAYER_ENTERING_WORLD" then UpdatePartyRoster() end
+    if event == "PLAYER_ENTERING_WORLD" then
+        addon.QuestData.ResetAreaNames()
+        UpdatePartyRoster()
+    end
     if event == "ADDON_LOADED" then
         if name == addonName or name == "Blizzard_ObjectiveTracker" then SuppressOtherTrackers() end
         return
     end
     if questDataEvents[event] then questSnapshot = nil end
+    -- Recheck bag-dependent map totals without refreshing the quest log.
+    if event == "BAG_UPDATE_DELAYED" then
+        snapshotRevision = snapshotRevision + 1
+        if addon.ResetObjectiveLocationCache then addon.ResetObjectiveLocationCache(true) end
+    end
+    if event == "QUEST_ACCEPTED" or event == "QUEST_REMOVED" or event == "QUEST_TURNED_IN" then
+        addon.ResetQuestTurnIn(name)
+        -- A repeat acceptance must not inherit the previous objective rows
+        -- while the next snapshot is pending. Only change our own copy.
+        if type(name) == "number" and not (issecretvalue and issecretvalue(name)) then
+            if questSources then questSources[name] = nil end
+            if nativeFallback then nativeFallback[name] = nil end
+        end
+    elseif event == "PLAYER_ENTERING_WORLD" or event == "QUEST_LOG_UPDATE" then
+        addon.RecoverQuestTurnIns()
+    end
     if type(name) == "number" and not (issecretvalue and issecretvalue(name)) and name > 0 then
-        if event == "QUEST_ACCEPTED" and field:IsAvailable() then
-            pendingAcceptedQuests[name] = acceptanceCheckAttempts
+        if event == "PLAYER_LEVEL_UP" then
+            addon.lastLevelUp = name
+        elseif event == "QUEST_ACCEPTED" and field:IsAvailable() then
+            pendingAcceptedQuests[name] = {remaining = acceptanceCheckAttempts}
             if not acceptanceCheckQueued then
                 acceptanceCheckQueued = true
                 C_Timer.After(acceptanceCheckInterval, RecheckAcceptedQuests)
@@ -1746,16 +2275,16 @@ if EventRegistry then
     EventRegistry:RegisterCallback("EditMode.Exit", field.QueueRefresh, field)
 end
 if Questie.API and Questie.API.RegisterOnReady then
-    Questie.API.RegisterOnReady(function() field:QueueRefresh() end)
+    Questie.API.RegisterOnReady(function()
+        -- Questie creates its optional tracker before announcing readiness.
+        -- The hidden parent keeps subsequent Show calls off screen.
+        SuppressOtherTrackers()
+        field:QueueRefresh()
+    end)
 end
 if Questie.API and Questie.API.RegisterForQuestUpdates then
     Questie.API.RegisterForQuestUpdates(function()
         questSnapshot = nil
         field:QueueRefresh()
     end)
-end
-
--- Questie can create its tracker after entering the world.
-if type(questieTracker.Update) == "function" then
-    hooksecurefunc(questieTracker, "Update", SuppressOtherTrackers)
 end

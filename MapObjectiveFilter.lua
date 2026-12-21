@@ -1,15 +1,13 @@
 local addonName, addon = ...
 local map = WorldMapFrame
-local hbdPins = QuestieLoader and QuestieLoader:ImportModule("HBDPins")
-local questiePinTemplate = hbdPins and hbdPins.worldmapPinTemplate
-if not (ConsolePort and map and questiePinTemplate) then
+if not (ConsolePort and map) then
     return
 end
 
 local objectiveTypes = {monster = true, object = true, event = true, item = true}
 local ignoredPins = {}
 local skipObjectives = false
-local refreshPending
+local refreshPending, questiePinTemplate
 
 local function IsQuestObjectiveIcon(icon)
     return icon and icon.miniMapIcon == false and icon.data and objectiveTypes[icon.data.Type]
@@ -40,7 +38,7 @@ local function ApplyPinFilter(pin)
     end
 end
 
-hooksecurefunc(map, "AcquirePin", function(_, pinTemplate, icon)
+local function OnAcquirePin(_, pinTemplate, icon)
     if pinTemplate == questiePinTemplate and skipObjectives and icon then
         if InCombatLockdown() then
             refreshPending = true
@@ -52,9 +50,9 @@ hooksecurefunc(map, "AcquirePin", function(_, pinTemplate, icon)
             ApplyPinFilter(pin)
         end
     end
-end)
+end
 
-function addon.ApplyObjectiveFilter()
+local function ApplyObjectiveFilter()
     if InCombatLockdown() then
         refreshPending = true
         return
@@ -77,17 +75,13 @@ function addon.ApplyObjectiveFilter()
     end
 end
 
-local loader = addon.CreateFrame("Frame", "MapObjectiveFilterEvents")
-loader:RegisterEvent("ADDON_LOADED")
-loader:RegisterEvent("PLAYER_REGEN_DISABLED")
-loader:RegisterEvent("PLAYER_REGEN_ENABLED")
-loader:SetScript("OnEvent", function(self, event, name)
+local function OnEvent(self, event, name)
     if event == "PLAYER_REGEN_DISABLED" then
         refreshPending = refreshPending or skipObjectives
         return
     end
     if event == "PLAYER_REGEN_ENABLED" then
-        if refreshPending then addon.ApplyObjectiveFilter() end
+        if refreshPending then ApplyObjectiveFilter() end
         return
     end
     if name ~= addonName then
@@ -95,5 +89,18 @@ loader:SetScript("OnEvent", function(self, event, name)
     end
 
     self:UnregisterEvent("ADDON_LOADED")
-    addon.ApplyObjectiveFilter()
-end)
+    ApplyObjectiveFilter()
+end
+
+-- WorldMapQuestControls identifies the wrapper template before ADDON_LOADED.
+function addon.InitializeObjectiveFilter(template)
+    if questiePinTemplate or not (map.AcquirePin and map.EnumeratePinsByTemplate) then return end
+    questiePinTemplate = template
+    addon.ApplyObjectiveFilter = ApplyObjectiveFilter
+    hooksecurefunc(map, "AcquirePin", OnAcquirePin)
+    local loader = addon.CreateFrame("Frame", "MapObjectiveFilterEvents")
+    loader:RegisterEvent("ADDON_LOADED")
+    loader:RegisterEvent("PLAYER_REGEN_DISABLED")
+    loader:RegisterEvent("PLAYER_REGEN_ENABLED")
+    loader:SetScript("OnEvent", OnEvent)
+end

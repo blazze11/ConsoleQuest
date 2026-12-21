@@ -103,8 +103,6 @@ local function RegisterSettings()
 
     layout:AddInitializer(CreateSettingsListSectionHeaderInitializer("Dependencies"))
     AddDependencies(layout, {C_AddOns.GetAddOnDependencies(addonName)}, "required")
-    -- Questie loads QuestieDB as an optional dependency, then requires it during startup.
-    AddDependencies(layout, {"QuestieDB"}, "required by Questie")
     AddDependencies(layout, {C_AddOns.GetAddOnOptionalDependencies(addonName)}, "optional")
 
     Settings.RegisterAddOnCategory(category)

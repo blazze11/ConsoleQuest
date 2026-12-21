@@ -1,6 +1,6 @@
 local _, addon = ...
 local weeklies = addon.foreverDungeonWeeklies
-local questDB = QuestieLoader:ImportModule("QuestieDB")
+local questData = addon.QuestData
 
 local function CurrentWeekly()
     for id in pairs(weeklies) do
@@ -20,7 +20,7 @@ function addon.GetDungeonWeeklyQuests(dungeonId)
     local objective = weekly and weekly.objectives[dungeonId]
     if not objective then return {} end
     return {{
-        id = id, text = questDB.QueryQuestSingle(id, "name") or weekly.name, status = "Weekly", objective = objective,
+        id = id, text = questData.Quest(id, "name") or weekly.name, status = "Weekly", objective = objective,
     }}
 end
 

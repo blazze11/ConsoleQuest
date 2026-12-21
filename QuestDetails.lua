@@ -1,15 +1,8 @@
 local addonName, addon = ...
 
 local colors, colorCodes = addon.JournalColors, addon.JournalColorCodes
-local questDB = QuestieLoader:ImportModule("QuestieDB")
-local questLib = QuestieLoader:ImportModule("QuestieLib")
-local corrections = QuestieLoader:ImportModule("QuestieCorrections")
-local trackerData = QuestieLoader:ImportModule("TrackerData")
+local questData = addon.QuestData
 local weeklyQuests = addon.foreverDungeonWeeklies or {}
-local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
-local xpData = QuestieLoader:ImportModule("QuestXP")
-local questReputation = QuestieLoader:ImportModule("QuestieReputation")
-local compat = QuestieLoader:ImportModule("QuestieCompat")
 local questLog = C_QuestLog or {}
 local rewardDataAvailable = HaveQuestRewardData or HaveQuestData or questLog.HaveQuestData
 local coinText = GetCoinTextureString or (C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString)
@@ -62,38 +55,44 @@ function addon.GetBossLootItem(id)
 end
 
 function addon.GetFollowUps(questId)
-    local query = questDB.QueryQuestSingle
-    if not (query and questLib.GetColoredQuestName and query(questId, "name")) then
+    local query = questData.Quest
+    if not query(questId, "name") then
         return {}
     end
 
     local list, seen = {}, {[questId] = true}
     local id = query(questId, "nextQuestInChain")
     while type(id) == "number" and id > 0 and not seen[id] do
-        if (corrections.hiddenQuests and corrections.hiddenQuests[id]) or not query(id, "name") then
+        if addon.IsQuestSuggestionHidden(id) or not query(id, "name") then
             break
         end
         seen[id] = true
-        list[#list + 1] = {id = id, text = questLib:GetColoredQuestName(id, true, false)}
+        list[#list + 1] = {id = id, text = addon.GetDatabaseQuestTitle(id, true)}
         id = query(id, "nextQuestInChain")
     end
     return list
 end
 
 local function ZoneName(id, quest)
-    if quest and quest.zoneName then
-        return quest.zoneName
+    local header = ReadAPIResult(addon.GetCachedTrackerZone, id) or addon.GetTrackerDisplayField(quest, "zoneName")
+    if not (issecretvalue and issecretvalue(header)) and type(header) == "string" and header ~= "" then
+        return header
     end
-    local zone = (quest and quest.zoneOrSort) or ReadAPIResult(questDB.QueryQuestSingle, id, "zoneOrSort")
+    local zone = addon.GetTrackerDisplayField(quest, "zoneOrSort")
+    if (issecretvalue and issecretvalue(zone)) or type(zone) ~= "number" then
+        zone = ReadAPIResult(questData.Quest, id, "zoneOrSort")
+    end
     local areaName = addon.GetQuestAreaName(zone)
     if areaName then return areaName end
-    local mapId = ReadAPIResult(compat.GetQuestUiMapID, id)
-    local map = mapId and C_Map and C_Map.GetMapInfo(mapId)
-    if map then
-        return map.name
+    local mapId = ReadAPIResult(questData.GetQuestUiMapID, id)
+    local map = mapId and ReadAPIResult(C_Map and C_Map.GetMapInfo, mapId)
+    if type(map) == "table" and not (issecrettable and issecrettable(map)) then
+        local name = map.name
+        if not (issecretvalue and issecretvalue(name)) and type(name) == "string" and name ~= "" then return name end
     end
-    if type(zone) == "number" and zone < 0 and trackerUtils.GetCategoryNameByID then
-        return trackerUtils:GetCategoryNameByID(zone)
+    if type(zone) == "number" and zone < 0 then
+        local category = addon.foreverQuestCategories and addon.foreverQuestCategories[zone]
+        if category then return ReadAPIResult(addon.TranslateQuestLabel, category) or category end
     end
 end
 
@@ -101,56 +100,205 @@ local function PlainObjectiveText(text)
     return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("%s+", " "):match("^ *(.-) *$"))
 end
 
-local function HasObjectiveText(text, objectiveType)
-    if (issecretvalue and issecretvalue(text)) or type(text) ~= "string" then return false end
-    local plain = PlainObjectiveText(text):gsub("…", "")
-    if not plain:find("[^%s%d/.:]") or plain:lower():match("^%d+%s*/%s*%d+%s+slain[%s.]*$") then return false end
-    return not objectiveType or ReadAPIResult(questLib.IsObjectiveDataLoaded, {text = text, type = objectiveType}) ~= false
+-- Capture the name in the client's own counter format, in either order.
+-- Some locales use numbered placeholders or omit spaces between fields.
+local function ObjectiveNamePattern(template)
+    if type(template) ~= "string" then return end
+    local pattern = template:gsub("%%%d+%$", "%%")
+    if not pattern:find("%s", 1, true) or pattern:gsub("%%[sd]", ""):find("%", 1, true) then return end
+    pattern = pattern:gsub("([%.%+%-%*%?%(%)%[%]%^%$])", "%%%1")
+    pattern = pattern:gsub("%%d", "%%d+"):gsub("%%s%%d", "(.-)%%d")
+    return (pattern:gsub("%%s", "(.+)"))
 end
 
-local function NativeObjectiveLines(id, formatLine)
+local objectiveNames = {
+    monster = ObjectiveNamePattern(QUEST_MONSTERS_KILLED),
+    item = ObjectiveNamePattern(QUEST_ITEMS_NEEDED),
+    object = ObjectiveNamePattern(QUEST_OBJECTS_FOUND),
+}
+
+local function ObjectiveInstruction(text)
+    local prefix, suffix = (OPTIONAL_QUEST_OBJECTIVE_DESCRIPTION or ""):match("^(.-)%%s(.*)$")
+    if prefix and #text >= #prefix + #suffix and text:sub(1, #prefix) == prefix
+        and text:sub(#text - #suffix + 1) == suffix then
+        return text:sub(#prefix + 1, #text - #suffix)
+    end
+    return text
+end
+
+local function ObjectiveReady(text, kind)
+    if (issecretvalue and issecretvalue(text)) or type(text) ~= "string" then return false end
+    if text == "" then return true end -- Permanent blank slots are skipped by the map loader.
+    if (issecretvalue and issecretvalue(kind)) or type(kind) ~= "string" then return false end
+    text = ObjectiveInstruction(text)
+    -- Log instructions may legitimately include leading or trailing spaces.
+    if kind ~= "log" and (text:byte(1) == 32 or text:byte(-1) == 32) then return false end
+    if text:find("   ", 1, true) then return false end
+    local pattern = objectiveNames[kind]
+    if pattern then
+        local name = text:match(pattern) or (kind == "monster" and text:match("^(.*)："))
+            or text:match("^(.*):%s") or text:match("%s：(.*)$") or text:match("^(.*)：%s")
+        if name then text = name end
+    end
+    return text:find("%S") ~= nil
+end
+
+local function HasObjectiveText(text, objectiveType)
+    if (issecretvalue and issecretvalue(text)) or type(text) ~= "string" then return false end
+    local plain = PlainObjectiveText(ObjectiveInstruction(text)):gsub("…", "")
+    if not plain:find("[^%s%d/.:]") or plain:lower():match("^%d+%s*/%s*%d+%s+slain[%s.]*$") then return false end
+    return not objectiveType or ObjectiveReady(text, objectiveType)
+end
+
+local function IsObjectiveTable(value)
+    return not (issecretvalue and issecretvalue(value)) and type(value) == "table"
+        and not (issecrettable and issecrettable(value))
+end
+
+-- Live membership decides whether to show player progress. The tracker's
+-- existing display rows are optional when native text is incomplete.
+local function DisplayQuest(id)
+    local accepted = addon.IsQuestInLog(id, true)
+    if not accepted then return nil, accepted end
+    local quest = ReadAPIResult(addon.GetCachedTrackerQuest, id)
+    if addon.GetTrackerDisplayField(quest, "Id") == id then return quest, true end
+    return nil, true
+end
+
+function addon.ReadLoadedObjectives(id, forTurnIn)
+    local ready = ReadAPIResult(HaveQuestData or questLog.HaveQuestData, id)
+    -- Reading the rows also primes Blizzard's cache for unaccepted quests.
+    local rows = ReadAPIResult(questLog.GetQuestObjectives, id)
+    if ready ~= true or not IsObjectiveTable(rows) then return end
+    local loaded, count, last = {}, 0, 0
+    for index, row in pairs(rows) do
+        if (issecretvalue and issecretvalue(index)) or type(index) ~= "number" or index < 1 or index % 1 ~= 0
+            or not IsObjectiveTable(row) or (issecretvalue and issecretvalue(row.text)) then return end
+        count = count + 1
+        if index > last then last = index end
+        if row.text ~= "" then
+            -- The preview needs a visible name. Completion only needs a loaded row.
+            if (issecretvalue and issecretvalue(row.type)) or not row.type then return end
+            if forTurnIn then
+                if not ObjectiveReady(row.text, row.type) then return end
+            elseif not HasObjectiveText(row.text, row.type) then return end
+            loaded[index] = row
+        end
+    end
+    -- Preserve explicit blank slots. A missing slot is not proof of a blank.
+    return loaded, count > 0, count == last and count or nil
+end
+
+function addon.ReadLocationObjectives(id)
+    if not addon.IsQuestInLog(id) then return end
+    -- A sequenced quest can reuse one native slot for different targets.
+    if IsQuestSequenced and ReadAPIResult(IsQuestSequenced, id) ~= false then return end
+    local rows, _, slots = addon.ReadLoadedObjectives(id)
+    if not rows then return nil, nil, true end
+    -- Some quests have only unlisted targets and no ordinary slots.
+    if slots then return rows, slots end
+end
+
+function addon.GetLoadedMapObjectives(id)
+    return (addon.ReadLoadedObjectives(id))
+end
+
+local function BlizzardQuestText(id)
+    local index = ReadAPIResult(questLog.GetLogIndexForQuestID, id)
+    local description, objectives
+    if type(index) == "number" and index > 0 then
+        -- Log indices can shift on acceptance, abandonment and category changes.
+        local row = ReadAPIResult(questLog.GetInfo, index)
+        if not IsObjectiveTable(row) or (issecretvalue and (issecretvalue(row.questID) or issecretvalue(row.isHeader)))
+            or row.isHeader or row.questID ~= id then return end
+        -- Either field can be restricted independently.
+        if not GetQuestLogQuestText then return end
+        local ok
+        ok, description, objectives = pcall(GetQuestLogQuestText, index)
+        if not ok then return end
+        if issecretvalue and issecretvalue(description) then description = nil end
+    elseif type(GetQuestID) == "function" and QuestFrame and QuestFrame:IsShown() and ReadAPIResult(GetQuestID) == id then
+        description, objectives = ReadAPIResult(GetQuestText), ReadAPIResult(GetObjectiveText)
+    end
+    if issecretvalue and issecretvalue(objectives) then objectives = nil end
+    description = type(description) == "string" and description:find("%S") and description or nil
+    objectives = type(objectives) == "string" and objectives:find("%S") and objectives or nil
+    return description, objectives
+end
+
+local function NativeObjectiveLines(id, quest, formatLine, colorMode)
     local native = ReadAPIResult(questLog.GetQuestObjectives, id)
-    if type(native) ~= "table" or (issecrettable and issecrettable(native)) then return {} end
+    if not IsObjectiveTable(native) then return {} end
     local lines, allReadable = {}, true
     for _, objective in ipairs(native) do
-        local kind, finished = objective.type, objective.finished
-        if issecretvalue and issecretvalue(kind) then kind = nil end
-        if issecretvalue and issecretvalue(finished) then finished = nil end
-        if HasObjectiveText(objective.text, kind) then
-            lines[#lines + 1] = formatLine(objective.text, finished, nil, objective, kind)
-        else
+        if not IsObjectiveTable(objective) then
             allReadable = false
+        elseif (issecretvalue and issecretvalue(objective.text)) or objective.text ~= "" then
+            -- The client leaves empty event slots in otherwise complete lists.
+            local kind, finished = objective.type, objective.finished
+            if issecretvalue and issecretvalue(kind) then kind, allReadable = nil, false end
+            if (issecretvalue and issecretvalue(finished)) or type(finished) ~= "boolean" then finished = nil end
+            -- Only a native confirmation can finish an event ahead of its own flag.
+            if kind == "event" and finished == false then
+                local _, confirmed = addon.GetQuestLogState(id, quest, true)
+                if confirmed then finished = true end
+            end
+            if issecretvalue and (issecretvalue(objective.numRequired) or issecretvalue(objective.numFulfilled)) then
+                allReadable = false
+            elseif not finished and (type(objective.numRequired) == "number") ~= (type(objective.numFulfilled) == "number") then
+                allReadable = false
+            end
+            if HasObjectiveText(objective.text, kind) then
+                lines[#lines + 1] = formatLine(objective.text, finished, nil, objective, kind, colorMode)
+            else
+                allReadable = false
+            end
+            if type(kind) ~= "string" or type(finished) ~= "boolean" then allReadable = false end
         end
-        if type(finished) ~= "boolean" then allReadable = false end
     end
     return lines, native, allReadable
 end
 
-local function ObjectiveLines(id, quest, formatLine, preferNative)
-    local list = {}
-    local rows = quest and quest.Objectives
-    local nativeLines, native, allReadable
-    if preferNative then
-        nativeLines, native, allReadable = NativeObjectiveLines(id, formatLine)
-        if allReadable and #nativeLines > 0 and #nativeLines >= #(rows or {}) then
-            return nativeLines, native, "text"
-        end
-    end
-    for _, objective in ipairs(rows or {}) do
-        if HasObjectiveText(objective.Description, objective.Type) then
-            local color = objective.Completed and colorCodes.completed or "|cfff2e8d5"
-            list[#list + 1] = formatLine(color .. objective.Description .. "|r", objective.Completed, objective)
-        end
-    end
-    if #list > 0 then return list, rows, "Description" end
+-- Only replace an existing row if it is the synthetic delivery counter.
+-- Keep ordinary objectives intact during a temporary gap in the live log.
+local function IsDeliveryCounter(row)
+    if not IsObjectiveTable(row) or (issecretvalue and (issecretvalue(row.NativeIndex)
+        or issecretvalue(row.Type) or issecretvalue(row.Id) or issecretvalue(row.Completed)
+        or issecretvalue(row.Collected) or issecretvalue(row.Needed))) then return false end
+    return not row.NativeIndex and row.Type == "item" and row.Id and row.Completed == false
+        and row.Collected == 0 and row.Needed == 1
+end
 
-    if not preferNative then nativeLines, native = NativeObjectiveLines(id, formatLine) end
-    if #nativeLines > 0 then return nativeLines, native, "text" end
+local function DeliveryRows(id, rows, native)
+    local cached = rows and next(rows) ~= nil
+    if cached and (not IsDeliveryCounter(rows[1]) or next(rows, 1)) then return rows end
+    local state, item = ReadAPIResult(addon.GetDeliveryState, id, native)
+    if not cached and state ~= 0 then return rows end
+    if not item then item = ReadAPIResult(questData.Quest, id, "sourceItemId") end
+    if not item or (cached and rows[1].Id ~= item) then return rows end
+    if state == 1 then return end
+    local name = ReadAPIResult(questData.Item, item, "name")
+    if not HasObjectiveText(name) then return rows end
+    return {{Description = name .. ": 0/1", Type = "item", Id = item, Completed = false, Collected = 0, Needed = 1}}
+end
 
-    local stored = ReadAPIResult(questDB.QueryQuestSingle, id, "objectivesText")
+-- A later stage can have fewer goals. Keep a longer cached list while any
+-- of its steps are unfinished or the client is still loading quest data.
+local function FinishedPreviousStage(id, rows)
+    if ReadAPIResult(IsQuestSequenced, id) ~= true
+        or ReadAPIResult(HaveQuestData or questLog.HaveQuestData, id) ~= true then return false end
+    for _, row in ipairs(rows) do
+        if not IsObjectiveTable(row) or (issecretvalue and issecretvalue(row.Completed))
+            or row.Completed ~= true then return false end
+    end
+    return true
+end
+
+local function StoredObjectiveLines(id, formatLine, list)
+    local stored = ReadAPIResult(questData.Quest, id, "objectivesText")
     if HasObjectiveText(stored) then
         list[1] = formatLine(stored, false)
-    elseif type(stored) == "table" then
+    elseif IsObjectiveTable(stored) then
         for _, text in ipairs(stored) do
             if HasObjectiveText(text) then
                 list[#list + 1] = formatLine(text, false)
@@ -161,7 +309,7 @@ local function ObjectiveLines(id, quest, formatLine, preferNative)
     if #list == 0 and weekly then
         local _, dungeons = addon.GetDungeonCatalogue()
         local objectives = {}
-        for area, objective in pairs(weekly.objectives) do
+        for area, objective in pairs(weekly.objectives or {}) do
             local dungeon = dungeons[area]
             objectives[#objectives + 1] = dungeon and (dungeon.name .. "  ·  " .. objective) or objective
         end
@@ -171,6 +319,45 @@ local function ObjectiveLines(id, quest, formatLine, preferNative)
     return list
 end
 
+local function ObjectiveLines(id, quest, formatLine, preferNative, instructions, colorMode)
+    local list = {}
+    if not IsObjectiveTable(quest) then quest = nil end
+    local rows = addon.GetTrackerDisplayField(quest, "Objectives")
+    if not IsObjectiveTable(rows) then rows = nil end
+    local nativeLines, native, allReadable
+    if preferNative then
+        nativeLines, native, allReadable = NativeObjectiveLines(id, quest, formatLine, colorMode)
+        if allReadable and #nativeLines > 0 and (not rows or #nativeLines >= #rows or FinishedPreviousStage(id, rows)) then
+            return nativeLines, native, "text"
+        end
+        rows = DeliveryRows(id, rows, native)
+    end
+    for _, objective in ipairs(rows or {}) do
+        if IsObjectiveTable(objective) and not (issecretvalue and issecretvalue(objective.Type))
+            and HasObjectiveText(objective.Description, objective.Type) then
+            -- Keep readable labels aligned with their map targets even if completion is private.
+            local completed = not (issecretvalue and issecretvalue(objective.Completed)) and objective.Completed == true
+            local color = completed and colorCodes.completed or "|cfff2e8d5"
+            list[#list + 1] = formatLine(color .. objective.Description .. "|r", completed, objective, nil, nil, colorMode)
+        end
+    end
+    if #list > 0 then return list, rows, "Description" end
+
+    if not preferNative then nativeLines, native = NativeObjectiveLines(id, quest, formatLine, colorMode) end
+    if #nativeLines > 0 then return nativeLines, native, "text" end
+
+    -- Deliveries can have instructions but no objective rows. The journal
+    -- already read both text fields. Never substitute the quest story here.
+    if preferNative and not weeklyQuests[id] then
+        if instructions == nil then
+            local _, text = BlizzardQuestText(id)
+            instructions = text
+        end
+        if HasObjectiveText(instructions) then return {formatLine(instructions, false)} end
+    end
+    return StoredObjectiveLines(id, formatLine, list)
+end
+
 local missingObjectives = "No objective text available"
 
 local function ObjectiveText(text)
@@ -178,17 +365,21 @@ local function ObjectiveText(text)
 end
 
 local function RestoreMapObjectiveNames(id, lines, rows, textKey)
-    local quest = ReadAPIResult(questDB.GetQuest, id)
-    local targets = quest and quest.ObjectiveData
-    if not targets or #targets ~= #rows then return end
+    local targets = ReadAPIResult(questData.GetObjectiveTargets, id)
+    if not IsObjectiveTable(targets) or not IsObjectiveTable(rows) or #targets ~= #rows then return end
 
-    local nameQuery = {monster = questDB.QueryNPCSingle, item = questDB.QueryItemSingle, object = questDB.QueryObjectSingle}
+    local nameQuery = {monster = questData.Npc, item = questData.Item, object = questData.Object}
     local restored, readable = {}, 0
-    for i, row in ipairs(rows) do
-        local target = targets[i]
-        local objectiveType = row.Type or row.type
+    for i = 1, #targets do
+        local row, target = rows[i], targets[i]
+        if not IsObjectiveTable(row) or not IsObjectiveTable(target) then return end
+        local objectiveType = row.Type
         if issecretvalue and issecretvalue(objectiveType) then return end
+        objectiveType = objectiveType or row.type
+        if issecretvalue and (issecretvalue(objectiveType) or issecretvalue(row.NativeIndex)
+            or issecretvalue(row.Id) or issecretvalue(row[textKey])) then return end
         if (row.NativeIndex and row.NativeIndex ~= i) or (objectiveType and objectiveType ~= target.Type) then return end
+        if row.Id and target.Id and row.Id ~= target.Id then return end
         local name = ReadAPIResult(nameQuery[target.Type], target.Id, "name") or target.Text
         if not HasObjectiveText(name) then return end
 
@@ -197,27 +388,79 @@ local function RestoreMapObjectiveNames(id, lines, rows, textKey)
             -- A visible target name confirms that the quest log and database use the same order.
             if not PlainObjectiveText(text):lower():find(name:lower(), 1, true) then return end
             readable = readable + 1
+            if not lines[readable] then return end
             restored[i] = lines[readable]
         else
-            local canReadText = not (issecretvalue and issecretvalue(text)) and type(text) == "string"
-            local progress = canReadText and PlainObjectiveText(text):match("^(%d+%s*/%s*%d+)")
+            local progress = type(text) == "string" and PlainObjectiveText(text):match("^(%d+%s*/%s*%d+)")
             restored[i] = progress and (progress .. " " .. name) or name
         end
     end
-    return restored
+    if readable == #lines then return restored end
 end
 
-local function Objectives(id, quest, fallback)
-    local list = ObjectiveLines(id, quest, ObjectiveText)
-    return #list > 0 and table.concat(list, "\n") or fallback or missingObjectives
+local function CompletedObjective(text)
+    return colorCodes.completed .. text .. "|r"
+end
+
+local function JournalObjective(text, completed, _, native, _, chain)
+    if not native then return text end
+    -- A ready quest can still have an unfinished optional event.
+    if completed and (native.finished or ObjectiveInstruction(text) == text) then return CompletedObjective(text) end
+    return chain and text or ("|cfff2e8d5" .. text .. "|r")
+end
+
+local function TurnedInObjectives(id, override)
+    local list = StoredObjectiveLines(id, ObjectiveText, {})
+    if #list == 0 then
+        local entry = addon.foreverDungeonQuestOverrides and addon.foreverDungeonQuestOverrides[id]
+        list[1] = override or (entry and entry.objective)
+    end
+    if #list == 0 then
+        -- WoW can return fresh 0/N counters after hand-in. Use only labels
+        -- when the database has no written instructions for this quest.
+        local rows = ReadAPIResult(questLog.GetQuestObjectives, id)
+        for _, row in ipairs(IsObjectiveTable(rows) and rows or {}) do
+            local text = addon.GetTrackerDisplayField(row, "text")
+            if HasObjectiveText(text) then
+                local label = ReadAPIResult(addon.SplitObjectiveCounter, text) or text
+                if not label:find("%d+%s*/%s*%d+") then list[#list + 1] = label end
+            end
+        end
+    end
+    return list
+end
+
+local function DetailObjectiveLines(id, quest, accepted, credit, override, instructions, chain)
+    local list = credit and TurnedInObjectives(id, override)
+    if not list then
+        local rows
+        list, rows = ObjectiveLines(id, quest, JournalObjective, accepted, instructions, chain)
+        -- Actual counters have their own completion flags. For instructions
+        -- alone, require a confirmed turn-in or a verified delivery item.
+        if rows then return list end
+        if #list == 0 then list[1] = override or (HasObjectiveText(instructions) and instructions or nil) end
+        if not accepted or #list == 0 or addon.GetQuestLogState(id) ~= 1 then return list end
+    end
+    for i, text in ipairs(list) do
+        if ObjectiveInstruction(text) == text then list[i] = CompletedObjective(text) end
+    end
+    return list
+end
+
+local function Objectives(id, quest, override, instructions, credit)
+    local accepted = not credit and (quest ~= nil or addon.IsQuestInLog(id, true))
+    local list = DetailObjectiveLines(id, quest, accepted, credit, override, not override and instructions or false)
+    if #list > 0 then return table.concat(list, "\n") end
+    if not credit then return missingObjectives end
 end
 
 function addon.GetChainTrackerObjectives(id, includeUnlogged, stepName)
-    local quest = trackerData.GetQuest(id)
-    if not (quest or includeUnlogged) then return end
+    local quest, accepted = DisplayQuest(id)
+    if not (accepted or includeUnlogged) then return end
 
-    local objectives = ObjectiveLines(id, quest, ObjectiveText, quest ~= nil)
-    if #objectives == 0 then return missingObjectives end
+    local credit = accepted == false and addon.GetTurnedInQuestID and addon.GetTurnedInQuestID(id)
+    local objectives = DetailObjectiveLines(id, quest, accepted, credit, nil, nil, true)
+    if #objectives == 0 and not credit then return missingObjectives end
     local title = stepName and PlainObjectiveText(stepName)
     local visible = {}
     for _, text in ipairs(objectives) do
@@ -230,27 +473,103 @@ local function PublicObjectiveCount(value)
     if type(value) == "number" and not (issecretvalue and issecretvalue(value)) then return value end
 end
 
-local function TrackerObjective(text, completed, objective, native, kind)
-    if issecretvalue and issecretvalue(completed) then completed = false end
-    if trackerData.GetObjectiveText and (objective or native) then
-        objective = objective or {Description = text, Completed = completed, Type = kind,
-            Collected = PublicObjectiveCount(native.numFulfilled), Needed = PublicObjectiveCount(native.numRequired)}
-        text = trackerData.GetObjectiveText(objective)
-    elseif completed and not objective then
-        text = colorCodes.completed .. text .. "|r"
+-- Supply only real objective rows to the party view, never the quest story
+-- or generic delivery instructions. Keep the shared tracker rows untouched.
+local function JournalPartyObjective(text, _, cached, native)
+    local done, required
+    if native then
+        done, required = PublicObjectiveCount(native.numFulfilled), PublicObjectiveCount(native.numRequired)
+    elseif cached then
+        text = cached.Description
+        done, required = PublicObjectiveCount(cached.Collected), PublicObjectiveCount(cached.Needed)
     end
-    return {text = text, completed = not not completed}
+    if done and required and required > 0 then return {text = text, fulfilled = done, required = required} end
+    return {text = text}
 end
 
-function addon.GetFieldQuestObjectives(id)
-    local quest = trackerData.GetQuest(id)
-    if not quest then return end
+local function JournalPartyObjectives(id, quest)
+    local lines, rows, source = ObjectiveLines(id, quest, JournalPartyObjective, true, false)
+    if rows then return lines, source == "text" end
+end
+
+local counterTypes = {monster = true, item = true, object = true, reputation = true, killcredit = true, spell = true}
+
+-- The tracker, map and party views share the same 254-step palette.
+local function ObjectiveColor(completed, amount, mode)
+    if mode == nil then mode = addon.QuestieDisplayOptions.trackerColorObjectives end
+    if not mode or mode == "minimal" or mode == "white" then return "|cFFEEEEEE" end
+    if mode == "whiteAndGreen" then return completed and "|cFF28ff28" or "|cFFededed" end
+    local r, g, b
+    if mode == "whiteToGreen" then
+        r, g = 0.937 - amount / 1.282, 0.937 + amount / 15.873
+        b = r
+    elseif amount <= 0.5 then
+        r, g, b = 1, 2 * amount, 0
+    else
+        r, g, b = 1.843 - amount / 0.593, 1, (2 * amount - 1) * 0.157
+    end
+    return ("|cFF%02x%02x%02x"):format(r * 254, g * 254, b * 254)
+end
+
+-- Tooltip colors follow the displayed counts, even when the quest has
+-- another requirement before it can be marked complete.
+function addon.GetObjectiveCountColor(done, total)
+    done, total = PublicObjectiveCount(done), PublicObjectiveCount(total)
+    if not done or not total or total <= 0 then return "|cFFededed" end
+    return ObjectiveColor(done == total, math.max(0, math.min(1, done / total)))
+end
+
+local function TrackerObjective(text, completed, objective, native, kind, colorMode)
+    if issecretvalue and issecretvalue(completed) then completed = false end
+    local collected, needed
+    if native then
+        collected, needed = PublicObjectiveCount(native.numFulfilled), PublicObjectiveCount(native.numRequired)
+    elseif objective then
+        collected, needed = PublicObjectiveCount(objective.Collected), PublicObjectiveCount(objective.Needed)
+        kind = objective.Type
+    end
+    -- Some unfinished actions report 1/1. Only the completion flag earns full credit.
+    local progress = completed and 1 or 0
+    if not completed and needed and needed > 0 and collected and collected < needed then
+        progress = math.max(0, collected / needed)
+    end
+    if objective or native then
+        -- Events and unknown types change color only on confirmed completion.
+        local amount = (completed or counterTypes[kind]) and progress or 0
+        text = ObjectiveColor(completed, amount, colorMode) .. (objective and objective.Description or text)
+    end
+    return {text = text, completed = not not completed, progress = progress}
+end
+
+function addon.GetFieldQuestObjectives(id, quest, colorMode)
+    if not IsObjectiveTable(quest) then
+        local accepted
+        quest, accepted = DisplayQuest(id)
+        if not accepted then return end
+    end
     -- Native progress can advance before Questie refreshes its cached objective rows.
-    return ObjectiveLines(id, quest, TrackerObjective, true)
+    return ObjectiveLines(id, quest, TrackerObjective, true, nil, colorMode)
 end
 
 local function RewardItemCount(api, id)
     return tonumber((ReadAPIResult(api, id))) or 0
+end
+
+local function RewardValue(value)
+    if not (issecretvalue and issecretvalue(value)) then return value end
+    return nil
+end
+
+local function RewardTable(value)
+    if type(RewardValue(value)) == "table" and not (issecrettable and issecrettable(value)) then return value end
+end
+
+local function RewardItemInfo(api, slot, id)
+    if not api then return end
+    local ok, name, icon, amount, quality, _, itemId = pcall(api, slot, id)
+    if ok then
+        return RewardValue(name), RewardValue(icon), RewardValue(amount), RewardValue(quality), RewardValue(itemId)
+    end
 end
 
 local function ItemRewards(kind, countAPI, infoAPI, id, slots)
@@ -263,10 +582,18 @@ local function ItemRewards(kind, countAPI, infoAPI, id, slots)
         slots.count = count
     end
     for i = 1, count do
-        local name, icon, amount, quality, itemId = ReadAPIResult(infoAPI, i, id)
+        local name, icon, amount, quality, itemId = RewardItemInfo(infoAPI, i, id)
         itemId = type(itemId) == "number" and itemId > 0 and itemId or nil
         local item = slots and slots[i]
-        if item and itemId and itemId ~= item.itemId then item = nil end
+        if item and itemId then
+            -- A partial refresh can still resolve the name by ID. Merge the
+            -- other fields only when the slot still contains the same item.
+            if itemId == item.itemId then
+                icon, amount, quality = icon or item.icon, amount or item.amount, quality or item.quality
+            else
+                item = nil
+            end
+        end
         if (not name or name == "") and itemId then
             name = ReadAPIResult(C_Item and C_Item.GetItemNameByID, itemId)
             if not name or name == "" then
@@ -282,7 +609,7 @@ local function ItemRewards(kind, countAPI, infoAPI, id, slots)
             if type(amount) == "number" and amount > 1 then
                 name = name .. "   ×" .. amount
             end
-            item = {name = name, icon = icon, itemId = itemId, slot = i, kind = kind}
+            item = {name = name, icon = icon, itemId = itemId, slot = i, kind = kind, amount = amount, quality = quality}
             if slots then slots[i] = item end
         end
         if item then items[#items + 1] = item end
@@ -290,13 +617,62 @@ local function ItemRewards(kind, countAPI, infoAPI, id, slots)
     return items, #items < count
 end
 
+-- Temporary reward buffs are unavailable in Forever combat and instances.
+-- Share the aura scan across the forecasts and tooltips drawn in one frame.
+local auraTime, auraXP, auraRep
+local function RewardBuffs()
+    if not InCombatLockdown or not IsInInstance or InCombatLockdown() or IsInInstance()
+        or (C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret()) then return 0, 0 end
+    local now = GetTime and GetTime()
+    if now and now == auraTime then return auraXP, auraRep end
+    local xp, rep = 0, 0
+    for i = 1, 40 do
+        local spell, stacks
+        if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+            local aura = RewardTable(C_UnitAuras.GetAuraDataByIndex("player", i, "HELPFUL"))
+            if not aura then break end
+            spell, stacks = RewardValue(aura.spellId), RewardValue(aura.applications)
+        elseif UnitAura then
+            local _, _, count, _, _, _, _, _, _, id = UnitAura("player", i, "HELPFUL")
+            spell, stacks = RewardValue(id), RewardValue(count)
+        end
+        if not spell then break end
+        if spell == 46668 or spell == 95987 or spell == 24705 then
+            xp, rep = xp + 0.1, rep + 0.1
+        elseif spell == 377749 then
+            xp = xp + 0.5
+        elseif spell == 429959 and type(stacks) == "number" then
+            xp = xp + 0.01 * stacks
+        end
+    end
+    auraTime, auraXP, auraRep = now, xp, rep
+    return xp, rep
+end
+
+local function EstimatedQuestXP(id)
+    local level, base = ReadAPIResult(questData.GetQuestXP, id)
+    if type(level) ~= "number" or level <= 0 or type(RewardValue(base)) ~= "number" or base <= 0 then return end
+    local player = ReadAPIResult(UnitLevel, "player")
+    local maximum = ReadAPIResult(GetMaxPlayerLevel)
+    if type(player) ~= "number" or player <= 0 or type(maximum) ~= "number" or player >= maximum then return end
+
+    -- Forever's level penalty bottoms out at half XP. Round to the reward
+    -- bracket before applying buffs, including the integer midpoint for 25.
+    local tenths = math.max(5, math.min(10, 20 + 2 * (level - player)))
+    local scaled = base * tenths / 10
+    local step = scaled <= 100 and 5 or scaled <= 500 and 10 or scaled <= 1000 and 25 or 50
+    local rounded = step * math.floor((scaled + math.floor(step / 2)) / step)
+    return math.floor(rounded * (1 + (ReadAPIResult(RewardBuffs) or 0)))
+end
+
 function addon.GetQuestRewardXP(id, loaded)
+    loaded = RewardValue(loaded)
     if loaded == nil then loaded = ReadAPIResult(rewardDataAvailable, id) == true end
     local xp = ReadAPIResult(GetQuestLogRewardXP, id)
     local needsData = not loaded and (xp == nil or xp == 0)
     local estimated
-    if (needsData or xp == nil) and xpData.GetQuestLogRewardXP then
-        xp = ReadAPIResult(xpData.GetQuestLogRewardXP, xpData, id, false)
+    if needsData or xp == nil then
+        xp = EstimatedQuestXP(id)
         estimated = true
     end
     if type(xp) == "number" and xp > 0 then return xp, estimated, needsData end
@@ -316,10 +692,13 @@ local function Rewards(id, loaded, slots)
     local choices, missingChoices = ItemRewards("choice", GetNumQuestLogChoices, GetQuestLogChoiceInfo, id, slots and slots.choices)
     if slots then slots.missing = missingFixed or missingChoices end
     local currencyAPI = (C_QuestInfoSystem and C_QuestInfoSystem.GetQuestRewardCurrencies) or questLog.GetQuestRewardCurrencies
-    local currencies = ReadAPIResult(currencyAPI, id)
-    for _, currency in ipairs(type(currencies) == "table" and currencies or {}) do
-        if currency.name and currency.totalRewardAmount then
-            fixed[#fixed + 1] = {name = currency.name .. "   ×" .. currency.totalRewardAmount, icon = currency.texture}
+    local currencies = RewardTable(ReadAPIResult(currencyAPI, id))
+    for _, row in ipairs(currencies or {}) do
+        local currency = RewardTable(row)
+        local name = currency and RewardValue(currency.name)
+        local amount = currency and RewardValue(currency.totalRewardAmount)
+        if type(name) == "string" and name ~= "" and type(amount) == "number" then
+            fixed[#fixed + 1] = {name = name .. "   ×" .. amount, icon = RewardValue(currency.texture)}
         end
     end
     local xpText = addon.GetQuestRewardXPText(id, loaded)
@@ -333,10 +712,11 @@ local function Rewards(id, loaded, slots)
 end
 
 local function LoadedMapObjectiveLines(rows)
-    if not rows then return end
+    if not IsObjectiveTable(rows) then return end
     local indices = {}
     for index, row in pairs(rows) do
-        if HasObjectiveText(row.text, row.type) then indices[#indices + 1] = index end
+        if IsObjectiveTable(row) and not (issecretvalue and issecretvalue(row.type))
+            and HasObjectiveText(row.text, row.type) then indices[#indices + 1] = index end
     end
     if #indices == 0 then return end
     table.sort(indices)
@@ -346,15 +726,14 @@ local function LoadedMapObjectiveLines(rows)
 end
 
 function addon.GetMapQuestPreview(id, waypoint, loadedObjectives)
-    local quest = trackerData.GetQuest(id)
+    local quest, accepted = DisplayQuest(id)
     local map = waypoint and C_Map and ReadAPIResult(C_Map.GetMapInfo, waypoint.mapID)
     local weekly = weeklyQuests[id]
     local zoneName = (type(map) == "table" and map.name) or ZoneName(id, quest) or (weekly and "Booty Bay")
     local override = addon.foreverDungeonQuestOverrides[id]
-    local level = (override and override.questLevel) or ReadAPIResult(questLib.GetEffectiveQuestLevel, id)
-        or ReadAPIResult(questDB.QueryQuestSingle, id, "questLevel")
+    local level = (override and override.questLevel) or addon.GetEffectiveQuestLevel(id)
     local minimum = addon.GetQuestMinimumLevel(id)
-    local _, questType = ReadAPIResult(questDB.GetQuestTagInfo, id)
+    local questType = ReadAPIResult(addon.GetMapQuestTag, id)
     local facts = {}
     if zoneName and zoneName ~= "" then facts[#facts + 1] = zoneName end
     if weekly then facts[#facts + 1] = "Weekly" end
@@ -367,7 +746,7 @@ function addon.GetMapQuestPreview(id, waypoint, loadedObjectives)
     local objectives = LoadedMapObjectiveLines(loadedObjectives)
     if not objectives then
         local rows, textKey
-        objectives, rows, textKey = ObjectiveLines(id, quest, ObjectiveText)
+        objectives, rows, textKey = ObjectiveLines(id, quest, ObjectiveText, accepted)
         if rows and #objectives < #rows then
             objectives = RestoreMapObjectiveNames(id, objectives, rows, textKey) or objectives
         end
@@ -895,20 +1274,6 @@ function card:UpdateVisibleArtwork()
     end
 end
 
-local function BlizzardQuestText(id)
-    local index = ReadAPIResult(compat.GetQuestLogIndexByID or questLog.GetLogIndexForQuestID, id)
-    local description, objectives
-    if type(index) == "number" and index > 0 then
-        description, objectives = ReadAPIResult(GetQuestLogQuestText, index)
-    elseif type(GetQuestID) == "function" and QuestFrame and QuestFrame:IsShown() and ReadAPIResult(GetQuestID) == id then
-        description, objectives = ReadAPIResult(GetQuestText), ReadAPIResult(GetObjectiveText)
-    end
-    if issecretvalue and issecretvalue(objectives) then objectives = nil end
-    description = type(description) == "string" and description:find("%S") and description or nil
-    objectives = type(objectives) == "string" and objectives:find("%S") and objectives or nil
-    return description, objectives
-end
-
 local function HideReward()
     card.hoveredReward = nil
     if rewardTooltip then
@@ -1147,6 +1512,37 @@ local SnapRowSize = PixelUtil and PixelUtil.GetNearestPixelSize or function(size
 function card:IsQuestPage()
     return self.questId and not (self.chain or self.dungeons or self.trackShelf
         or self.lootDungeon or self.dungeonFilterMenu)
+end
+
+-- A holiday can end while the list is open or while it is in Back history.
+function card:CloseEmptyFollowUps()
+    if not self.followUpList or #self.followUps > 0 then return end
+    self.followUpList = nil
+    local parent = self.history and self.history[#self.history]
+    if parent and parent.id == self.questId and not parent.followUpList then
+        self.history[#self.history] = nil
+        if self.showQuestText then
+            self.textReturn = parent
+            return
+        end
+        self:LoadQuest(parent.id, parent.name, parent)
+        return true
+    end
+end
+
+-- A calendar update can resolve after a quest has already been opened.
+function addon.RefreshJournalFollowUps()
+    if not card:IsShown() then return end
+    if card.dungeon and card.chain and card.chain.zoneQuests then
+        card.chain = addon.GetDungeonRoute(card.dungeon)
+        card:Refresh()
+    elseif card:IsQuestPage() and not card.questList then
+        local previous = card.followUps or {}
+        card.followUps = addon.GetFollowUps(card.questId)
+        if #previous ~= #card.followUps and not card:CloseEmptyFollowUps() then
+            card:Refresh()
+        end
+    end
 end
 
 local stepMeasure = content:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
@@ -1707,8 +2103,9 @@ end
 
 local function AddQuestLogRows(addRow)
     local quests = {}
-    for _, quest in pairs(addon.GetTrackerQuestSnapshot()) do
-        quests[#quests + 1] = quest
+    local _, _, labels = addon.GetTrackerQuestSnapshot(true)
+    for _, label in pairs(labels) do
+        quests[#quests + 1] = label
     end
     table.sort(quests, function(firstQuest, secondQuest)
         local firstZone, secondZone = firstQuest.zoneName or "Other quests", secondQuest.zoneName or "Other quests"
@@ -1727,15 +2124,15 @@ local function AddQuestLogRows(addRow)
         end
         local tracked = addon.IsControllerQuestTracked(quest.Id)
         local status = tracked and colorCodes.active .. "Shown|r" or colorCodes.muted .. "Hidden|r"
-        local complete = quest:IsComplete()
+        local complete = addon.UpdateQuestLogLabelState(quest)
         local state = "active"
         if complete == -1 then
             state = "locked"
-        elseif complete == 1 or quest.isComplete or ReadAPIResult(questLog.ReadyForTurnIn, quest.Id) == true then
+        elseif complete == 1 then
             state = "ready"
             ready = ready + 1
         end
-        local text = addon.ColorJournalQuestPrefix(trackerData.GetColoredQuestName(quest, true, true))
+        local text = addon.ColorJournalQuestPrefix(addon.GetQuestLogTitle(quest, true))
         local weekly = weeklyQuests[quest.Id]
         local label = weekly and (text .. " " .. colorCodes.active .. "(Weekly)|r") or text
         addRow(label, "quest", weekly and symbols.weekly or QuestStatusIcon(state), quest.Id, nil,
@@ -1747,7 +2144,7 @@ end
 
 local function UpdateQuestLogSummary(rowCount, readyCount)
     -- The second return value counts quests even when a native log category is collapsed.
-    local _, count = ReadAPIResult(questLog.GetNumQuestLogEntries or compat.GetNumQuestLogEntries)
+    local _, count = ReadAPIResult(questLog.GetNumQuestLogEntries)
     if (issecretvalue and issecretvalue(count)) or type(count) ~= "number" then count = rowCount end
     local limit = Constants and Constants.QuestLogConsts and Constants.QuestLogConsts.MAXIMUM_NUM_QUESTS_LOG_CAN_ACCEPT
     limit = limit or ReadAPIResult(questLog.GetMaxNumQuestsCanAccept) or MAX_QUESTLOG_QUESTS
@@ -1757,16 +2154,84 @@ local function UpdateQuestLogSummary(rowCount, readyCount)
     questLogSummary:SetText(total .. (count == 1 and " quest" or " quests") .. "  ·  " .. ready)
 end
 
+-- In Forever, Diplomat is a Legacy talent available to all races. Resolve
+-- its node once per configuration, but always read the current rank.
+local diplomatConfig, diplomatNode
+local function DiplomatRanks()
+    local traits = C_Traits
+    if not traits then return end
+    local config = ReadAPIResult(traits.GetConfigIDBySystemID, 45)
+    if not config then return end
+    if config == diplomatConfig then
+        local node = RewardTable(ReadAPIResult(traits.GetNodeInfo, config, diplomatNode))
+        if node then return RewardValue(node.currentRank) end
+    end
+    local info = RewardTable(ReadAPIResult(traits.GetConfigInfo, config))
+    for _, tree in ipairs(info and RewardTable(info.treeIDs) or {}) do
+        local nodes = RewardTable(ReadAPIResult(traits.GetTreeNodes, tree))
+        for _, nodeID in ipairs(nodes or {}) do
+            local node = RewardTable(ReadAPIResult(traits.GetNodeInfo, config, nodeID))
+            for _, entryID in ipairs(node and RewardTable(node.entryIDs) or {}) do
+                local entry = RewardTable(ReadAPIResult(traits.GetEntryInfo, config, entryID))
+                local definition = entry and RewardValue(entry.definitionID)
+                local spell = definition and RewardTable(ReadAPIResult(traits.GetDefinitionInfo, definition))
+                if spell and RewardValue(spell.spellID) == 1225485 then
+                    diplomatConfig, diplomatNode = config, nodeID
+                    return RewardValue(node.currentRank)
+                end
+            end
+        end
+    end
+end
+
+local function ReputationMultiplier()
+    local _, buff = ReadAPIResult(RewardBuffs)
+    local ranks = DiplomatRanks()
+    local multiplier = 1 + (buff or 0) + (type(ranks) == "number" and ranks * 0.02 or 0)
+    local known = (C_SpellBook and C_SpellBook.IsSpellKnown) or IsPlayerSpell
+    if ReadAPIResult(known, 78635) then return multiplier + 0.1 end
+    if ReadAPIResult(known, 78634) then return multiplier + 0.05 end
+    return multiplier
+end
+
+local function RewardFaction(id)
+    local friend = RewardTable(ReadAPIResult(C_GossipInfo and C_GossipInfo.GetFriendshipReputation, id))
+    local faction = RewardTable(ReadAPIResult(C_Reputation and C_Reputation.GetFactionDataByID, id))
+    local name, bonus
+    if faction then
+        name, bonus = RewardValue(faction.name), RewardValue(faction.hasBonusRepGain)
+    elseif GetFactionInfoByID then
+        local values = {pcall(GetFactionInfoByID, id)}
+        if values[1] then name, bonus = RewardValue(values[2]), RewardValue(values[16]) end
+    end
+    local friendName = friend and RewardValue(friend.name)
+    if type(friendName) == "string" and friendName ~= "" then name = friendName end
+    -- WoW may not name undiscovered factions. Keep the same language as
+    -- other quest labels when falling back to the local Forever names.
+    if type(name) ~= "string" or name == "" then
+        local names = addon.foreverFactionNames and addon.foreverFactionNames[id]
+        if names then
+            local locale = ReadAPIResult(addon.GetQuestLabelLocale) or ReadAPIResult(GetLocale)
+            name = names[locale] or names.enUS
+        end
+    end
+    return type(name) == "string" and name ~= "" and name or ("Faction #" .. id), bonus == true
+end
+
 local function QuestRewardTotals(id, summary)
     local reputation, precision = {}, 0
-    -- Questie applies the character's reputation bonuses when they are available.
-    local rewards = ReadAPIResult(questReputation.GetReputationReward, id)
-        or ReadAPIResult(questDB.QueryQuestSingle, id, "reputationReward")
+    local multiplier
+    local rewards = RewardTable(ReadAPIResult(questData.Quest, id, "reputationReward"))
     for _, pair in ipairs(rewards or {}) do
-        local factionId, amount = pair[1], pair[2]
+        local entry = RewardTable(pair)
+        local factionId, amount = entry and RewardValue(entry[1]), entry and RewardValue(entry[2])
         if type(factionId) == "number" and type(amount) == "number" and amount ~= 0 then
-            local name = ReadAPIResult(questReputation.GetFactionName, factionId)
-                or ReadAPIResult(compat.GetFactionInfoByID, factionId) or ("Faction #" .. factionId)
+            local name, bonus = RewardFaction(factionId)
+            if amount > 0 then
+                multiplier = multiplier or ReputationMultiplier()
+                amount = amount * multiplier
+            end
+            if bonus then amount = amount * 2 end
             local sign = amount > 0 and "+" or "-"
             -- Keep fractional rewards while removing floating-point noise from bonuses.
             local thousandths = math.floor(math.abs(amount) * 1000 + 0.5)
@@ -1783,6 +2248,23 @@ local function QuestRewardTotals(id, summary)
         end
     end
     return {summary = table.concat(summary, "  ·  "), reputation = reputation}
+end
+
+-- Share the journal's character-adjusted amounts, localized names and
+-- fractional reputation formatting with the map.
+function addon.GetPanReputationText(id)
+    local totals = QuestRewardTotals(id, {})
+    if not totals then return end
+    local lines = {}
+    for _, reward in ipairs(totals.reputation) do
+        lines[#lines + 1] = reward.sign .. reward.whole .. reward.fraction .. " " .. reward.name
+    end
+    return table.concat(lines, " / "), lines
+end
+
+function addon.GetPanMoneyText(id)
+    local money = ReadAPIResult(GetQuestLogRewardMoney, id)
+    if type(money) == "number" and money > 0 and coinText then return coinText(money) end
 end
 
 local function AddQuestRewardRows(addRow, totals, fixed, choices, status)
@@ -1824,7 +2306,9 @@ local function RewardStatus(self, id, slots)
             self:Refresh()
         end)
     end
-    if self.pending or slots.missing then
+    -- Requesting quest data alone doesn't mean there are rewards. Only add
+    -- a loading row when WoW has reported an item slot we can't display yet.
+    if slots.missing then
         return slots.waiting and "Loading rewards…" or "Item reward data unavailable"
     end
 end
@@ -1867,17 +2351,75 @@ local function WatchQuestParty(self, id)
         self.partyTicker, self.partyProgress = nil, nil
         return
     end
-    self.partyProgress = addon.FieldTracker:GetPartyProgress(id)
+    self.partyProgress = addon.FieldTracker:GetPartyProgress(id, false, nil, JournalPartyObjectives)
     if not self.partyTicker then
         self.partyTicker = C_Timer.NewTicker(0.5, function()
-            local progress = addon.FieldTracker:GetPartyProgress(self.questId)
+            local progress = addon.FieldTracker:GetPartyProgress(self.questId, false, nil, JournalPartyObjectives)
             if (progress and progress.key) ~= (self.partyProgress and self.partyProgress.key) then self:Refresh() end
         end)
     end
 end
 
+-- The log's localized status belongs to the row. The page has a live icon.
+local function WithoutLogStatus(name)
+    local translate = addon.TranslateQuestLabel
+    for _, state in ipairs({"Complete", "Failed"}) do
+        local suffix = " " .. translate("(") .. translate(state) .. translate(")")
+        if name:sub(-#suffix) == suffix then return name:sub(1, -#suffix - 1) end
+        suffix = " (" .. state .. ")"
+        if name:sub(-#suffix) == suffix then return name:sub(1, -#suffix - 1) end
+    end
+    return name
+end
+
+local function PreviewStatus(id)
+    if not questData.IsReady() or not addon.IsDungeonCharacterReady() then return end
+    local name = questData.Quest(id, "name")
+    if (issecretvalue and issecretvalue(name)) or type(name) ~= "string" or name == "" then return end
+    local state = addon.GetQuestListState(id)
+    if not state then return "available" end
+    if state == "locked" then return state end
+end
+
+-- The native ready flag can lag behind the last objective. A cached turn-in
+-- alone cannot promote a partial list or an intermediate quest stage.
+local function FinishedLogObjectives(id)
+    if ReadAPIResult(questLog.IsFailed, id) ~= false then return end
+    local rows, slots = addon.ReadLocationObjectives(id)
+    if not rows or slots == 0 then return end
+    for i = 1, slots do
+        local row = rows[i]
+        if not row or (issecretvalue and (issecretvalue(row.finished) or issecretvalue(row.numFulfilled)
+            or issecretvalue(row.numRequired))) or row.finished ~= true then return end
+        if (row.numFulfilled ~= nil or row.numRequired ~= nil)
+            and (type(row.numFulfilled) ~= "number" or type(row.numRequired) ~= "number") then return end
+    end
+    return addon.IsQuestReadyForTurnIn(id)
+end
+
+local function QuestPageTitle(name, id, quest, accepted, credit)
+    local state
+    if accepted then
+        local status = addon.GetQuestLogState(id, quest, true)
+        if status == 0 and ReadAPIResult(FinishedLogObjectives, id) then status = 1 end
+        state = status == -1 and "locked" or status == 1 and "ready" or "active"
+    elseif credit then
+        state = "completed"
+    elseif accepted == false then
+        state = ReadAPIResult(PreviewStatus, id)
+    end
+    if not state then return name end
+    local icon = addon.QuestStatusIconMarkup(state)
+    if credit and credit ~= id then icon = icon .. addon.QuestStatusIconMarkup("chain") end
+    return icon .. " " .. name
+end
+
 local function AddQuestDetailRows(self, id, addRow, addReputationBar)
-    local quest = trackerData.GetQuest and trackerData.GetQuest(id)
+    local quest, accepted = DisplayQuest(id)
+    -- Never label an active repeat or an unreadable log as a past hand-in.
+    local credit = accepted == false and addon.GetTurnedInQuestID(id)
+    local title = QuestPageTitle(self.plainName, id, quest, accepted, credit)
+    if title and nameText:GetText() ~= title then nameText:SetText(title) end
     local dungeonRoute, chainRoot = self:GetQuestChain()
     local minimumLevel = addon.GetQuestMinimumLevel(id, dungeonRoute)
     local levelRequirement = minimumLevel and minimumLevel > 0 and ("Requires level " .. minimumLevel)
@@ -1899,7 +2441,7 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     local description, objectives = BlizzardQuestText(id)
     self.hasQuestText = description ~= nil
     if not self.hasQuestText then self.showQuestText = false end
-    WatchQuestParty(self, quest and not self.showQuestText and not self.followUpList and id)
+    WatchQuestParty(self, accepted and not self.showQuestText and not self.followUpList and id)
     if self.showQuestText then
         addRow("Quest text", "heading")
         addRow(description)
@@ -1916,13 +2458,14 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     local preview = dungeonRoute and addon.GetDungeonQuestPreview(dungeonRoute, id, chainRoot)
     local override = addon.foreverDungeonQuestOverrides[id]
     local objectiveNote = preview and preview.objectiveNote or override and override.objectiveNote
-    addRow("Objectives", "heading")
     -- Completion and party-only rows can omit the player's actual quest instructions.
     local progress = self.partyProgress
+    local text
     if not (progress and progress.hasPlayerObjectives) then
-        local text = Objectives(id, quest, preview and preview.objective or objectives)
-        if not progress or text ~= missingObjectives then addRow(text) end
+        text = Objectives(id, quest, preview and preview.objective, objectives, credit)
     end
+    if text or progress or objectiveNote then addRow("Objectives", "heading") end
+    if text and (not progress or text ~= missingObjectives) then addRow(text) end
     for i, group in ipairs(progress or {}) do
         if group.title then addRow(group.title, i > 1 and "partyObjective" or nil) end
         for j, row in ipairs(group) do
@@ -2479,9 +3022,29 @@ function card:ToggleQuestText()
     end
 end
 
+-- Give WoW a head start on the highlighted quest without requesting every
+-- row passed during a scroll. Rebuilding the same list keeps its request.
+local function PrefetchRewards(self, row)
+    if not questLog.RequestLoadQuestByID or not rewardDataAvailable then return end
+    local id = row and row.quest and row.quest.id
+    if issecretvalue and issecretvalue(id) then id = nil end
+    if self.rewardPrefetch and self.rewardPrefetch.id == id then return end
+    self.rewardPrefetch = nil
+    if type(id) ~= "number" or id <= 0 then return end
+    local request = {id = id}
+    self.rewardPrefetch = request
+    C_Timer.After(0.15, function()
+        if self.rewardPrefetch ~= request or not self:IsShown() then return end
+        if ReadAPIResult(rewardDataAvailable, id) ~= false then return end
+        request.sent = GetTime()
+        if not pcall(questLog.RequestLoadQuestByID, id) then request.sent = nil end
+    end)
+end
+
 function card:SelectRow(row, revealSelection)
     if self.focusKey ~= (row and row.key) then HideReward() end
     self.focused, self.focusKey = row, row and row.key
+    PrefetchRewards(self, row)
     for _, tile in ipairs(rows) do
         addon.SetJournalSelected(tile, tile == row)
     end
@@ -2654,6 +3217,8 @@ end
 
 function card:LoadQuest(id, name, previous)
     FinishWindowDrag(self)
+    local prefetch = self.rewardPrefetch
+    self.rewardPrefetch = nil
     self.rewardSlots, self.itemRefreshPending = nil, nil
     self.compareKey = previous and previous.compareKey
     self.questId = id
@@ -2685,11 +3250,13 @@ function card:LoadQuest(id, name, previous)
     self.pending = false
     if not (self.chain or self.dungeons or self.lootDungeon or self.trackShelf or self.questList or self.dungeonFilterMenu) then
         self.followUps = addon.GetFollowUps(id)
+        if self:CloseEmptyFollowUps() then return end
         self.loaded = ReadAPIResult(rewardDataAvailable, id) == true
         self.pending = not self.loaded and questLog.RequestLoadQuestByID ~= nil
     end
-    local plainName = name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-    nameText:SetText(self.chain and self.chain.name or plainName)
+    self.plainName = name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    if self:IsQuestPage() and not self.questList then self.plainName = WithoutLogStatus(self.plainName) end
+    nameText:SetText(self.chain and self.chain.name or self.plainName)
     nameText:SetPoint("TOPRIGHT", self.boss and -103 or self:IsQuestPage() and -33 or -34, -16)
     self:Show()
     self:Refresh(true)
@@ -2700,7 +3267,10 @@ function card:LoadQuest(id, name, previous)
         self.refreshing = false
         self:UpdateVisibleArtwork()
     end
-    if self.pending and not pcall(questLog.RequestLoadQuestByID, id) then
+    -- An outstanding request will deliver the same QUEST_DATA_LOAD_RESULT.
+    -- Retry normally if it already failed or has gone unanswered.
+    local inFlight = prefetch and prefetch.id == id and prefetch.sent and GetTime() - prefetch.sent < 3
+    if self.pending and not inFlight and not pcall(questLog.RequestLoadQuestByID, id) then
         self.pending = false
         self:Refresh()
     end
@@ -3240,6 +3810,7 @@ function card:Close()
 end
 
 card:SetScript("OnHide", function(self)
+    self.rewardPrefetch = nil
     WatchQuestParty(self, nil)
     lootScroll:Hide()
     FinishWindowDrag(self)
@@ -3255,6 +3826,7 @@ if questLog.RequestLoadQuestByID then
 end
 card:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 card:RegisterEvent("QUEST_ITEM_UPDATE")
+card:RegisterEvent("BAG_UPDATE_DELAYED")
 card:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 card:RegisterEvent("QUEST_LOG_UPDATE")
 card:RegisterEvent("QUEST_TURNED_IN")
@@ -3263,7 +3835,9 @@ card:RegisterEvent("UPDATE_FACTION")
 card:RegisterEvent("UI_SCALE_CHANGED")
 card:RegisterEvent("DISPLAY_SIZE_CHANGED")
 card:SetScript("OnEvent", function(self, event, id, success)
-    if event == "QUEST_DATA_LOAD_RESULT" and self.questId == id then
+    if event == "QUEST_DATA_LOAD_RESULT" then
+        if self.rewardPrefetch and self.rewardPrefetch.id == id then self.rewardPrefetch.sent = nil end
+        if self.questId ~= id or not self:IsQuestPage() or self.questList then return end
         self.pending = false
         self.loaded = self.loaded or (success == true and (not HaveQuestRewardData or ReadAPIResult(HaveQuestRewardData, id) == true))
         self:Refresh()
@@ -3274,9 +3848,17 @@ card:SetScript("OnEvent", function(self, event, id, success)
             self:Refresh()
         end
     elseif event == "QUEST_LOG_UPDATE" or event == "QUEST_TURNED_IN" or event == "PLAYER_LEVEL_UP" then
+        if event == "QUEST_TURNED_IN" and not (issecretvalue and issecretvalue(id))
+            and type(id) == "number" and id > 0 and self.OnQuestTurnedIn and self:OnQuestTurnedIn(id) then return end
         if self:IsShown() and not self.questList and (self.dungeons or self.trackShelf or self.chain
             or self:IsQuestPage()) then
             self:Refresh()
+        end
+    elseif event == "BAG_UPDATE_DELAYED" then
+        if self:IsShown() and self:IsQuestPage() and not self.questList and self.questId
+            and not self.showQuestText and not self.followUpList then
+            local item = ReadAPIResult(questData.Quest, self.questId, "sourceItemId")
+            if type(item) == "number" and item > 0 then self:Refresh() end
         end
     elseif event == "PLAYER_EQUIPMENT_CHANGED" then
         if self:IsShown() and self.expandedLootKey then

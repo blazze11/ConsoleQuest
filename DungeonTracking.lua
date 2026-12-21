@@ -14,12 +14,25 @@ function addon.GetDungeonTrackerSettings()
     return QuestieControllerDetailsDungeonTracker
 end
 
+-- An incomplete objective list (missing DB or character data) must never be
+-- treated as an empty dungeon and clear a saved filter.
+local function DungeonDataReady()
+    local data = addon.QuestData
+    return data.IsReady() and (not data.IsZoneDataReady or data.IsZoneDataReady())
+        and addon.IsDungeonCharacterReady()
+end
+
+local function CanTrackDungeonQuests()
+    return field:IsAvailable() and questLog.GetInfo and addon.IsQuestieReady() and DungeonDataReady()
+end
+
 function addon.GetDungeonTrackingInfo(dungeon)
-    if not (dungeon and field:IsAvailable() and questLog.GetInfo and addon.IsQuestieReady()) then return end
+    if not dungeon or not CanTrackDungeonQuests() then return end
     local active = trackingSession and (trackingSession.area == dungeon.id
         or (dungeon.parent and trackingSession.area == dungeon.parent.id))
     local eligible, tracked, quests = 0, 0, {}
-    local ids = addon.GetJournalQuestLogIDs()
+    local ids = addon.GetJournalQuestLogIDs(true)
+    if not ids then return end
     for id in pairs(addon.GetDungeonObjectiveIDs(dungeon)) do
         if ids[id] then
             eligible = eligible + 1
@@ -80,8 +93,16 @@ local function GetCurrentDungeonObjectives(dungeon, exact)
     return family, ids
 end
 
+-- A rebuilding log can lose rows and lower both counts together. Check only
+-- before discarding a filter or a manual choice, never during normal display.
+local function MayStillBeActive(id)
+    if questLog.IsOnQuest or questLog.GetLogIndexForQuestID then
+        return addon.IsQuestInLog(id, true) ~= false
+    end
+end
+
 local function UpdateDungeonTracking()
-    if not field:IsAvailable() or not questLog.GetInfo or not addon.IsQuestieReady() then return end
+    if not CanTrackDungeonQuests() then return end
     local settings = QuestieControllerDetailsSettings
     local autoTrack = type(settings) ~= "table" or settings.trackCurrentDungeonQuests ~= false
     local saved = addon.GetDungeonTrackerSettings()
@@ -112,7 +133,8 @@ local function UpdateDungeonTracking()
     if not (scope or trackingSession) then return end
 
     local previousSession = trackingSession
-    local accepted = addon.GetJournalQuestLogIDs()
+    local accepted = addon.GetJournalQuestLogIDs(true)
+    if scope and not accepted then return end
     local found = false
     for id in pairs(objectives or {}) do
         if accepted[id] then found = true break end
@@ -123,9 +145,14 @@ local function UpdateDungeonTracking()
         end
         trackingSession.objectives = objectives
         for id in pairs(trackingSession.quests) do
-            if not accepted[id] then trackingSession.quests[id] = nil end
+            if not accepted[id] and not MayStillBeActive(id) then trackingSession.quests[id] = nil end
         end
     else
+        if manual or (scope and trackingSession and trackingSession.area == scope.id) then
+            for id in pairs(objectives) do
+                if MayStillBeActive(id) then return end
+            end
+        end
         trackingSession = nil
         if manual then saved.dungeon, saved.instance = nil, nil end
     end
@@ -144,6 +171,9 @@ function addon.RestoreDungeonTracking()
         return false, "No dungeon filter is active."
     end
     if not addon.IsQuestieReady() then return false, "Questie is still loading." end
+    if not DungeonDataReady() then
+        return false, "Dungeon quest data is unavailable."
+    end
     local current = addon.GetCurrentDungeon()
     saved.dungeon, saved.instance = nil, nil
     saved.pausedInstance = current and (current.parent or current).id

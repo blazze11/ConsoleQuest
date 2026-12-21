@@ -1,10 +1,14 @@
 local _, addon = ...
 
-local questieAPI = Questie.API
 local refreshQueued
 
 function addon.IsQuestieReady()
-    if questieAPI and questieAPI.RegisterOnReady then return questieAPI.isReady == true end
+    local api = Questie.API
+    if type(api) == "table" then
+        local ready = api.isReady
+        if ready ~= nil or api.RegisterOnReady ~= nil then return ready == true end
+    end
+    -- Only older builds without either public readiness field need this fallback.
     return Questie.started == true
 end
 
@@ -53,19 +57,6 @@ function addon.UpdateChainTracking(target, change)
         record.collapsed = not record.collapsed or nil
     end
     addon.RefreshChainTracker(true, change == "track" and target or nil)
-end
-
-function addon.GetJournalQuestLogIDs()
-    local ids = {}
-    local log = C_QuestLog
-    if not (log and log.GetInfo) then return ids end
-    local index = 1
-    while true do
-        local info = log.GetInfo(index)
-        if not info then return ids end
-        if not info.isHeader and info.questID and info.questID > 0 then ids[info.questID] = true end
-        index = index + 1
-    end
 end
 
 local function SortChains(list)
@@ -148,7 +139,7 @@ function addon.GetCurrentChains()
     local list = {}
     if not addon.IsQuestieReady() then return list end
     local logIDs = addon.GetJournalQuestLogIDs()
-    if next(logIDs) == nil then return list end
+    if not logIDs or next(logIDs) == nil then return list end
     local added, groupsByRoute = {}, {}
     local function Add(route, id)
         if not route then return end
@@ -214,6 +205,7 @@ events:RegisterEvent("QUEST_TURNED_IN")
 events:RegisterEvent("PLAYER_LEVEL_UP")
 events:SetScript("OnEvent", addon.QueueChainTrackerRefresh)
 
-if questieAPI and questieAPI.RegisterOnReady then
-    questieAPI.RegisterOnReady(addon.QueueChainTrackerRefresh)
+local api = Questie.API
+if type(api) == "table" and type(api.RegisterOnReady) == "function" then
+    api.RegisterOnReady(addon.QueueChainTrackerRefresh)
 end

@@ -8,19 +8,18 @@ BINDING_HEADER_QUESTIE_CONTROLLER_DETAILS = "Console Quest"
 BINDING_NAME_QUESTIE_CONTROLLER_TRACKER = "Tracker"
 BINDING_NAME_QUESTIE_CONTROLLER_JOURNAL = "Open Field Journal"
 
-local trackerMenu = QuestieLoader:ImportModule("TrackerMenu")
-local questiePopup = QuestieLoader:ImportModule("QuestiePopup")
-local trackerData = QuestieLoader:ImportModule("TrackerData")
-local questDB = QuestieLoader:ImportModule("QuestieDB")
-local questLib = QuestieLoader:ImportModule("QuestieLib")
-local trackerUtils = QuestieLoader:ImportModule("TrackerUtils")
-local compat = QuestieLoader:ImportModule("QuestieCompat")
-local mapEligibility = QuestieLoader:ImportModule("TrackerMapEligibility")
-local distanceUtils = QuestieLoader:ImportModule("DistanceUtils")
-local zones = QuestieLoader:ImportModule("ZoneDB")
-local questCache = QuestieLoader:ImportModule("QuestLogCache")
-local toggleQuestNotes = QuestieLoader:ImportModule("MapIconVisibility").ToggleQuestNotes
-    or QuestieLoader:ImportModule("QuestieQuest").ToggleQuestNotes
+-- Each compatibility module can be withheld independently of the public API.
+local function OptionalTrackerModule(import)
+    if not QuestieLoader then return end
+    local ok, module = pcall(import)
+    if ok and type(module) == "table" and not (issecretvalue and issecretvalue(module))
+        and not (issecrettable and issecrettable(module)) then return module end
+end
+
+local trackerMenu = OptionalTrackerModule(function() return QuestieLoader:ImportModule("TrackerMenu") end)
+local questData = addon.QuestData
+local trackerUtils = OptionalTrackerModule(function() return QuestieLoader:ImportModule("TrackerUtils") end)
+local questieAPI = Questie.API
 
 local sorts = {
     {"byZone", "Zone"},
@@ -213,6 +212,7 @@ local resumeState, resumeTimer
 local mapReturn
 local mapCenterRequest
 local actionReturn
+local wowhead
 local OpenTracker, ShowControllerPanel
 local closeMapDetails
 local dungeonGroupSearch
@@ -259,6 +259,57 @@ local xpOptions = {
 local xpCommands, xpDefaultsOn = {}, {}
 for _, choice in ipairs(xpOptions) do
     xpCommands[choice[2]], xpDefaultsOn[choice[3]] = choice, true
+end
+
+-- Tooltip choices are menu callbacks, shared by the journal and map menus.
+local tooltipDefaults = {}
+local function TooltipMode(label, key)
+    local options = {"Questie", "On", "Off"}
+    local function Index()
+        local value = GetJournalSettings()[key]
+        return value == nil and 1 or value and 2 or 3
+    end
+    local function Select(index)
+        if InCombatLockdown() or not options[index] then return end
+        local settings = GetJournalSettings()
+        if index == 1 then settings[key] = nil else settings[key] = index == 2 end
+        if addon.InvalidatePanQuestTooltip then addon.InvalidatePanQuestTooltip() end
+    end
+    return {label, key = key, icon = "tools", action = "Next mode", modes = options, selectMode = Select,
+        value = function() return options[Index()] end,
+        adjust = function(direction) Select((Index() - 1 + direction) % #options + 1) end}
+end
+
+local function TooltipCategory(title, preview, choices)
+    local keys = {}
+    local function Refresh(key)
+        if preview == addon.PreviewNPCTooltip then
+            if addon.RefreshNPCTooltip then addon.RefreshNPCTooltip() end
+        else
+            if addon.InvalidatePanQuestTooltip then addon.InvalidatePanQuestTooltip() end
+            if (not key or key == "mapQuestTags" or key == "mapQuestNotes") and addon.RefreshCursorQuestTooltip then
+                addon.RefreshCursorQuestTooltip()
+            end
+        end
+    end
+    for _, choice in ipairs(choices) do
+        local key = choice[3]
+        keys[#keys + 1] = key or choice.key
+        if key then
+            tooltipDefaults[key] = choice.default ~= false
+            choice.icon = choice.icon or "note"
+            choice[2] = function(settings)
+                settings[key] = not GetSettingValue(key)
+                Refresh(key)
+            end
+        end
+    end
+    local function Reset(settings)
+        for _, key in ipairs(keys) do settings[key] = nil end
+        Refresh()
+    end
+    return {title = title, icon = "note", choices = choices, reset = Reset, preview = preview,
+        layout = #choices > 9 and "compact" or nil}
 end
 
 local function FieldSettingChoice(title, key, group, previewBackdrop)
@@ -322,6 +373,30 @@ local categories = {
             value = function() return addon.AdjustWaypointProvider() end,
             adjust = function(direction) addon.AdjustWaypointProvider(direction) end},
     }},
+    TooltipCategory("NPC Tooltips", addon.PreviewNPCTooltip, {
+        {"Quest XP", nil, "npcQuestXP", icon = "watch"},
+        {"Chain and dungeon tags", nil, "npcQuestTags"},
+        {"Show in combat", nil, "npcInCombat", group = "Visibility"},
+        {"Show in instances", nil, "npcInInstances", default = false},
+        {"Quest offers", nil, "npcOffers", group = "Add details to"},
+        {"Turn-ins", nil, "npcTurnIns"},
+        {"Active objectives", nil, "npcObjectives"},
+    }),
+    TooltipCategory("Map Tooltips", addon.PreviewMapTooltip, {
+        {"Chain and dungeon tags", nil, "mapQuestTags", group = "Cursor and pan"},
+        {"Journal notes and requirements", nil, "mapQuestNotes"},
+        {"Group nearby pins", nil, "panGroupPins", group = "Pan mode"},
+        {"Quest giver names", nil, "panGivers"},
+        {"Objective progress", nil, "panProgress"},
+        TooltipMode("Party progress", "panParty"),
+        {"Quest descriptions", nil, "panDescriptions", group = "Expanded tooltip"},
+        {"Targets and levels", nil, "panTargets"},
+        {"Quest XP", nil, "panXP", icon = "watch"},
+        {"Money", nil, "panMoney"},
+        {"Reputation", nil, "panReputation"},
+        TooltipMode("Next in chain", "panFollowUps"),
+        TooltipMode("Breadcrumb quests", "panBreadcrumbs"),
+    }),
     {title = "Quest Object Nameplates", reset = "resetnameplates", icon = "focus", choices = nameplateChoices},
     {title = "XP Tracker", reset = "resetxp", icon = "watch", choices = xpOptions},
 }
@@ -448,6 +523,42 @@ local function GetCurrentDungeonName()
 end
 
 do
+    local function PositionPreview(menu)
+        local tip = menu.preview
+        local left, right = menu:GetLeft(), menu:GetRight()
+        if not (tip and tip:IsShown() and left and right) then return end
+        local scale = UIParent:GetEffectiveScale() / menu:GetEffectiveScale()
+        local before, after = left - UIParent:GetLeft() * scale, UIParent:GetRight() * scale - right
+        local width, height = tip:GetSize()
+        if width <= 0 or height <= 0 then return end
+        local fit = math.min(1, (math.max(before, after) - 20) / width, (UIParent:GetHeight() * scale - 20) / height)
+        tip:SetScale(math.max(0.5, fit))
+        tip:ClearAllPoints()
+        if before > after then
+            tip:SetPoint("TOPRIGHT", menu, "TOPLEFT", -12, 0)
+        else
+            tip:SetPoint("TOPLEFT", menu, "TOPRIGHT", 12, 0)
+        end
+    end
+
+    local function DrawPreview(menu)
+        local choice = menu.previewChoice
+        if not choice or not menu:IsVisible() then return end
+        local tip = menu.preview
+        if not tip then
+            tip = addon.CreateFrame("GameTooltip", "SettingsPreview", menu, "GameTooltipTemplate")
+            tip:SetFrameStrata("TOOLTIP")
+            tip:SetClampedToScreen(true)
+            tip:EnableMouse(false)
+            menu.preview = tip
+        end
+        tip:SetOwner(menu, "ANCHOR_NONE")
+        tip:ClearLines()
+        menu.drawPreview(tip, choice[3] or choice.key, GetJournalSettings())
+        tip:Show()
+        PositionPreview(menu)
+    end
+
     local function CreatePanelMenu(title, choices, onChoose, close, backLabel, layout)
         local menuRole = "JournalMenu" .. title:gsub("[^%w]", "")
         local menu = addon.CreateFrame("Frame", menuRole, panel, "BackdropTemplate")
@@ -498,6 +609,10 @@ do
             local height = self.rowsBottom + noteHeight + 11 + hintHeight
             if self:IsShown() and panel:GetHeight() ~= height then
                 panel:SetHeight(height)
+            end
+            if self.drawPreview then
+                self.previewChoice = choice
+                DrawPreview(self)
             end
         end
 
@@ -849,8 +964,17 @@ do
     local categoryChoices = {}
     for _, category in ipairs(categories) do
         AddCategoryReset(category)
-        category.menu = CreateSettingsMenu(category.title, category.choices, ChooseSetting, BackToSettings, "Back")
+        category.menu = CreateSettingsMenu(category.title, category.choices, ChooseSetting, BackToSettings, "Back", category.layout)
         category.menu.GetValue = function(_, key) return GetSettingValue(key) end
+        if category.preview then
+            local menu = category.menu
+            menu.drawPreview, menu.PositionPreview = category.preview, PositionPreview
+            menu:HookScript("OnShow", DrawPreview)
+            menu:HookScript("OnHide", function(self)
+                self.previewChoice = nil
+                if self.preview then self.preview:Hide() end
+            end)
+        end
         categoryChoices[#categoryChoices + 1] = SettingsPageChoice(category)
     end
     categoryChoices[#categoryChoices + 1] = {
@@ -868,13 +992,45 @@ function addon.RefreshDungeonTrackerMenu()
     end
 end
 
+-- Questie has public focus commands but no focused-ID getter. Blizzard
+-- supertracking can point at a different quest and must never authorize a clear.
+local function ReadFocusField(source, key)
+    return source[key]
+end
+
+local function FocusField(source, key)
+    if (issecretvalue and issecretvalue(source)) or type(source) ~= "table"
+        or (issecrettable and issecrettable(source)) then return end
+    local ok, value = pcall(ReadFocusField, source, key)
+    if ok and not (issecretvalue and issecretvalue(value)) then return value, true end
+end
+
+local function ValidFocusId(id)
+    return not (issecretvalue and issecretvalue(id)) and type(id) == "number" and id > 0 and id % 1 == 0
+end
+
+local function GetQuestieFocusId()
+    local character = FocusField(FocusField(Questie, "db"), "char")
+    local id, known = FocusField(character, "TrackerFocus")
+    -- A readable nil is the normal unfocused state. A blocked read is not.
+    if known and (id == nil or ValidFocusId(id)) then return id, true end
+end
+
+local function FocusReady()
+    return FocusField(questieAPI, "isReady") == true and questieAPI == FocusField(Questie, "API")
+end
+
+local function FocusMethod(key)
+    local method = FocusField(questieAPI, key)
+    if type(method) == "function" then return method end
+end
+
 local function GetDisplayedFocusId()
-    local id = compat.GetSuperTrackedQuestID and compat.GetSuperTrackedQuestID()
-    if not (issecretvalue and issecretvalue(id)) and type(id) == "number" and id > 0 then
-        return id
+    if C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID then
+        local ok, id = pcall(C_SuperTrack.GetSuperTrackedQuestID)
+        if ok and ValidFocusId(id) then return id end
     end
-    local character = Questie.db and Questie.db.char
-    return character and character.TrackerFocus
+    return (GetQuestieFocusId())
 end
 addon.GetDisplayedTrackerFocusID = GetDisplayedFocusId
 
@@ -898,12 +1054,18 @@ TrackerSort = function(direction)
 end
 
 local function GetFocusTarget(id)
-    if not (id and trackerMenu.addFocusUnfocusOption and trackerData.ContainsQuest(id)) then return end
-    local quest = trackerData.GetQuest(id)
-    if not quest then return end
-    if Questie.db.char.TrackerFocus == id then return quest, true end
-    local capabilities = mapEligibility.GetCapabilities and mapEligibility.GetCapabilities(quest)
-    if capabilities and capabilities.canFocusQuest then return capabilities.quest, false end
+    if not (ValidFocusId(id) and FocusReady() and FocusMethod("SetFocusQuest")
+        and FocusMethod("ClearFocusQuest")) then return end
+    local current, known = GetQuestieFocusId()
+    if not known then return end
+    -- Unfocus needs confirmed ownership, even if objective data is unavailable.
+    -- Otherwise the map could clear only Blizzard's highlight.
+    if current == id then
+        if addon.IsQuestInLog(id) then return true, true, current end
+        return
+    end
+    local ok, _, capabilities = pcall(addon.GetQuestActionContext, id)
+    if ok and capabilities and capabilities.canFocusQuest then return true, false, current end
 end
 
 function addon.GetQuestieFocusState(id)
@@ -916,7 +1078,7 @@ function addon.IsControllerQuestTracked(id)
 end
 
 local function CanHideTrackerQuest(id)
-    return id and trackerData.ContainsQuest(id) and addon.IsControllerQuestTracked(id)
+    return id and addon.IsQuestInLog(id) and addon.IsControllerQuestTracked(id)
 end
 
 local function RefreshLegend(entry)
@@ -933,7 +1095,7 @@ local function RefreshLegend(entry)
     local left, right, action, shortcut, extra
     if entry and entry.expandable then left = entry.isCollapsed and "Expand" or "Collapse" end
     if entry and entry.id then
-        if trackerMenu.GetMenuForQuest and trackerData.ContainsQuest(entry.id) then right = "Actions" end
+        if addon.IsQuestInLog(entry.id) then right = "Actions" end
         action = "Details"
         local focusTarget, focused = GetFocusTarget(entry.id)
         if focusTarget then shortcut = focused and "Unfocus" or "Focus" end
@@ -1036,6 +1198,7 @@ local function AnchorTrackerPanel()
     if not anchored or oldX ~= x or oldY ~= -topInset then
         panel:SetPoint("TOPLEFT", UIParent, "TOPLEFT", x, -topInset)
     end
+    if activeMenu and activeMenu.PositionPreview then activeMenu:PositionPreview() end
     if details:IsShown() then details:UpdatePosition() end
 end
 
@@ -1070,37 +1233,39 @@ dragHeader:SetScript("OnDragStop", FinishDrag)
 dragHeader:SetScript("OnHide", FinishDrag)
 
 local function QuestTurnInDestination(id)
-    if not id then return end
-    local quest = trackerData.GetQuest(id)
-    local inLog = trackerData.ContainsQuest(id) or (C_QuestLog and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id))
-    local ready = inLog and ((C_QuestLog and C_QuestLog.ReadyForTurnIn and C_QuestLog.ReadyForTurnIn(id))
-        or (quest and quest.IsComplete and quest:IsComplete() == 1))
-    if not ready then return end
-    local finishers = questDB.QueryQuestSingle and questDB.QueryQuestSingle(id, "finishedBy")
-    if not (finishers and distanceUtils.GetNearestFinisherOrStarter and zones.GetUiMapIdByAreaId) then return end
-    local spawn, area = distanceUtils.GetNearestFinisherOrStarter({NPC = finishers[1], GameObject = finishers[2]})
-    local map = spawn and area and zones:GetUiMapIdByAreaId(area)
-    if map and map > 0 then return map, quest, spawn, true end
+    if not id or not addon.IsQuestInLog(id) or not addon.IsQuestReadyForTurnIn(id) then return end
+    local finishers = questData.GetQuestFinishers(id)
+    if not (finishers and questData.GetNearestEndpoint and questData.GetUiMapIdByAreaId) then return end
+    local spawn, area = questData.GetNearestEndpoint(finishers)
+    local map = spawn and area and questData.GetUiMapIdByAreaId(area)
+    -- FlashFinisher only needs the ID to locate the quest's existing pins.
+    if map and map > 0 then return map, {Id = id}, spawn, true end
 end
 
 local function QuestMapDestination(id)
     if not id then return end
     local turnInMap, turnInQuest, turnInSpawn = QuestTurnInDestination(id)
     if turnInMap then return turnInMap, turnInQuest, turnInSpawn, true end
-    local quest = trackerData.GetQuest(id)
-    local capabilities = mapEligibility.GetCapabilities and mapEligibility.GetCapabilities(quest)
-    if capabilities and capabilities.canNavigateQuest then
-        local spawn, areaId = distanceUtils.GetNearestSpawnForQuest(quest)
-        local mapId = spawn and areaId and zones:GetUiMapIdByAreaId(areaId)
-        if mapId and mapId > 0 then return mapId, capabilities.quest, spawn end
+    local quest, capabilities, accepted = addon.GetQuestActionContext(id)
+    if accepted then
+        local matched = capabilities and capabilities.canNavigateQuest
+        local ok, spawn, areaId, verified = pcall(questData.GetNearestLogObjective, id, quest, matched)
+        -- Nearest can include markers linked to a completed step. Use it
+        -- only when the live log cannot resolve the full set of targets.
+        if not verified and matched then
+            ok, spawn, areaId = pcall(questData.GetNearestQuestLocation, quest)
+        end
+        local mapId = ok and spawn and areaId and questData.GetUiMapIdByAreaId(areaId)
+        -- Highlighting only needs the ID. A native location grants no
+        -- Questie focus or pin-toggle permissions.
+        if mapId and mapId > 0 then return mapId, capabilities and capabilities.quest or {Id = id}, spawn end
     end
 
     if addon.GetDungeonQuestStarter then
         local startMap, spawn = addon.GetDungeonQuestStarter(id)
         if startMap then return startMap, nil, spawn end
     end
-    local mapId = compat.GetQuestUiMapID and compat.GetQuestUiMapID(id)
-    if type(mapId) == "number" and mapId > 0 then return mapId end
+    return questData.GetQuestUiMapID(id)
 end
 
 local function QuestMapLabel(id)
@@ -1108,13 +1273,9 @@ local function QuestMapLabel(id)
     if map then return turnIn and "Show turn-in" or "Show on map", turnIn end
 end
 
-local function HasWowheadDialog()
-    return questiePopup.Show and questiePopup.Dialogs and questiePopup.Dialogs.QUESTIE_WOWHEAD_URL
-end
-
 local function CanOpenDetailsActions(id)
-    return id and addon.IsQuestieReady() and (HasWowheadDialog() or (trackerMenu.GetMenuForQuest and mapEligibility.GetCapabilities
-        and trackerData.ContainsQuest(id) and trackerData.GetQuest(id)))
+    -- The copy action also works for quests outside the log.
+    return id and addon.IsQuestieReady()
 end
 
 local function DetailsActionQuestID()
@@ -1125,9 +1286,7 @@ local function DetailsActionQuestID()
     local row = details.focused
     local quest = row and row.quest
     if not (quest and quest.id) then return end
-    local function InLog(id)
-        return trackerData.ContainsQuest(id) or (C_QuestLog and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id))
-    end
+    local InLog = addon.IsQuestInLog
     if InLog(quest.id) then return quest.id end
     if quest.dungeonObjective and InLog(quest.dungeonObjective.id) then return quest.dungeonObjective.id end
     for index = #(quest.prerequisites or {}), 1, -1 do
@@ -1532,49 +1691,78 @@ local function RefreshAfterLayout()
     QueueControlsRefresh()
 end
 
-local function OnQuestFocusChanged()
-    RefreshAfterLayout()
-end
-
+-- Questie can change focus without changing Blizzard supertracking.
+-- Keep external changes visible until Questie offers a focus callback.
 for _, method in ipairs({"FocusQuest", "UnFocus"}) do
-    if type(trackerUtils[method]) == "function" then
-        hooksecurefunc(trackerUtils, method, OnQuestFocusChanged)
+    if trackerUtils then
+        pcall(function()
+            if type(trackerUtils[method]) == "function" then
+                hooksecurefunc(trackerUtils, method, RefreshAfterLayout)
+            end
+        end)
     end
 end
 
 local function ChangeVisibility(id)
-    if not id or not trackerData.ContainsQuest(id) or InCombatLockdown() then
+    if not id or not addon.IsQuestInLog(id) or InCombatLockdown() then
         return
     end
     field:ToggleWatch(id)
     RefreshAfterLayout()
 end
 
-local function ChangeFocus(id)
+local function SetQuestieFocus(id, expected, clear)
+    if not (ValidFocusId(id) and FocusReady() and addon.IsQuestInLog(id)) then return false end
+    local command = FocusMethod(clear and "ClearFocusQuest" or "SetFocusQuest")
+    -- ClearFocusQuest takes no ID. Recheck ownership immediately before
+    -- either operation, then verify the result before watching or syncing.
+    local current, known = GetQuestieFocusId()
+    if not command or not known or current ~= expected or InCombatLockdown() then return false end
+    local ok, result
+    if clear then ok, result = pcall(command) else ok, result = pcall(command, id) end
+    if not ok or (issecretvalue and issecretvalue(result)) or result ~= true then return false end
+    current, known = GetQuestieFocusId()
+    return known and current == (not clear and id or nil)
+end
+
+local progressSnapshots, changedQuests = {}, {}
+
+function addon.CancelPendingAutoFocus()
+    pendingAutoFocus = nil
+    -- Older callbacks still need to update the baseline. Only a later
+    -- progress notification can supersede a successful manual selection.
+    for _, change in pairs(changedQuests) do change.silent = true end
+end
+
+local function ChangeFocus(id, expectedFocused)
     if InCombatLockdown() then return end
-    local quest, wasFocused = GetFocusTarget(id)
-    if not quest then return end
-    local actions = {}
-    trackerMenu.addFocusUnfocusOption(actions, quest)
-    if not actions[1] then return end
-    actions[1].func()
-    if not wasFocused and Questie.db.char.TrackerFocus == id and not field:IsWatched(id) then
-        field:ToggleWatch(id)
-    end
+    local canToggle, wasFocused, current = GetFocusTarget(id)
+    if not canToggle or (expectedFocused ~= nil and wasFocused ~= expectedFocused) then return end
+    if not SetQuestieFocus(id, current, wasFocused) then return end
+    addon.CancelPendingAutoFocus()
+    if not wasFocused and addon.IsQuestInLog(id) then pcall(field.ToggleWatch, field, id, true) end
     RefreshAfterLayout()
 end
 
 addon.ToggleQuestieFocus = ChangeFocus
 
-local progressSnapshots = {}
-local canAutoFocus = questCache and questCache.CheckForChanges and questCache.questLog_DO_NOT_MODIFY
-    and trackerUtils.FocusQuest and toggleQuestNotes
+local reasons = FocusField(FocusField(questieAPI, "Enums"), "QuestUpdateTriggerReason")
+local updateReasons = {
+    QUEST_UPDATED = FocusField(reasons, "QUEST_UPDATED"),
+    QUEST_ACCEPTED = FocusField(reasons, "QUEST_ACCEPTED"),
+    QUEST_ABANDONED = FocusField(reasons, "QUEST_ABANDONED"),
+    QUEST_TURNED_IN = FocusField(reasons, "QUEST_TURNED_IN"),
+}
+local canAutoFocus = updateReasons.QUEST_UPDATED
+    and FocusMethod("RegisterForQuestUpdates") and FocusMethod("RegisterOnReady")
+    and FocusMethod("SetFocusQuest") and C_QuestLog and C_QuestLog.GetInfo
+    and C_QuestLog.GetQuestObjectives and C_QuestLog.IsComplete and C_QuestLog.IsFailed
 
 GetSettingValue = function(key)
     if key == "autoFocusOnProgress" and not canAutoFocus then return end
     if key == "skipObjectives" and not addon.ApplyObjectiveFilter then return end
     if key == "showQuestObjectNameplates" and not addon.RefreshQuestObjectNameplate then return end
-    if xpDefaultsOn[key] or key == "trackCurrentDungeonQuests" or key == "showDungeonRun"
+    if tooltipDefaults[key] or xpDefaultsOn[key] or key == "trackCurrentDungeonQuests" or key == "showDungeonRun"
         or key == "showQuestObjectNameplates" or key == "autoFocusOnProgress" or key == "autoCollapseCompletedQuests"
         or key == "showTrackerPartyTooltips" or key == "autoSelectDungeon" or key == "skipObjectives" then
         return GetJournalSettings()[key] ~= false
@@ -1623,22 +1811,21 @@ function addon.PopulateMapSettingsMenu(root)
     end
 end
 
-local function HasQuestProgress(previous, current)
-    if not previous or previous == current then return false end
-    if previous.isComplete ~= 1 and current.isComplete == 1 then return true end
-    for index, objective in pairs(current.objectives) do
-        local old = previous.objectives[index]
-        -- Questie can normalize display counts on completion. Compare the raw progress instead.
-        if old and old.type == objective.type and not old.raw_finished
-            and (objective.raw_finished or (objective.raw_numFulfilled or 0) > (old.raw_numFulfilled or 0)) then
-            return true
-        end
-    end
-    return false
+local function IsTrackedQuest(id)
+    return addon.IsQuestInLog(id) and addon.IsControllerQuestTracked(id)
 end
 
-local function IsTrackedQuest(id)
-    return trackerData.ContainsQuest(id) and addon.IsControllerQuestTracked(id)
+local function FocusProgressQuest(id, current, displayed)
+    if current ~= id then return SetQuestieFocus(id, current) end
+
+    -- The displayed quest differs, but Questie already focuses this one.
+    -- Its setter skips both eligibility and Blizzard supertracking in this case.
+    if not (C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID) then return false end
+    local ok, _, capabilities = pcall(addon.GetQuestActionContext, id, true)
+    if not (ok and capabilities and capabilities.canFocusQuest and SetQuestieFocus(id, current)
+        and not InCombatLockdown() and IsTrackedQuest(id) and GetDisplayedFocusId() == displayed) then return false end
+    local synced, result = pcall(C_SuperTrack.SetSuperTrackedQuestID, id)
+    return synced and not (issecretvalue and issecretvalue(result)) and result ~= false
 end
 
 local function ScheduleAutoFocus()
@@ -1651,14 +1838,15 @@ local function ScheduleAutoFocus()
         pendingAutoFocus = nil
         if not candidates or not GetSettingValue("autoFocusOnProgress") then return end
 
+        local owner, known = GetQuestieFocusId()
+        if not known then return end
         local current = GetDisplayedFocusId()
         for _, id in ipairs(candidates) do
             if id == current and IsTrackedQuest(id) then return end
         end
         table.sort(candidates)
         for _, id in ipairs(candidates) do
-            if IsTrackedQuest(id) and trackerUtils:FocusQuest(id) then
-                toggleQuestNotes(false)
+            if IsTrackedQuest(id) and FocusProgressQuest(id, owner, current) then
                 field:QueueRefresh()
                 return
             end
@@ -1666,31 +1854,96 @@ local function ScheduleAutoFocus()
     end)
 end
 
-local function ScanQuestProgress(seed)
-    local nextSnapshots, candidates = {}, {}
-    -- Cache entries are replaced on progress. Keep references and read only Questie's raw fields.
-    for id, quest in pairs(questCache.questLog_DO_NOT_MODIFY) do
-        nextSnapshots[id] = quest
-        if not seed and HasQuestProgress(progressSnapshots[id], quest) and IsTrackedQuest(id) then
-            candidates[#candidates + 1] = id
+local scanScheduled
+
+local function ForgetQuestProgress(id)
+    progressSnapshots[id], changedQuests[id] = nil, nil
+    if pendingAutoFocus then
+        for index = #pendingAutoFocus, 1, -1 do
+            if pendingAutoFocus[index] == id then table.remove(pendingAutoFocus, index) end
         end
     end
-    progressSnapshots = nextSnapshots
+end
+
+local function ScanQuestProgress()
+    scanScheduled = nil
+    local changed, candidates = changedQuests, {}
+    changedQuests = {}
+    if not (FocusReady() and GetSettingValue("autoFocusOnProgress")) then return end
+    for id, change in pairs(changed) do
+        local current = addon.IsQuestInLog(id) and addon.ReadQuestProgress(id, progressSnapshots[id])
+        if not current then
+            -- A restricted or late read cannot replace the last usable counts.
+            if change.retries > 0 then
+                change.retries = change.retries - 1
+                changedQuests[id] = change
+            end
+        elseif current.failed then
+            ForgetQuestProgress(id)
+        else
+            if not change.silent and addon.HasQuestProgress(progressSnapshots[id], current)
+                and addon.IsControllerQuestTracked(id) then
+                candidates[#candidates + 1] = id
+            end
+            progressSnapshots[id] = current
+        end
+    end
+    if next(changedQuests) then
+        scanScheduled = true
+        C_Timer.After(0.25, ScanQuestProgress)
+    end
     if #candidates > 0 then
         pendingAutoFocus = candidates
         ScheduleAutoFocus()
     end
 end
 
-if canAutoFocus then
-    hooksecurefunc(questCache, "CheckForChanges", function()
-        if GetSettingValue("autoFocusOnProgress") then ScanQuestProgress() end
-    end)
-    if questCache.RemoveQuest then
-        hooksecurefunc(questCache, "RemoveQuest", function(id)
-            progressSnapshots[id] = nil
-        end)
+local function QueueQuestProgress(id)
+    -- Questie can send one callback per objective for the same change.
+    changedQuests[id] = {retries = 2}
+    if not scanScheduled then
+        scanScheduled = true
+        C_Timer.After(0, ScanQuestProgress)
     end
+end
+
+local function SeedQuestProgress(id)
+    progressSnapshots[id] = addon.ReadQuestProgress(id)
+    if not progressSnapshots[id] then QueueQuestProgress(id) end
+end
+
+local function SeedQuestLog(snapshots, retries)
+    if snapshots ~= progressSnapshots or not FocusReady() or not GetSettingValue("autoFocusOnProgress") then return end
+    local ids = addon.GetJournalQuestLogIDs()
+    if ids then
+        for id in pairs(ids) do
+            if not snapshots[id] then SeedQuestProgress(id) end
+        end
+    elseif retries > 0 then
+        C_Timer.After(0.25, function() SeedQuestLog(snapshots, retries - 1) end)
+    end
+end
+
+local function ResetQuestProgress()
+    pendingAutoFocus, progressSnapshots, changedQuests = nil, {}, {}
+    if canAutoFocus then SeedQuestLog(progressSnapshots, 2) end
+end
+
+if canAutoFocus then
+    local function OnUpdate(id, _, reason)
+        if (issecretvalue and issecretvalue(reason)) or reason == nil or not FocusReady()
+            or not GetSettingValue("autoFocusOnProgress") or not ValidFocusId(id) then return end
+        if reason == updateReasons.QUEST_TURNED_IN or reason == updateReasons.QUEST_ABANDONED then
+            ForgetQuestProgress(id)
+        elseif reason == updateReasons.QUEST_ACCEPTED then
+            ForgetQuestProgress(id)
+            SeedQuestProgress(id)
+        elseif reason == updateReasons.QUEST_UPDATED then
+            QueueQuestProgress(id)
+        end
+    end
+    canAutoFocus = pcall(FocusMethod("RegisterOnReady"), ResetQuestProgress)
+        and pcall(FocusMethod("RegisterForQuestUpdates"), OnUpdate)
 end
 
 local function ChangeExpansion(entry)
@@ -1939,14 +2192,58 @@ local function CenterOpenedMap(request)
     C_Timer.After(0, CenterWhenReady)
 end
 
+local function OpenQuestMap(mapId)
+    local map = WorldMapFrame
+    local readable, current = pcall(function()
+        local shown = map and map:IsShown()
+        if not (issecretvalue and issecretvalue(shown)) and shown then return map:GetMapID() end
+    end)
+    local opening = not readable or (issecretvalue and issecretvalue(current)) or current ~= mapId
+    if C_Map and C_Map.OpenWorldMap then
+        local ok, opened = pcall(C_Map.OpenWorldMap, mapId)
+        return ok and not (issecretvalue and issecretvalue(opened)) and opened ~= false, opening
+    end
+    if not (map and map.IsShown and map.Show and map.SetMapID) then return false end
+    local ok = pcall(function()
+        if not map:IsShown() then map:Show() end
+        map:SetMapID(mapId)
+    end)
+    return ok, opening
+end
+
+local function HighlightQuestPins(id, quest, opening)
+    -- The public API only pulses placed icons. Until the destination is
+    -- visible, success can mean another pin for this quest on the old view.
+    local function FlashRegistered()
+        if type(trackerUtils.FlashFinisher) == "function" then
+            local result = trackerUtils:FlashFinisher(quest)
+            return not (issecretvalue and issecretvalue(result)) and result ~= false
+        end
+    end
+    if opening and trackerUtils then
+        local ok, flashed = pcall(FlashRegistered)
+        if ok and flashed then return end
+    end
+    if questieAPI and questieAPI.isReady then
+        local ok, flashed = pcall(function()
+            local highlight = questieAPI.HighlightQuestOnMap
+            if type(highlight) == "function" then return highlight(id) end
+        end)
+        if ok and not (issecretvalue and issecretvalue(flashed)) and flashed == true then return end
+    end
+    if not opening and trackerUtils then pcall(FlashRegistered) end
+end
+
 local function OpenJournalMap(mapId, id, quest, spawn)
-    if not (mapId and compat.OpenWorldMap) then return end
+    if InCombatLockdown() or (issecretvalue and issecretvalue(mapId))
+        or type(mapId) ~= "number" or mapId <= 0 or mapId % 1 ~= 0 then return end
     if addon.CancelCenteredQuestPin then addon.CancelCenteredQuestPin() end
     local api = OpenMapAPI
     local request = api and api.IsStitched and api.WorldFromMap and api.ShowWorld
         and {api = api, id = id, mapId = mapId, spawn = spawn}
     mapCenterRequest = request
-    if not compat.OpenWorldMap(mapId) then
+    local opened, opening = OpenQuestMap(mapId)
+    if not opened then
         mapCenterRequest = nil
         return
     end
@@ -1970,7 +2267,7 @@ local function OpenJournalMap(mapId, id, quest, spawn)
     end
     panel:Hide()
     if id then SelectQuestInMapLog(id) end
-    if quest and trackerUtils.FlashFinisher then trackerUtils:FlashFinisher(quest) end
+    if quest then HighlightQuestPins(id, quest, request or opening) end
 end
 
 function QuestieControllerDetails_ShowQuestOnMap(questId)
@@ -2037,6 +2334,104 @@ local function DismissQuestActions()
     end
 end
 
+local function ShowWowheadLink(id)
+    if InCombatLockdown() or (issecretvalue and issecretvalue(id))
+        or type(id) ~= "number" or id <= 0 or id % 1 ~= 0 then return end
+    if not wowhead then
+        local frame = addon.CreateFrame("Frame", "WowheadLink", UIParent, "BackdropTemplate")
+        frame:Hide()
+        frame:SetFrameStrata("DIALOG")
+        frame:SetToplevel(true)
+        frame:SetClampedToScreen(true)
+        frame:SetPoint("TOP", UIParent, "TOP", 0, -135)
+        frame:SetSize(440, 140)
+        frame:EnableMouse(true)
+        addon.StyleQuestPanel(frame, 46)
+
+        local heading = frame:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+        heading:SetPoint("TOP", 0, -16)
+        heading:SetWidth(400)
+        frame.heading = heading
+
+        local edit = addon.CreateFrame("EditBox", "WowheadURL", frame)
+        edit:SetAutoFocus(false)
+        edit:SetFontObject(GameFontHighlight)
+        edit:SetTextInsets(8, 8, 0, 0)
+        edit:SetSize(404, 28)
+        edit:SetPoint("TOP", heading, "BOTTOM", 0, -12)
+        local background = edit:CreateTexture(nil, "BACKGROUND")
+        background:SetAllPoints()
+        background:SetColorTexture(0, 0, 0, 0.8)
+        frame.edit = edit
+
+        local function Close() frame:Hide() end
+        local close = addon.CreateFrame("Button", "WowheadClose", frame, "UIPanelButtonTemplate")
+        close:SetPoint("TOP", edit, "BOTTOM", 0, -12)
+        close:SetSize(144, 26)
+        close:SetScript("OnClick", Close)
+        frame.close = close
+        edit:SetScript("OnEnterPressed", Close)
+        edit:SetScript("OnEscapePressed", Close)
+        edit:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+        edit:SetScript("OnKeyDown", function(_, key)
+            if key ~= "C" or not IsControlKeyDown() then return end
+            -- Let WoW copy the selection before closing. A reopened link,
+            -- even for the same quest, belongs to a different request.
+            local request = frame.request
+            C_Timer.After(0.1, function()
+                if not request or frame.request ~= request or not frame:IsVisible() then return end
+                Close()
+                local label = "Copied URL to clipboard"
+                local message = addon.TranslateQuestLabel(label) or label
+                if ActionStatus_DisplayMessage then ActionStatus_DisplayMessage(message, true)
+                elseif UIErrorsFrame then UIErrorsFrame:AddMessage(message, 1, 1, 1) end
+            end)
+        end)
+
+        frame:EnableGamePadButton(true)
+        frame:SetScript("OnGamePadButtonDown", function(_, button)
+            if button ~= "PAD2" then return true end
+            Close()
+            return false
+        end)
+        frame:SetScript("OnKeyDown", function(self, key)
+            if InCombatLockdown() then self:EnableKeyboard(false) return end
+            local handled = IsGameMenuInput(key)
+            self:SetPropagateKeyboardInput(not handled)
+            if handled then Close() end
+        end)
+        -- Cooperate with other dialogs when the shared positioning library
+        -- is available. The frame and all input handlers belong to us.
+        local stack = LibStub and LibStub("LibPopupStack-1.0", true)
+        frame:SetScript("OnShow", function(self)
+            if stack then stack:Register(self) end
+        end)
+        frame:SetScript("OnHide", function(self)
+            if stack then stack:Unregister(self) end
+            if self:IsShown() then return end
+            self.request = nil
+            edit:ClearFocus()
+            edit:SetText("")
+        end)
+        wowhead = frame
+    end
+    local lang = GetLocale():sub(1, 2)
+    local path = lang == "en" and "" or (lang == "zh" and "cn" or lang) .. "/"
+    local name = addon.GetLiveQuestTitle(id) or questData.Quest(id, "name")
+    if (issecretvalue and issecretvalue(name)) or type(name) ~= "string" or name == "" then name = nil end
+    wowhead:Hide()
+    wowhead.request = {}
+    wowhead.heading:SetText("Wowhead Link" .. (name and ("\n" .. name) or ""))
+    wowhead:SetHeight(wowhead.heading:GetStringHeight() + 110)
+    wowhead.close:SetText(addon.ControlPrompt("PAD2", "B", CLOSE))
+    wowhead.edit:SetText("https://www.wowhead.com/forever/" .. path .. "quest=" .. id)
+    wowhead:EnableKeyboard(true)
+    wowhead:SetPropagateKeyboardInput(true)
+    wowhead:Show()
+    -- Forcing focus under Forever's Smart Navigation taints controller bindings.
+    if not (SmartNavigation and SmartNavigation:IsShown()) then wowhead.edit:SetFocus() end
+end
+
 local function GroupChatDestination()
     if IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then return "INSTANCE_CHAT", "Instance Chat" end
     if IsInRaid() then return "RAID", "Raid" end
@@ -2044,35 +2439,87 @@ local function GroupChatDestination()
 end
 
 local function AddWowheadAction(options, id)
-    if HasWowheadDialog() then
-        options[#options + 1] = {
-            text = "Wowhead Link",
-            description = "Open a window with a copyable Wowhead link for this quest.",
-            icon = "focus",
-            leaveTracker = true,
-            allowOutsideLog = true,
-            func = function() questiePopup.Show("QUESTIE_WOWHEAD_URL", id) end,
-        }
-    end
+    options[#options + 1] = {
+        text = "Wowhead Link",
+        description = "Open a window with a copyable Wowhead link for this quest.",
+        icon = "focus",
+        leaveTracker = true,
+        allowOutsideLog = true,
+        func = function() ShowWowheadLink(id) end,
+    }
 end
 
-local function AddQuestieAction(options, builder, quest, label, icon, description, leaveTracker)
-    if not trackerMenu[builder] then return end
-    local first = #options + 1
-    trackerMenu[builder](options, quest)
-    for i = first, #options do
-        local option = options[i]
-        option.text, option.icon, option.description, option.leaveTracker = label, icon, description, leaveTracker
+-- Questie owns persistent objective pin visibility and the map redraw.
+-- Only this action still needs its menu builder.
+local function AddQuestPinAction(options, id, actions)
+    if not trackerMenu then return end
+    local quest = actions.quest
+    local function PinOption(current)
+        if not current or not rawequal(current.quest, quest) or quest.Id ~= id or Questie.API.isReady ~= true then return end
+        local hidden = quest.HideIcons
+        if (issecretvalue and issecretvalue(hidden)) or (hidden ~= nil and type(hidden) ~= "boolean") then return end
+        -- Show is a recovery action even if the quest has lost its map targets.
+        if not hidden and not current.canFocusQuest then return end
+        local add = trackerMenu.addShowHideQuestsOption
+        if type(add) ~= "function" then return end
+        local menu = {}
+        add(menu, quest)
+        local toggle = menu[1] and menu[1].func
+        if type(toggle) ~= "function" or (issecretvalue and issecretvalue(toggle)) or quest.HideIcons ~= hidden then return end
+        -- Questie changes the live flag before writing the saved flag. A missing
+        -- store would leave a partial change. Focus can make the flags differ.
+        local saved = Questie.db.char.TrackerHiddenQuests
+        if (issecretvalue and issecretvalue(saved)) or type(saved) ~= "table"
+            or (issecrettable and issecrettable(saved)) then return end
+        local flag = saved[id]
+        if (issecretvalue and issecretvalue(flag)) or (flag ~= nil and type(flag) ~= "boolean") then return end
+        -- New keys can be blocked even in a readable store. Never probe by writing.
+        local meta = getmetatable(saved)
+        if meta ~= nil and rawget(saved, id) == nil
+            and (type(meta) ~= "table" or rawget(meta, "__newindex") ~= nil) then return end
+        return toggle, hidden == true
     end
+    local ok, toggle, hidden = pcall(PinOption, actions)
+    if not ok or not toggle then return end
+    local function Apply()
+        if InCombatLockdown() then return end
+        -- The menu can outlive a tracker refresh or a change to icon visibility.
+        local _, current = addon.GetQuestActionContext(id, true)
+        local apply, nowHidden = PinOption(current)
+        if apply and hidden == nowHidden and not InCombatLockdown() then apply() end
+    end
+    options[#options + 1] = {
+        text = hidden and "Show Questie Objective Pins" or "Hide Questie Objective Pins",
+        icon = hidden and "focus" or "conceal",
+        description = hidden and "Allow Questie to show this quest's objective pins again."
+            or "Hides this quest's objective pins on the map and minimap. Turn-in pins stay visible.",
+        func = function() pcall(Apply) end,
+    }
 end
 
-local function AddQuestLinkActions(options, quest)
+-- Some delivery quests have a finisher before WoW confirms the turn-in.
+-- Revalidate the exact record the player selected before opening its map.
+local function ShowFallbackTurnIn(id, expected)
+    if InCombatLockdown() then return end
+    local _, actions = addon.GetQuestActionContext(id, true)
+    if not actions or not actions.canShowFinisher or actions.quest ~= expected then return end
+    local finishers = questData.GetQuestFinishers(id, expected)
+    local point, area = questData.GetNearestEndpoint(finishers)
+    local map = point and area and questData.GetUiMapIdByAreaId(area)
+    if not map or map <= 0 then return end
+    local opened, opening = OpenQuestMap(map)
+    if opened then HighlightQuestPins(id, expected, opening) end
+end
+
+local function AddQuestLinkActions(options, id, quest)
     if not (C_ChatInfo and C_ChatInfo.SendChatMessage) then return end
-    local link = C_QuestLog and C_QuestLog.GetQuestLink and C_QuestLog.GetQuestLink(quest.Id)
-    local isHyperlink = not (issecretvalue and issecretvalue(link)) and type(link) == "string"
-        and link:find("|Hquest:", 1, true) ~= nil
-    if not isHyperlink then link = trackerData.GetQuestLink and trackerData.GetQuestLink(quest) end
-    if (issecretvalue and issecretvalue(link)) or type(link) ~= "string" or link == "" then return end
+    local link, isHyperlink = addon.GetQuestChatLink(id, nil, true)
+    if not link and quest then
+        -- The accepted ID is known even when Questie withholds its title.
+        local ok, name = pcall(function() return quest.name end)
+        if ok then link, isHyperlink = addon.GetQuestChatLink(id, name, true) end
+    end
+    if not link then return end
     local labelPrefix = isHyperlink and "Post Quest Link in " or "Post Quest Reference in "
     local content = isHyperlink and "quest link" or "quest name and ID"
     local function Add(channel, label, description)
@@ -2099,9 +2546,8 @@ local function ResumeAfterQuestAction(state)
         end
         local popup = StaticPopup_Visible and (StaticPopup_Visible("ABANDON_QUEST")
             or StaticPopup_Visible("ABANDON_QUEST_WITH_ITEMS"))
-        local wowhead = questiePopup.FindVisible and questiePopup.FindVisible("QUESTIE_WOWHEAD_URL")
         local log = QuestLogExFrame or ClassicQuestLog or QuestLogFrame
-        if popup or wowhead or (log and log:IsShown()) or (WorldMapFrame and WorldMapFrame:IsShown())
+        if popup or (wowhead and wowhead:IsShown()) or (log and log:IsShown()) or (WorldMapFrame and WorldMapFrame:IsShown())
             or (GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus()) then
             ResumeAfterQuestAction(state)
             return
@@ -2115,7 +2561,7 @@ local function ActivateQuestAction(index)
     if InCombatLockdown() or not (questActions and questActions:IsShown()) then return end
     local action = questActions.options[index]
     local id = questActions.questId
-    if not (action and (action.allowOutsideLog or trackerData.ContainsQuest(id))) then
+    if not (action and (action.allowOutsideLog or addon.IsQuestInLog(id))) then
         CloseQuestActions()
         return
     elseif action.leaveTracker then
@@ -2210,6 +2656,27 @@ local function ClearQuestActionObjectives(self)
     self.objectiveLoad, self.loadedObjectives, self.loadingObjectives = nil, nil, nil
 end
 
+-- Keep the pin's preview alive only while this particular menu is open.
+-- The client's data event can arrive before all the objective names do.
+local function LoadQuestActionObjectives(self, entry)
+    local attempts, ticker = 0
+    ticker = C_Timer.NewTicker(0.2, function()
+        if self.objectiveLoad ~= ticker or self.pinEntry ~= entry then
+            ticker:Cancel()
+            return
+        end
+        attempts = attempts + 1
+        local ok, objectives = pcall(addon.GetLoadedMapObjectives, entry.id)
+        if not ok then objectives = nil end
+        if not objectives and attempts < 20 then return end
+        ticker:Cancel()
+        self.objectiveLoad, self.loadingObjectives = nil, nil
+        self.loadedObjectives = objectives
+        LayoutQuestActions(self)
+    end)
+    self.objectiveLoad = ticker
+end
+
 local function ShowQuestActions(entry, options, fromMap, closePanel)
     if #options == 0 then return end
     FinishDrag()
@@ -2269,7 +2736,9 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
     questActions.options = options
     ClearQuestActionObjectives(questActions)
     questActions.pinEntry = entry.fromPin and entry or nil
-    questActions.loadingObjectives = entry.fromPin and questLib.ContinueOnQuestObjectivesLoad ~= nil
+    questActions.loadingObjectives = entry.fromPin and C_Timer and type(C_Timer.NewTicker) == "function"
+        and C_QuestLog and type(C_QuestLog.GetQuestObjectives) == "function"
+        and type(HaveQuestData or C_QuestLog.HaveQuestData) == "function"
     questActions.nameText:SetText(entry.text)
     questActions.footerHeight = questActions.footer:SetPrompts({
         {"DIRPADVERTICAL", "↑↓", "Select", disabled = #options < 2},
@@ -2305,15 +2774,7 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
     if details:IsShown() then details:Suspend() end
     chrome:Hide()
     questActions:Show()
-    if questActions.loadingObjectives then
-        local function FinishObjectiveLoad(objectives)
-            if questActions.pinEntry ~= entry then return end
-            questActions.objectiveLoad, questActions.loadingObjectives = nil, nil
-            questActions.loadedObjectives = objectives
-            LayoutQuestActions(questActions)
-        end
-        questActions.objectiveLoad = questLib.ContinueOnQuestObjectivesLoad(entry.id, FinishObjectiveLoad, FinishObjectiveLoad)
-    end
+    if questActions.loadingObjectives then LoadQuestActionObjectives(questActions, entry) end
     if needsRewardData and C_QuestLog and C_QuestLog.RequestLoadQuestByID then
         questActions:RegisterEvent("QUEST_DATA_LOAD_RESULT")
         if not pcall(C_QuestLog.RequestLoadQuestByID, entry.id) then
@@ -2326,10 +2787,8 @@ end
 local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
     if not (entry and entry.id) then return end
     local options, id = {}, entry.id
-    local quest = trackerMenu.GetMenuForQuest and mapEligibility.GetCapabilities
-        and trackerData.ContainsQuest(id) and trackerData.GetQuest(id)
-    local capabilities = quest and mapEligibility.GetCapabilities(quest)
-    if (quest or entry.fromPin) and not fromDetails then
+    local quest, capabilities, accepted = addon.GetQuestActionContext(id)
+    if (accepted or entry.fromPin) and not fromDetails then
         options[#options + 1] = {
             text = "Open Quest Details",
             description = entry.fromPin and "Read the full objectives and rewards in the journal.",
@@ -2368,17 +2827,22 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
         }
     end
     local map, mappedQuest, _, turnIn = QuestMapDestination(id)
-    local showTurnIn = turnIn and (quest or fromDetails or entry.step)
+    local showTurnIn = turnIn and (accepted or fromDetails or entry.step)
     local showUnloggedQuest = not quest and (entry.step or (fromDetails and details.chain))
     if map and (showTurnIn or showUnloggedQuest) then
         options[#options + 1] = {
             text = turnIn and "Show Turn-in on Map" or "Show Quest on Map",
             icon = turnIn and "turnIn" or "dungeon",
-            allowOutsideLog = not quest,
+            allowOutsideLog = not accepted,
             func = function() ShowTrackerQuestOnMap(entry) end,
         }
     elseif mappedQuest and capabilities and capabilities.canShowFinisher then
-        AddQuestieAction(options, "addShowFinisherOnMapOption", capabilities.quest, "Show Turn-in on Map", "turnIn", nil, true)
+        options[#options + 1] = {
+            text = "Show Turn-in on Map",
+            icon = "turnIn",
+            leaveTracker = true,
+            func = function() ShowFallbackTurnIn(id, capabilities.quest) end,
+        }
     end
     if addon.GetQuestWaypoint() then
         options[#options + 1] = {
@@ -2407,7 +2871,7 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
             end,
         }
     end
-    if quest then
+    if accepted then
         local tracked = addon.IsControllerQuestTracked(id)
         options[#options + 1] = {
             text = tracked and "Hide Quest from Tracker" or "Show Quest in Tracker",
@@ -2417,12 +2881,12 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
         }
     end
     local route = fromDetails and details.chain
-    if (quest or route) and addon.CanShareQuest and addon.CanShareQuest(id) then
+    if (accepted or route) and addon.CanShareQuest and addon.CanShareQuest(id) then
         options[#options + 1] = {
             text = "Share Quest with Party",
             description = "Offer this quest to party members who can accept it.",
             icon = "share",
-            allowOutsideLog = not quest,
+            allowOutsideLog = not accepted,
             func = function() addon.ShareQuests({id}) end,
         }
     end
@@ -2436,19 +2900,21 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
             func = function() addon.ShareQuests(addon.GetDungeonShareQuests(route)) end,
         }
     end
-    local original = capabilities and capabilities.quest
-    if original and (capabilities.canFocusQuest or original.HideIcons) then
-        local hidden = original.HideIcons
-        AddQuestieAction(options, "addShowHideQuestsOption", original,
-            hidden and "Show Questie Objective Pins" or "Hide Questie Objective Pins", hidden and "focus" or "conceal",
-            hidden and "Allow Questie to show this quest's objective pins again."
-                or "Hides this quest's objective pins on the map and minimap. Turn-in pins stay visible.")
-    end
-    if quest then AddQuestLinkActions(options, quest) end
-    if quest or fromDetails or fromMap or entry.step then AddWowheadAction(options, id) end
-    if quest then
-        AddQuestieAction(options, "addAbandonedQuest", quest, "Abandon Quest", "abandon",
-            "Ask for confirmation before removing the quest from your log.", true)
+    if capabilities and capabilities.quest then AddQuestPinAction(options, id, capabilities) end
+    if accepted then AddQuestLinkActions(options, id, quest) end
+    if accepted or fromDetails or fromMap or entry.step then AddWowheadAction(options, id) end
+    if accepted and addon.CanRequestAbandon(id) then
+        options[#options + 1] = {
+            text = "Abandon Quest",
+            description = "Ask for confirmation before removing the quest from your log.",
+            icon = "abandon",
+            leaveTracker = true,
+            func = function()
+                if not addon.RequestQuestAbandon(id) then
+                    print("Console Quest: Could not open the confirmation. Check your quest log and try again.")
+                end
+            end,
+        }
     end
     return ShowQuestActions(entry, options, fromMap, closePanel)
 end
@@ -2472,9 +2938,8 @@ function field.OnQuestClick(entry, button)
     if not (entry and entry.id) or InCombatLockdown() then return end
     local binding = mouse.GetClickBinding(button)
     if binding == "Shift-LeftButton" and ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow() then
-        local quest = trackerData.GetQuest(entry.id)
-        local link = quest and trackerData.GetQuestLink and trackerData.GetQuestLink(quest)
-            or (C_QuestLog and C_QuestLog.GetQuestLink and C_QuestLog.GetQuestLink(entry.id))
+        local name = addon.IsQuestInLog(entry.id) and (entry.name or (entry.step and entry.step.name))
+        local link = addon.GetQuestChatLink(entry.id, name)
         if link then ChatEdit_InsertLink(link) end
         return
     end
@@ -2518,8 +2983,8 @@ local function OpenDetailsActions()
     if not id then return end
     local weekly = addon.foreverDungeonWeeklies[id]
     local name = id == details.questId and not details.chain and details.questName
-        or (trackerData.GetQuest(id) and trackerData.GetQuest(id).name)
-        or (questDB.QueryQuestSingle and questDB.QueryQuestSingle(id, "name"))
+        or addon.GetLiveQuestTitle(id)
+        or questData.Quest(id, "name")
         or (weekly and weekly.name)
     OpenQuestActions({id = id, text = name or ("Quest #" .. id)}, true)
 end
@@ -2896,6 +3361,10 @@ field.OnPositionChanged = function()
     if panel:IsShown() and not panelMap then AnchorTrackerPanel() end
 end
 ShowControllerPanel = function(map)
+    if wowhead and wowhead:IsShown() then
+        actionReturn = nil
+        wowhead:Hide()
+    end
     panelMap = map
     if map then
         AnchorMapPanel(map)
@@ -2936,8 +3405,11 @@ end
 
 local function WorldMapQuestName(id, name)
     if not (issecretvalue and issecretvalue(name)) and type(name) == "string" and name ~= "" then return name end
-    local quest = trackerData.GetQuest and trackerData.GetQuest(id)
-    name = (quest and quest.name) or (C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id))
+    name = addon.GetLiveQuestTitle(id)
+    if not name and C_QuestLog and C_QuestLog.GetTitleForQuestID then
+        local ok, title = pcall(C_QuestLog.GetTitleForQuestID, id)
+        if ok then name = title end
+    end
     if not (issecretvalue and issecretvalue(name)) and type(name) == "string" and name ~= "" then return name end
 end
 
@@ -2945,9 +3417,9 @@ function addon.OpenWorldMapQuestChoices(quests, onClose, actions)
     if not (#quests > 1 and CanOpenWorldMapPanel()) then return end
     for _, quest in ipairs(quests) do
         local id = quest.id
-        local storedName = questDB.QueryQuestSingle and questDB.QueryQuestSingle(id, "name")
+        local storedName = questData.Quest(id, "name")
         quest.text = WorldMapQuestName(id, quest.text) or storedName or ("Quest #" .. id)
-        local formatted = storedName and questLib.GetColoredQuestName and questLib:GetColoredQuestName(id, true, false)
+        local formatted = storedName and addon.GetDatabaseQuestTitle(id, true)
         quest.label = formatted and addon.ColorJournalQuestPrefix(formatted) or quest.text
     end
     OpenWorldMapPanel(onClose)
@@ -2959,12 +3431,12 @@ end
 
 function addon.OpenWorldMapQuestDetails(id, name, onClose, fromPin, actions, waypoint)
     if not (id and CanOpenWorldMapPanel()) then return end
-    if not fromPin and not (trackerData.ContainsQuest and trackerData.ContainsQuest(id)) then return end
+    if not fromPin and not addon.IsQuestInLog(id) then return end
     if actions and not (fromPin or CanOpenDetailsActions(id)) then return end
     name = WorldMapQuestName(id, name)
     if not name then
         if not fromPin then return end
-        name = (questDB.QueryQuestSingle and questDB.QueryQuestSingle(id, "name")) or ("Quest #" .. id)
+        name = questData.Quest(id, "name") or ("Quest #" .. id)
     end
     OpenWorldMapPanel(onClose)
     local entry = {id = id, text = name, fromPin = fromPin, waypoint = waypoint}
@@ -2977,6 +3449,24 @@ function addon.OpenWorldMapQuestDetails(id, name, onClose, fromPin, actions, way
         OpenDetails(entry, fromPin and {pinQuest = entry, scroll = 0} or nil)
     end
     return true
+end
+
+-- Leave the NPC's next offer in control. Closing just the detail card
+-- would reopen the journal menu or tracker and keep its button bindings.
+function details:OnQuestTurnedIn(id)
+    local function ReturningToQuest(state)
+        local view = state and state.details
+        return view and view.id == id and not (view.questList or view.chain or view.dungeons
+            or view.trackShelf or view.lootDungeon or view.dungeonFilterMenu)
+    end
+    if ReturningToQuest(mapReturn) then mapReturn = nil end
+    if ReturningToQuest(actionReturn) then actionReturn = nil end
+    if ReturningToQuest(resumeState) then CancelResume() end
+    if panel:IsShown() and (self:IsShown() or self.suspended) and self.questId == id
+        and not self.questList and self:IsQuestPage() then
+        panel:Hide()
+        return true
+    end
 end
 
 details:HookScript("OnHide", function()
@@ -2997,8 +3487,7 @@ OpenTracker = function(state, journal, returnToMenu)
     local directJournal = journal ~= nil or state and state.directJournal
     if InCombatLockdown() then
         if not state then print("Console Quest: Open tracker controls out of combat.") end
-    elseif not (trackerData.GetQuest and trackerData.ContainsQuest and trackerData.GetColoredQuestName and trackerData.Refresh
-        and (directJournal or field:IsAvailable())) then
+    elseif not (field:HasQuestSource() and (directJournal or field:IsAvailable())) then
         if not state then print("Console Quest: Tracker controls require a compatible Questie version.") end
     else
         local attunement = journal == "attunements" and addon.GetAccessIndexView()
@@ -3042,10 +3531,16 @@ end
 panel:RegisterEvent("PLAYER_REGEN_DISABLED")
 panel:RegisterEvent("PLAYER_REGEN_ENABLED")
 panel:RegisterEvent("SUPER_TRACKING_CHANGED")
+panel:RegisterEvent("QUEST_REMOVED")
 panel:RegisterEvent("WORLD_MAP_OPEN")
 panel:RegisterEvent("UI_SCALE_CHANGED")
 panel:RegisterEvent("DISPLAY_SIZE_CHANGED")
 panel:SetScript("OnEvent", function(self, event, id)
+    if event == "QUEST_REMOVED" then
+        -- Discard pending combat work before Questie classifies the removal.
+        if not (issecretvalue and issecretvalue(id)) and type(id) == "number" then ForgetQuestProgress(id) end
+        return
+    end
     if event == "PLAYER_REGEN_ENABLED" then ScheduleAutoFocus() end
     if event == "PLAYER_REGEN_DISABLED" then
         CloseForCombat()
@@ -3060,7 +3555,7 @@ panel:SetScript("OnEvent", function(self, event, id)
             end
         end)
     elseif event == "SUPER_TRACKING_CHANGED" then
-        OnQuestFocusChanged()
+        RefreshAfterLayout()
     elseif (event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED") and self:IsShown() then
         if panel.fieldTracking and chrome:IsVisible() then Render(false) end
         if panelMap then AnchorMapPanel(panelMap) else AnchorTrackerPanel() end
@@ -3115,7 +3610,7 @@ local categoryResets = {
     resettracker = function(settings)
         settings.autoFocusOnProgress, settings.autoCollapseCompletedQuests = nil, nil
         settings.showTrackerPartyTooltips = nil
-        pendingAutoFocus, progressSnapshots = nil, {}
+        ResetQuestProgress()
         field:ResetTrackerSettings()
     end,
     resetmouse = function(settings)
@@ -3179,16 +3674,11 @@ ApplyTrackerSetting = function(command, report)
         message = "Tracker border " .. (enabled and "enabled." or "disabled.")
     elseif command == "autofocus" then
         if not canAutoFocus then
-            print("Console Quest: Auto-focus on progress requires a compatible Questie version.")
+            print("Console Quest: Auto-focus on progress requires quest log data and a compatible Questie version.")
             return true
         end
         settings.autoFocusOnProgress = not GetSettingValue("autoFocusOnProgress")
-        pendingAutoFocus = nil
-        if settings.autoFocusOnProgress then
-            ScanQuestProgress(true)
-        else
-            progressSnapshots = {}
-        end
+        ResetQuestProgress()
         message = "Auto-focus on progress " .. (settings.autoFocusOnProgress and "enabled." or "disabled.")
     elseif command == "autocollapse" then
         settings.autoCollapseCompletedQuests = not GetSettingValue("autoCollapseCompletedQuests")

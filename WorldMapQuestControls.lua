@@ -6,10 +6,36 @@ if not map then return end
 local readouts = addon.MapReadouts
 local colors = addon.JournalColors
 local journalTitles = addon.JournalTitles
-local hbdPins = QuestieLoader and QuestieLoader:ImportModule("HBDPins")
-local questiePinTemplate = hbdPins and hbdPins.worldmapPinTemplate
-local questieMapTooltip = QuestieLoader and QuestieLoader:ImportModule("MapIconTooltip")
-local questieFrame = QuestieLoader and QuestieLoader:ImportModule("QuestieFrame")
+local QuestieIcons = {}
+local questiePinTemplate
+-- No public API exposes the pins under our crosshair. Discover each optional
+-- capability once. A blocked field must not disable the native map controls.
+do
+    local ok, pins = pcall(function()
+        if QuestieLoader then return QuestieLoader:ImportModule("HBDPins") end
+    end)
+    local function ReadField(key, kind)
+        local readable, value = pcall(function() return pins[key] end)
+        if readable and not (issecretvalue and issecretvalue(value)) and type(value) == kind then return value end
+    end
+    if ok and not (issecretvalue and issecretvalue(pins)) and type(pins) == "table"
+        and not (issecrettable and issecrettable(pins)) then
+        local template = ReadField("worldmapPinTemplate", "string")
+        if template and template ~= "" then
+            questiePinTemplate = template
+            if addon.InitializeObjectiveFilter then addon.InitializeObjectiveFilter(template) end
+        end
+        QuestieIcons.placed = ReadField("EnumerateWorldMapIcons", "function")
+        QuestieIcons.registered = ReadField("EnumerateRegisteredWorldMapIcons", "function")
+        if not QuestieIcons.registered then QuestieIcons.legacy = ReadField("worldmapPins", "table") end
+        -- The index must hook the original module. The restricted loader
+        -- offers only the iterators, so it must always use the live scan.
+        if QuestieIcons.placed and QuestieIcons.registered then
+            QuestieIcons.indexSource = pins
+            QuestieIcons.scanViewport = not ReadField("AddWorldMapIconMap", "function")
+        end
+    end
+end
 local cursorNodes = LibStub and LibStub("ConsolePortNode", true)
 
 local function GetQuestLog()
@@ -90,15 +116,17 @@ local function AddMapMenuCancel(description, restoreCursor)
 end
 
 local padPan
-local QuestieIcons = {}
-function QuestieIcons.Registered()
-    if not hbdPins then return end
-    if hbdPins.EnumerateRegisteredWorldMapIcons then
-        -- The iterator's state is Questie's live, read-only registration index.
-        local _, icons = hbdPins.EnumerateRegisteredWorldMapIcons()
-        return icons
+function QuestieIcons.LiveIndex()
+    local read, icons = QuestieIcons.placed
+    if padPan then read, icons = QuestieIcons.registered, QuestieIcons.legacy end
+    if read then
+        -- The iterator's state is Questie's live, read-only index.
+        local ok, _, index = pcall(read)
+        if not ok then return end
+        icons = index
     end
-    return hbdPins.worldmapPins
+    if not (issecretvalue and issecretvalue(icons)) and type(icons) == "table"
+        and not (issecrettable and issecrettable(icons)) then return icons end
 end
 
 function QuestieIcons.IsVisible(icon)
@@ -107,29 +135,31 @@ function QuestieIcons.IsVisible(icon)
     return not icon.texture or select(4, icon.texture:GetVertexColor()) ~= 0
 end
 
-function QuestieIcons.IsMapIcon(icon)
+function QuestieIcons.IsMapIcon(icon, index)
     if not QuestieIcons.IsVisible(icon) then return false end
-    if padPan then
-        local icons = QuestieIcons.Registered()
-        return icons and icons[icon] and IsWithin(icon, map)
+    if padPan or not questiePinTemplate then
+        if index == nil then index = QuestieIcons.LiveIndex() end
+        -- Only accept actual entries in the index, never proxy defaults.
+        local entry = index and rawget(index, icon)
+        if (issecretvalue and issecretvalue(entry)) or not entry then return false end
+        return (padPan or entry == icon:GetParent()) and IsWithin(icon, map)
     end
     local parent = icon:GetParent()
     return questiePinTemplate and parent and parent.pinTemplate == questiePinTemplate and parent:GetMap() == map
-        and (parent.icon == icon or hbdPins.EnumerateWorldMapIcons ~= nil)
+        and (parent.icon == icon or QuestieIcons.placed ~= nil)
 end
 
-function QuestieIcons.ForEach(visit)
-    if not hbdPins then return end
+local function VisitQuestieIcons(visit)
     if padPan then
         -- OpenMap detaches these buttons from the Blizzard canvas while its pad view is up.
-        local icons = QuestieIcons.Registered()
+        local icons = QuestieIcons.LiveIndex()
         if not icons then return end
         for icon in pairs(icons) do
             if QuestieIcons.IsVisible(icon) and IsWithin(icon, map) then visit(icon) end
         end
-    elseif hbdPins.EnumerateWorldMapIcons then
+    elseif QuestieIcons.placed then
         -- Questie 12.21 shares one canvas-sized pin among all placed icons.
-        for icon in hbdPins.EnumerateWorldMapIcons() do
+        for icon in QuestieIcons.placed() do
             if QuestieIcons.IsVisible(icon) then visit(icon) end
         end
     elseif questiePinTemplate and map.EnumeratePinsByTemplate then
@@ -137,6 +167,12 @@ function QuestieIcons.ForEach(visit)
             if QuestieIcons.IsVisible(pin.icon) then visit(pin.icon) end
         end
     end
+end
+
+function QuestieIcons.ForEach(visit)
+    -- Either creating or advancing a restricted iterator can fail. Protect
+    -- the traversal once, not every icon, and retry on the next live scan.
+    pcall(VisitQuestieIcons, visit)
 end
 
 local function GetOpenMapQuestPinKind(pin)
@@ -187,17 +223,21 @@ local function GetPinDungeons(node)
     end
 end
 
-local function GetQuestFocusState(id)
-    if not (id and C_QuestLog and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id)) then return end
+local function GetQuestFocusState(id, nativeOnly)
+    if (issecretvalue and issecretvalue(id)) or type(id) ~= "number" or id <= 0 or id % 1 ~= 0
+        or not (C_QuestLog and C_QuestLog.IsOnQuest) then return end
+    local ok, active = pcall(C_QuestLog.IsOnQuest, id)
+    if not ok or (issecretvalue and issecretvalue(active)) or active ~= true then return end
     local questieFocused
-    if addon.IsQuestieReady() and addon.GetQuestieFocusState and addon.ToggleQuestieFocus then
+    if not nativeOnly and addon.GetQuestieFocusState and addon.ToggleQuestieFocus then
         questieFocused = addon.GetQuestieFocusState(id)
         if questieFocused then return true, true end
     end
     local superTracking = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID and C_SuperTrack.SetSuperTrackedQuestID
     if superTracking then
-        local focusedId = C_SuperTrack.GetSuperTrackedQuestID()
-        if issecretvalue and issecretvalue(focusedId) then return end
+        local readable, focusedId = pcall(C_SuperTrack.GetSuperTrackedQuestID)
+        if not readable or (issecretvalue and issecretvalue(focusedId)) then return end
+        if focusedId ~= nil and (type(focusedId) ~= "number" or focusedId < 0 or focusedId % 1 ~= 0) then return end
         if focusedId == id then return true end
     end
     if questieFocused == false then return false, true end
@@ -205,15 +245,24 @@ local function GetQuestFocusState(id)
 end
 
 local function ToggleQuestFocus(id, focused, useQuestie)
-    if InCombatLockdown() then return end
+    if focused == nil or InCombatLockdown() then return end
     addon.CancelCenteredQuestPin()
-    if useQuestie then return addon.ToggleQuestieFocus(id) end
-    if not focused and C_QuestLog.AddQuestWatch and C_QuestLog.GetQuestWatchType
-        and C_QuestLog.GetQuestWatchType(id) == nil then
-        C_QuestLog.AddQuestWatch(id)
-    end
+    if useQuestie then return addon.ToggleQuestieFocus(id, focused) end
+    local current, questie = GetQuestFocusState(id)
+    if current ~= focused or questie or InCombatLockdown() then return end
     -- Match the quest pin's focus without running its native mouse or quest-log handlers.
-    C_SuperTrack.SetSuperTrackedQuestID(focused and 0 or id)
+    local ok, result = pcall(C_SuperTrack.SetSuperTrackedQuestID, focused and 0 or id)
+    if not ok or (issecretvalue and issecretvalue(result)) or result == false
+        or GetQuestFocusState(id, true) ~= (not focused) then return end
+    if addon.CancelPendingAutoFocus then addon.CancelPendingAutoFocus() end
+    if focused or InCombatLockdown() or not (C_QuestLog.AddQuestWatch and C_QuestLog.GetQuestWatchType) then return end
+    -- Watch only after Blizzard confirms the new target. Watch callbacks
+    -- may change focus again, and must not be overwritten by this action.
+    local readable, watch = pcall(C_QuestLog.GetQuestWatchType, id)
+    if readable and not (issecretvalue and issecretvalue(watch)) and watch == nil
+        and GetQuestFocusState(id, true) and not InCombatLockdown() then
+        pcall(C_QuestLog.AddQuestWatch, id)
+    end
 end
 
 local function QuestFocusLabel(focused)
@@ -383,7 +432,7 @@ local panCenterKey = "PAD4"
 local panMarkerKey = "PADLSTICK"
 local panClearKey = "PADLSHOULDER"
 local panTooltipKey = "PADLTRIGGER"
-local panShiftTooltipKey = "PADRTRIGGER"
+local panExpandedTooltipKey = "PADRTRIGGER"
 local panQuestKeys = {[questFocusKey] = true, [questActionsKey] = true, [questDetailsKey] = true}
 local panButtonDown, panEnteredOnPress
 
@@ -408,20 +457,50 @@ panButtonBorder:SetSize(54, 54)
 panButton:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight", "ADD")
 panButton:Hide()
 
-local panButtonAnchor
-local function AnchorPanButton()
-    local questieButton = Questie and Questie.WorldMap and Questie.WorldMap.Button
-    local belowQuestie = questieButton and questieButton:IsShown()
-    local anchor = belowQuestie and questieButton
-        or (map.GetCanvasContainer and map:GetCanvasContainer()) or map.ScrollContainer or map
-    if anchor == panButtonAnchor then return end
-    panButtonAnchor = anchor
-    panButton:ClearAllPoints()
-    if belowQuestie then
-        panButton:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT")
-    else
-        panButton:SetPoint("TOPLEFT", anchor, "TOPLEFT", 3, -32)
+-- Forever stacks 32px buttons directly on the map, anchored to its canvas.
+-- Cache candidates across hint updates, including buttons currently hidden.
+local panButtonPeers, occupiedSlots = {}, {}
+local function ButtonSize(size)
+    return IsMapValue(size, "number") and math.abs(size - 32) < 0.5
+end
+
+local function IsMapButton(child)
+    return IsMapValue(child, "table") and child ~= panButton and not (issecrettable and issecrettable(child))
+        and not child:IsForbidden() and child:IsObjectType("Button")
+end
+
+local function MapButtonSlot(button, canvas)
+    if button:IsForbidden() or not button:IsShown() or button:GetParent() ~= map
+        or not ButtonSize(button:GetWidth()) or not ButtonSize(button:GetHeight()) then return end
+    local point, relative, corner, x, y = button:GetPoint(1)
+    if point == "TOPLEFT" and relative == canvas and corner == "TOPLEFT"
+        and IsMapValue(x, "number") and math.abs(x - 3) < 0.5 and IsMapValue(y, "number") then
+        local slot = math.floor(y / 32 + 0.5) * 32
+        if math.abs(y - slot) < 0.5 then return slot end
     end
+end
+
+local function AnchorPanButton()
+    local canvas = (map.GetCanvasContainer and map:GetCanvasContainer()) or map.ScrollContainer or map
+    local count = map.GetNumChildren and map:GetNumChildren()
+    if count ~= panButtonPeers.count then
+        panButtonPeers = {count = count, anchor = panButtonPeers.anchor, y = panButtonPeers.y}
+        for _, child in ipairs({map:GetChildren()}) do
+            local ok, eligible = pcall(IsMapButton, child)
+            if ok and eligible then panButtonPeers[#panButtonPeers + 1] = child end
+        end
+    end
+    for slot in pairs(occupiedSlots) do occupiedSlots[slot] = nil end
+    for _, button in ipairs(panButtonPeers) do
+        local ok, y = pcall(MapButtonSlot, button, canvas)
+        if ok and y then occupiedSlots[y] = true end
+    end
+    local y = -32
+    while occupiedSlots[y] do y = y - 32 end
+    if panButtonPeers.anchor == canvas and panButtonPeers.y == y then return end
+    panButtonPeers.anchor, panButtonPeers.y = canvas, y
+    panButton:ClearAllPoints()
+    panButton:SetPoint("TOPLEFT", canvas, "TOPLEFT", 3, y)
 end
 
 local function CanOpenPanSettings()
@@ -630,8 +709,8 @@ local panQuestPanel
 local zoomTilt, zoomLimit = 0, nil
 local zoomRate = 1.8
 local closePanSettings
-local panHoverNode, panTooltipMode, nextPanPreview, lastPanScan
-local panQuestieTooltip, panLogTooltip, panHoverKind
+local panHover, nextPanPreview, lastPanScan
+local panQuestieTooltip, panLogTooltip
 local centeredPinRequest
 
 local function ResizePanTargetGlow(node, zoom)
@@ -793,6 +872,9 @@ local function GetMapPinNode(node, scroll, canvas)
             if node ~= canvas then return node end
             return
         end
+        if not questiePinTemplate and child and pin.pinTemplate and QuestieIcons.IsMapIcon(child) then
+            return child
+        end
         if questiePinTemplate and pin.pinTemplate == questiePinTemplate then
             local icon = pin.icon or child
             if QuestieIcons.IsMapIcon(icon) then return icon end
@@ -821,6 +903,7 @@ local function GetSelectedMapPin(view, display)
     return GetMapPinNode(ConsolePort:GetCursorNode(), map.ScrollContainer, map:GetCanvas())
 end
 
+local SetMapCursorBindings
 local function StartMapPan(useStartMode)
     local view, display = GetPanView()
     if not view or GetOpenMenu() or GetCurrentKeyBoardFocus() then return end
@@ -837,6 +920,7 @@ local function StartMapPan(useStartMode)
         panSettings.autoSwitch = false
     end
     addon.CancelCenteredQuestPin()
+    SetMapCursorBindings(nil)
     local cursor = ConsolePortCursor
     if cursorAPI and cursorAPI.SetCursorObstructor and cursor and cursor.SetEnabled then
         panCursor = cursor
@@ -849,6 +933,9 @@ local function StartMapPan(useStartMode)
     SetPanControlsEnabled(true)
     panShortcut:Hide()
     panInput:Show()
+    -- The pointer may already be over a pin when X or R3 starts panning.
+    if addon.HideMapTooltip then addon.HideMapTooltip(true) end
+    QuestieIcons.HidePadTooltip()
     UpdatePanButton()
     if mode == "player" then
         CenterPanOnPlayer(view)
@@ -1112,11 +1199,14 @@ panInput:SetScript("OnGamePadButtonDown", function(self, key)
     end
     if panQuestKeys[key] then
         UpdatePanPreview(true)
-        panQuestPresses[key] = GetPanQuestTarget(key)
+        -- A progress update can change Focus to Unfocus or switch the
+        -- provider while X is held, even when the pin itself stays put.
+        local id, _, focused, useQuestie = GetPanQuestTarget(key)
+        panQuestPresses[key] = id and {id = id, focused = focused, useQuestie = useQuestie}
         return PanCancelDown(self, true)
     end
     PanCancelDown(self, key == mapBackKey or key == panKey or key == panMarkerKey
-        or key == panCenterKey or key == panTooltipKey or key == panShiftTooltipKey)
+        or key == panCenterKey or key == panTooltipKey or key == panExpandedTooltipKey)
 end)
 panInput:SetScript("OnGamePadButtonUp", function(self, key)
     if InCombatLockdown() or panQuestPanel then return end
@@ -1135,16 +1225,16 @@ panInput:SetScript("OnGamePadButtonUp", function(self, key)
     elseif key == panCenterKey then
         self:SetPropagateKeyboardInput(false)
         CenterPanTarget()
-    elseif key == panTooltipKey or key == panShiftTooltipKey then
+    elseif key == panTooltipKey or key == panExpandedTooltipKey then
         self:SetPropagateKeyboardInput(false)
-        TogglePanTooltip(key == panShiftTooltipKey and "shift" or "normal")
+        TogglePanTooltip(key == panExpandedTooltipKey and "expanded" or "normal")
     elseif panQuestKeys[key] then
         local pressed = panQuestPresses[key]
         panQuestPresses[key] = nil
         self:SetPropagateKeyboardInput(false)
         if not pressed then return end
         local id, name, focused, useQuestie = GetPanQuestTarget(key)
-        if id ~= pressed then return end
+        if id ~= pressed.id or focused ~= pressed.focused or useQuestie ~= pressed.useQuestie then return end
         if key == questFocusKey then
             if lastPanScan and (lastPanScan.focusId == id or AnchorQuestGlow(panTargetNode)) then
                 lastPanScan.focusId, lastPanScan.focusUntil = id, GetTime() + 0.8
@@ -1228,15 +1318,59 @@ local function GetTooltipQuests(tooltip, owner)
     if id then return {id} end
 end
 
-local function HookMapTooltip(tooltip)
-    local processedOwner, refreshing
-    tooltip:HookScript("OnTooltipCleared", function() processedOwner = nil end)
+local function IsPanTooltipOwner(owner, node)
+    return owner and (IsWithin(owner, node) or owner == node:GetParent())
+end
+
+if GameTooltip then
+    local tooltip = GameTooltip
+    local mapOwner, processed, refreshing
+    tooltip:HookScript("OnTooltipCleared", function() mapOwner, processed = nil, nil end)
+    local function IsMapOwner(owner)
+        if not IsMapValue(owner, "table") or (owner.IsForbidden and owner:IsForbidden()) then return false end
+        if owner == mapOwner then return true end
+        -- GameTooltip is shared. An unrelated frame can have protected parents.
+        local ok, within = pcall(IsWithin, owner, map)
+        return ok and within
+    end
+    local function IsAutomaticPin(owner)
+        -- LT on a non-quest marker delegates to that provider's normal OnEnter.
+        if panHover and not panHover.tooltip and IsPanTooltipOwner(owner, panHover.node) then return false end
+        return (tooltip.ShownAsMapIcon and tooltip._owner == owner)
+            or GetMapPinNode(owner, map.ScrollContainer, map.GetCanvas and map:GetCanvas())
+            or GetOpenMapQuestPinKind(owner) or (padPan and QuestieIcons.IsMapIcon(owner))
+    end
+    -- X can place a pin under the cursor while pan mode owns input. Its
+    -- normal tooltip then has no matching cursor leave on map close. A
+    -- released icon may already have been detached from the map.
+    function addon.HideMapTooltip(pinsOnly)
+        if tooltip:IsForbidden() or not tooltip:IsShown() then return end
+        local owner = tooltip:GetOwner()
+        if issecretvalue and issecretvalue(owner) then return end
+        if not owner and tooltip.ShownAsMapIcon and tooltip._owner == mapOwner then owner = mapOwner end
+        if not IsMapOwner(owner) then return end
+        if pinsOnly then
+            local ok, pin = pcall(IsAutomaticPin, owner)
+            if not ok or not pin then return end
+        end
+        -- A native pin can take over before Questie's OnLeave runs. Keep
+        -- Shift from redrawing that previous map icon on the shared tooltip.
+        if tooltip.ShownAsMapIcon and (tooltip._owner == owner or IsMapOwner(tooltip._owner)) then
+            tooltip._Rebuild, tooltip.ShownAsMapIcon = nil, false
+        end
+        mapOwner, processed = nil, nil
+        tooltip:Hide()
+        return true
+    end
     hooksecurefunc(tooltip, "Show", function(self)
-        if refreshing or not map:IsShown() or InCombatLockdown() or self:IsForbidden()
-            or not self:IsShown() or not addon.IsQuestieReady() then return end
+        if refreshing or not map:IsShown() or self:IsForbidden() or not self:IsShown() then return end
         local owner = self:GetOwner()
-        if not owner or owner == processedOwner or not IsWithin(owner, map) then return end
-        processedOwner = owner
+        if not IsMapOwner(owner) then return end
+        if mapOwner ~= owner then mapOwner, processed = owner, nil end
+        if GameMenuFrame and GameMenuFrame:IsShown() then return addon.HideMapTooltip() end
+        if addon.IsMapPanning() and addon.HideMapTooltip(true) then return end
+        if not cursorAPI or processed or InCombatLockdown() or not addon.IsQuestieReady() then return end
+        processed = true
         local dungeons = GetPinDungeons(owner)
         local added
         if dungeons then
@@ -1254,22 +1388,112 @@ local function HookMapTooltip(tooltip)
     end)
 end
 
-if cursorAPI and GameTooltip then HookMapTooltip(GameTooltip) end
+-- Native gamepad hover can also use a separate tooltip. Questie creates
+-- it on first hover, so discover it during the existing map update.
+function QuestieIcons.IsPadTooltipOwner(tooltip, owner)
+    if IsWithin(owner, map) then return true end
+    -- Unloading can detach the icon before the map closes, then clear both
+    -- miniMapIcon and data. Only trust the original icon on this tooltip.
+    if not tooltip.ShownAsMapIcon or tooltip._owner ~= owner then return false end
+    return owner.miniMapIcon == false or (owner.miniMapIcon == nil and not owner.data
+        and not owner:IsShown() and IsMapValue(tooltip._showData, "table"))
+end
+
+function QuestieIcons.HidePadTooltip()
+    local tooltip = QuestieGamepadMapTooltip
+    if not IsMapValue(tooltip, "table") or not tooltip.HookScript or tooltip:IsForbidden() then return end
+    if QuestieIcons.padTooltip ~= tooltip then
+        QuestieIcons.padTooltip = tooltip
+        tooltip:HookScript("OnShow", function()
+            if panInput:IsShown() or not map:IsShown() or (GameMenuFrame and GameMenuFrame:IsShown()) then
+                QuestieIcons.HidePadTooltip()
+            end
+        end)
+    end
+    if not tooltip:IsShown() then return end
+    local owner = tooltip:GetOwner()
+    if issecretvalue and issecretvalue(owner) then return end
+    if not owner and tooltip.ShownAsMapIcon then owner = tooltip._owner end
+    if not IsMapValue(owner, "table") or (owner.IsForbidden and owner:IsForbidden()) then return end
+    local ok, owned = pcall(QuestieIcons.IsPadTooltipOwner, tooltip, owner)
+    if ok and owned then tooltip:Hide() end
+end
 
 function QuestieIcons.ScanOtherMapLayers(scroll, canvas, pinRoot, art)
     -- ConsolePort recursively collects and sorts hit rectangles for every descendant.
     -- Give it the remaining roots together so it still resolves overlapping controls,
     -- without processing Questie's entire layer a second time on each pan update.
     local roots = {}
+    local layer
+    if not questiePinTemplate then
+        local index = QuestieIcons.LiveIndex()
+        if index then layer = select(2, next(index)) end
+        if issecretvalue and issecretvalue(layer) then layer = nil end
+    end
     for _, child in ipairs({scroll:GetChildren()}) do
         if child ~= canvas and child ~= pinRoot then roots[#roots + 1] = child end
     end
     for _, child in ipairs({canvas:GetChildren()}) do
-        if child ~= art and not child:IsForbidden() and child.pinTemplate ~= questiePinTemplate and child:IsVisible() then
+        if child ~= art and child ~= layer and not child:IsForbidden()
+            and (not questiePinTemplate or child.pinTemplate ~= questiePinTemplate) and child:IsVisible() then
             roots[#roots + 1] = child
         end
     end
     return cursorNodes(unpack(roots))
+end
+
+-- The shared layer fills the canvas. Check both rectangles in screen pixels
+-- before using its live projections, since a resize can still be in progress.
+local function ScreenRect(frame)
+    local left, bottom, width, height = frame:GetRect()
+    local scale = frame:GetEffectiveScale()
+    if not (IsMapValue(left, "number") and IsMapValue(bottom, "number") and IsMapValue(width, "number")
+        and IsMapValue(height, "number") and IsMapValue(scale, "number") and width > 0 and height > 0 and scale > 0) then return end
+    local x, y, w, h = left * scale, (bottom + height) * scale, width * scale, height * scale
+    if math.abs(x) < math.huge and math.abs(y) < math.huge and w > 0 and w < math.huge
+        and h > 0 and h < math.huge then return x, y, w, h, scale end
+end
+
+local function LayerBounds(layer, minX, minY, maxX, maxY)
+    if not IsMapValue(layer, "table") or (issecrettable and issecrettable(layer))
+        or layer.pinTemplate ~= questiePinTemplate or layer:GetMap() ~= map then return end
+    local x, y, w, h, scale = ScreenRect(layer)
+    local cx, cy, cw, ch, canvasScale = ScreenRect(map:GetCanvas())
+    if not (x and cx and scale == canvasScale and math.abs(x - cx) <= 1 and math.abs(y - cy) <= 1
+        and math.abs(w - cw) <= 1 and math.abs(h - ch) <= 1) then return end
+    -- When the whole map fits there's little to gain from projecting each pin.
+    if x >= minX and x + w <= maxX and y <= maxY and y - h >= minY then return end
+    -- HBD anchors centers from the top left. Leave a few pixels for rounding.
+    return (minX - x - 4) / w, (maxX - x + 4) / w, (y - maxY - 4) / h, (y - minY + 4) / h
+end
+
+local function OutsideView(data, left, right, top, bottom)
+    if type(data) ~= "table" or (issecretvalue and issecretvalue(data)) or (issecrettable and issecrettable(data))
+        or getmetatable(data) ~= nil then return false end
+    local x, y = data.layerX, data.layerY
+    return type(x) == "number" and type(y) == "number" and not (issecretvalue and (issecretvalue(x) or issecretvalue(y)))
+        and math.abs(x) < math.huge and math.abs(y) < math.huge
+        and (x < left or x > right or y < top or y > bottom)
+end
+
+-- Without registration hooks a persistent grid can miss recycled pins.
+-- Visit in placement order and only discard centers AddNode would clip.
+local function VisitPanIcons(visit, minX, minY, maxX, maxY)
+    local iterate, registered = QuestieIcons.registered()
+    if not IsMapValue(iterate, "function") or not IsMapValue(registered, "table")
+        or (issecrettable and issecrettable(registered)) then return VisitQuestieIcons(visit) end
+    local source, left, right, top, bottom
+    for icon, layer in QuestieIcons.placed() do
+        if not icon.hidden then
+            if issecretvalue and issecretvalue(layer) then layer = nil end
+            if layer and not source then
+                source = layer
+                left, right, top, bottom = LayerBounds(layer, minX, minY, maxX, maxY)
+            end
+            local outside = left and layer == source and OutsideView(rawget(registered, icon), left, right, top, bottom)
+            if (not outside or icon:GetParent() ~= source) and QuestieIcons.IsVisible(icon) then visit(icon) end
+        end
+    end
 end
 
 local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId, inPan)
@@ -1280,7 +1504,7 @@ local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId
     local maxX, maxY = minX + viewWidth * viewScale, minY + viewHeight * viewScale
     targetX, targetY = targetX or (minX + maxX) / 2, targetY or (minY + maxY) / 2
     local candidates, seen = {}, {}
-    local sharedPan = inPan and hbdPins and hbdPins.EnumerateWorldMapIcons ~= nil
+    local sharedPan = inPan and QuestieIcons.placed ~= nil
 
     local function AddNode(node, sharedIcon)
         if not sharedIcon and seen[node] then return end
@@ -1330,7 +1554,13 @@ local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId
     end
 
     local function AddQuestieIcon(icon)
-        if questId and GetPinQuest(icon) ~= questId then return end
+        if questId then
+            -- The live scan already checked registration and ancestry.
+            -- Avoid re-reading the registration table for every candidate.
+            if padPan or not questiePinTemplate then
+                if not icon.data.QuestData or not IsMapValue(icon.data.Id, "number") or icon.data.Id ~= questId then return end
+            elseif GetPinQuest(icon) ~= questId then return end
+        end
         if sharedPan then
             -- The iterator already checked visibility. AddNode clips to this viewport.
             AddNode(icon, true)
@@ -1348,7 +1578,7 @@ local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId
         end
     end
     local pinRoot, art
-    if sharedPan and addon.MapPanIndex then
+    if sharedPan and QuestieIcons.indexSource and addon.MapPanIndex then
         local nearest, reach = nil, (24 * viewScale) ^ 2
         local function Visit(icon, questie, near)
             if questie then
@@ -1369,7 +1599,7 @@ local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId
                 end
             end
         end
-        pinRoot, art = addon.MapPanIndex.Search(hbdPins, padPan ~= nil, targetX, targetY,
+        pinRoot, art = addon.MapPanIndex.Search(QuestieIcons.indexSource, padPan ~= nil, targetX, targetY,
             (maxX - minX) / 2, (maxY - minY) / 2, viewScale, candidates, Visit)
         if nearest and (not questId or GetPinQuest(nearest) == questId) then AddNode(nearest) end
     end
@@ -1379,7 +1609,9 @@ local function GetMapCandidates(scroll, targetX, targetY, radiusSquared, questId
             local pin = stitch and stitch.PinAt and stitch.PinAt(targetX, targetY, 24 * viewScale)
             if pin and (not questId or GetPinQuest(pin) == questId) then AddNode(pin) end
         end
-        QuestieIcons.ForEach(AddQuestieIcon)
+        local clipped = sharedPan and not padPan and questiePinTemplate and QuestieIcons.scanViewport
+            and pcall(VisitPanIcons, AddQuestieIcon, minX, minY, maxX, maxY)
+        if not clipped then QuestieIcons.ForEach(AddQuestieIcon) end
     end
     if inPan and padPan then return candidates end
     if cursorNodes and (inPan or not questId or #candidates == 0) then
@@ -1421,82 +1653,16 @@ local function SelectClosestMapNode(scroll, targetX, targetY, radiusSquared, que
     end
 end
 
-local function HasPanShiftTooltip(node)
-    return questieMapTooltip and questieMapTooltip.ShowOnTooltip and questieFrame and questieFrame.ResetHoverHighlights
-        and QuestieIcons.IsMapIcon(node)
-end
-
 local function CreatePanTooltip(role)
     local tooltip = addon.CreateFrame("GameTooltip", role, panInput, "GameTooltipTemplate")
     tooltip:SetClampedToScreen(true)
     tooltip:EnableMouse(false)
     tooltip:Hide()
-    HookMapTooltip(tooltip)
     return tooltip
 end
 
 panQuestieTooltip = CreatePanTooltip("MapPanTooltip")
 panLogTooltip = CreatePanTooltip("MapPanQuestLogTooltip")
-
-local function ShowPanQuestieTooltip(node)
-    -- Questie's modifier event rebuilds the shared GameTooltip.
-    questieMapTooltip.ShowOnTooltip(node, panQuestieTooltip, nil, padPan and {node} or nil)
-    if panQuestieTooltip:IsShown() then panQuestieTooltip:SetAnchorType("ANCHOR_RIGHT", 8, 0) end
-end
-
-local function ShowPanQuestLogTooltip(node, id)
-    local log = C_QuestLog
-    local title = log and log.GetTitleForQuestID and log.GetTitleForQuestID(id)
-    if not IsMapValue(title, "string") or title == "" then return end
-    -- Native hover handlers own GameTooltip and may also refresh the quest pins.
-    -- Use a separate tooltip so mouse hover cannot move or dismiss this one.
-    panLogTooltip:SetOwner(node, "ANCHOR_RIGHT", 8, 0)
-    panLogTooltip:ClearLines()
-    local decorated = SetQuestTitleLevelAndDifficultyColor and SetQuestTitleLevelAndDifficultyColor(id, title)
-    panLogTooltip:AddLine(IsMapValue(decorated, "string") and decorated or title, unpack(colors.heading))
-    local complete = log.IsComplete and log.IsComplete(id)
-    local tracked = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID and C_SuperTrack.GetSuperTrackedQuestID()
-    local focused = QuestMapFrame_GetFocusedQuestID and QuestMapFrame_GetFocusedQuestID()
-    local waypoint = log.GetNextWaypointText and
-        ((IsMapValue(tracked, "number") and tracked == id) or (IsMapValue(focused, "number") and focused == id))
-        and log.GetNextWaypointText(id)
-    if IsMapValue(complete, "boolean") and complete then
-        panLogTooltip:AddLine(QUEST_WATCH_QUEST_READY or "Ready for turn-in", unpack(colors.ready))
-    elseif IsMapValue(waypoint, "string") and waypoint ~= "" then
-        panLogTooltip:AddLine((QUEST_DASH or "- ") .. waypoint, 1, 1, 1, true)
-    else
-        local objectives = log.GetQuestObjectives and log.GetQuestObjectives(id)
-        if IsMapValue(objectives, "table") and not (issecrettable and issecrettable(objectives)) then
-            for _, objective in ipairs(objectives) do
-                if IsMapValue(objective, "table") and not (issecrettable and issecrettable(objective))
-                    and IsMapValue(objective.text, "string") and objective.text ~= ""
-                    and IsMapValue(objective.finished, "boolean") and not objective.finished then
-                    panLogTooltip:AddLine((QUEST_DASH or "- ") .. objective.text, 1, 1, 1, true)
-                end
-            end
-        end
-    end
-    panLogTooltip:Show()
-    return true
-end
-
-local function HidePanQuestieTooltip()
-    local node = panQuestieTooltip and panQuestieTooltip._owner
-    if not node then return end
-    panQuestieTooltip:Hide()
-    if InCombatLockdown() then return end
-    -- The physical mouse may now be showing this pin's regular tooltip.
-    local usingSharedTooltip = GameTooltip and not GameTooltip:IsForbidden() and GameTooltip:IsShown()
-        and GameTooltip:GetOwner() == node
-    if node.data and node.data == panQuestieTooltip._showData and not usingSharedTooltip then
-        questieFrame.ResetHoverHighlights(node)
-    end
-    panQuestieTooltip._owner, panQuestieTooltip._showData, panQuestieTooltip._Rebuild = nil, nil, nil
-end
-
-local function IsPanTooltipOwner(owner, node)
-    return owner and (IsWithin(owner, node) or owner == node:GetParent())
-end
 
 local function AnchorPanTooltip(node)
     -- Some map tooltips use the physical mouse as their anchor. Keep the owner
@@ -1512,46 +1678,155 @@ local function AnchorPanTooltip(node)
     end
 end
 
-local function SetPanHover(node, mode)
-    if InCombatLockdown() then
-        -- Calling a pin's hover script can run arbitrary map-provider code.
-        local tooltip = GameTooltip
-        if panHoverKind == "questie" then
-            HidePanQuestieTooltip()
-        elseif panHoverKind == "questLog" then
-            panLogTooltip:Hide()
-        elseif panHoverNode and tooltip and not tooltip:IsForbidden()
-            and IsPanTooltipOwner(tooltip:GetOwner(), panHoverNode) then
-            tooltip:Hide()
+-- Group only for display. The selected pin still owns the tooltip, glow
+-- and all actions. Questie uses area coordinates (0 to 100), not pixels.
+local function UpdatePanPins(hover, now)
+    local pin = hover.pin
+    local native = not hover.questie
+    if native and hover.mode ~= "expanded" then return end
+    local settings = QuestieControllerDetailsSettings
+    local grouped = not settings or settings.panGroupPins ~= false
+    local point
+    if native and grouped then
+        local ok, location = pcall(GetPinWaypoint, hover.node)
+        if ok then point = location end
+    end
+    if not grouped or (native and not point) then
+        local changed = hover.match ~= nil or (hover.pins and #hover.pins > 0)
+        hover.pins = native and {} or {pin.data}
+        -- Positions may load after the badge. Keep the usual late-pin retry.
+        hover.match, hover.nearby, hover.scanAt = nil, nil, grouped and now + 2 or nil
+        return changed
+    end
+    -- Native and OpenMap pins have a UI map and normalized position, but
+    -- no Questie area ID. Never compare coordinates from different maps.
+    local x, y, area = pin.x, pin.y, pin.AreaID
+    if native then
+        x, y, area = point.x * 100, point.y * 100, point.mapID
+        if x ~= hover.x or y ~= hover.y or area ~= hover.area then
+            hover.x, hover.y, hover.area, hover.nearby = x, y, area, nil
         end
-        panHoverNode, panTooltipMode, panHoverKind = nil, nil, nil
+    end
+    if not (IsMapValue(x, "number") and IsMapValue(y, "number") and IsMapValue(area, "number")) then
+        hover.pins = {pin.data}
         return
     end
-    local cursor = ConsolePortCursor
-    panTooltipMode = node and mode or nil
-    if node ~= panHoverNode then
-        if panHoverKind == "questie" then
-            HidePanQuestieTooltip()
-        elseif panHoverKind == "questLog" then
-            panLogTooltip:Hide()
-        elseif panHoverNode and cursor and cursor.OnLeaveNode then
-            cursor:OnLeaveNode(panHoverNode)
-        end
-        panHoverNode, panHoverKind = node, nil
-        local id, _, questiePin, _, openMapKind, nativeOffer = GetPinQuest(node)
-        if HasPanShiftTooltip(node) then
-            panHoverKind = "questie"
-            ShowPanQuestieTooltip(node)
-        elseif id and not questiePin and not nativeOffer and openMapKind ~= "offer" and ShowPanQuestLogTooltip(node, id) then
-            panHoverKind = "questLog"
-        elseif node and cursor and cursor.OnEnterNode then
-            cursor:OnEnterNode(node)
+    local mapID = map:GetMapID()
+    local info = IsMapValue(mapID, "number") and C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(mapID)
+    local kind = info and info.mapType
+    local range = (kind == 0 or kind == 1) and 6 or kind == 2 and 4 or 1
+    local function Near(other)
+        local sameMap = native and other.UiMapID == area or not native and other.AreaID == area
+        return other ~= pin and sameMap and not (other.texture and other.texture.a == 0)
+            and IsMapValue(other.x, "number")
+            and IsMapValue(other.y, "number") and math.abs(other.x - x) < range
+            and math.abs(other.y - y) < range
+    end
+
+    -- Only scan while a tooltip is open. Revalidate the few nearby buttons
+    -- on progress refreshes in between scans, as Questie pools them.
+    if not hover.nearby or now >= hover.scanAt or hover.range ~= range then
+        hover.nearby, hover.scanAt, hover.range = {}, now + 2, range
+        QuestieIcons.ForEach(function(other)
+            if Near(other) then hover.nearby[#hover.nearby + 1] = other end
+        end)
+    end
+    local pins = native and {} or {pin.data}
+    local match, distance
+    local index
+    if padPan or not questiePinTemplate then index = QuestieIcons.LiveIndex() or false end
+    for _, other in ipairs(hover.nearby) do
+        if QuestieIcons.IsMapIcon(other, index) and Near(other) then
+            local data = other.data
+            if data.QuestData and IsMapValue(data.Id, "number") and data.Id > 0 then
+                if native and data.Id == hover.id and (data.Type == "available" or data.Type == "complete") then
+                    -- Keep the native quest once, with its closest matching giver.
+                    if data.Type == (hover.offer and "available" or "complete") then
+                        local d = (other.x - x)^2 + (other.y - y)^2
+                        if not distance or d < distance then match, distance = data, d end
+                    end
+                else
+                    pins[#pins + 1] = data
+                end
+            end
         end
     end
-    if panHoverKind == "questie" then
-        addon.RefreshQuestieMapTooltip(node, mode == "shift", panQuestieTooltip)
-    elseif not panHoverKind then
+    local old, previous = hover.pins, hover.match
+    hover.pins, hover.match = pins, match
+    if not old or #old ~= #pins or match ~= previous then return true end
+    for i, data in ipairs(pins) do
+        if old[i] ~= data then return true end
+    end
+end
+
+local function SetPanHover(node, mode)
+    local cursor = ConsolePortCursor
+    local old = panHover
+    panHover = nil
+    if old then
+        if old.tooltip then
+            if old.node ~= node or InCombatLockdown() then old.tooltip:Hide() end
+        elseif InCombatLockdown() then
+            -- Do not run a map provider's hover scripts in combat.
+            local tooltip = GameTooltip
+            if tooltip and not tooltip:IsForbidden() and IsPanTooltipOwner(tooltip:GetOwner(), old.node) then
+                tooltip:Hide()
+            end
+        elseif cursor and cursor.OnLeaveNode then
+            cursor:OnLeaveNode(old.node)
+        end
+    end
+    if not node or InCombatLockdown() then return end
+
+    local id, name, questie, pin, openMapKind, nativeOffer = GetPinQuest(node)
+    local hover = {node = node, mode = mode, id = id}
+    if id then
+        hover.name = IsMapValue(name, "string") and name or nil
+        hover.pin, hover.questie = pin, questie
+        hover.offer = nativeOffer or openMapKind == "offer"
+        if openMapKind == "offer" and IsMapValue(pin.data.line, "string") and pin.data.line ~= hover.name then
+            hover.target = pin.data.line
+        end
+        hover.tooltip = questie and panQuestieTooltip or panLogTooltip
+        UpdatePanPins(hover, GetTime())
+        addon.ShowPanQuestTooltip(hover)
+    elseif cursor and cursor.OnEnterNode then
+        panHover = hover
+        cursor:OnEnterNode(node)
         AnchorPanTooltip(node)
+    else
+        return
+    end
+    panHover = hover
+end
+
+local function RefreshPanHover(now)
+    local hover = panHover
+    if not hover then return end
+    if not hover.tooltip then
+        AnchorPanTooltip(hover.node)
+    elseif GetPinQuest(hover.node) ~= hover.id then
+        -- A pooled button can be reassigned without replacing its data table.
+        SetPanHover(nil)
+    elseif hover.dirty or (hover.scanAt and now >= hover.scanAt) then
+        -- Questie can add nearby pins silently. A membership check alone
+        -- should not re-read progress, party data or rewards.
+        local changed = UpdatePanPins(hover, now)
+        if hover.dirty or changed then
+            hover.dirty = nil
+            addon.ShowPanQuestTooltip(hover)
+        end
+    end
+end
+
+function addon.RefreshPanQuestProgress()
+    if panHover and panHover.tooltip then panHover.dirty = true end
+end
+
+-- Settings, tags, requirements and follow-ups are outside the progress key.
+function addon.InvalidatePanQuestTooltip()
+    if panHover and panHover.tooltip then
+        panHover.key, panHover.dirty = nil, true
     end
 end
 
@@ -1618,7 +1893,7 @@ UpdatePanPreview = function(force)
     if not stationary then heldQuest = nil end
     if not force and stationary and now < last.retryAt and (not heldQuest or GetPinQuest(panTargetNode) == heldQuest)
         and (not panTargetNode or (panTargetNode:IsVisible() and panTargetNode.data == last.data)) then
-        if panHoverNode and not panHoverKind then AnchorPanTooltip(panHoverNode) end
+        RefreshPanHover(now)
         return
     end
     -- Pool changes from other addons can happen even when the view does not move.
@@ -1644,8 +1919,8 @@ UpdatePanPreview = function(force)
     if changed then
         SetPanHover(nil)
         panTargetNode = node
-    elseif panHoverNode and not panHoverKind then
-        AnchorPanTooltip(panHoverNode)
+    else
+        RefreshPanHover(now)
     end
     PositionPanTarget(node, changed or (last and last.focusId), heldQuest, last and last.focusUntil)
 end
@@ -1653,8 +1928,8 @@ end
 TogglePanTooltip = function(mode)
     if not GetPanView() or GetOpenMenu() or GetCurrentKeyBoardFocus() then return end
     UpdatePanPreview(true)
-    if mode == "shift" and not HasPanShiftTooltip(panTargetNode) then return end
-    if panHoverNode and mode == panTooltipMode then
+    if mode == "expanded" and not GetPinQuest(panTargetNode) then return end
+    if panHover and mode == panHover.mode then
         SetPanHover(nil)
     else
         SetPanHover(panTargetNode, mode)
@@ -1945,10 +2220,10 @@ local function UpdatePanHints(view, freshZone)
         {panClearKey, "LB", clearReady and "Release to clear" or "Hold: clear all pins",
             reserve = clearReady and "Hold: clear all pins" or "Release to clear"},
         {questActionsKey, "RB", "Actions", disabled = not CanOpenPinQuestPanel(id)},
-        {panTooltipKey, "LT", panTooltipMode == "normal" and "Hide tooltip" or "Tooltip",
+        {panTooltipKey, "LT", panHover and panHover.mode == "normal" and "Hide tooltip" or "Tooltip",
             reserve = "Hide tooltip", disabled = not hasTarget},
-        {panShiftTooltipKey, "RT", panTooltipMode == "shift" and "Hide expanded" or "Expanded tooltip",
-            reserve = "Expanded tooltip", disabled = not HasPanShiftTooltip(panTargetNode)},
+        {panExpandedTooltipKey, "RT", panHover and panHover.mode == "expanded" and "Hide expanded" or "Expanded tooltip",
+            reserve = "Expanded tooltip", disabled = not id},
         {questDetailsKey, "A", dungeon and journalTitles.dungeons or "Details",
             reserve = journalTitles.dungeons, disabled = not (dungeon or CanOpenPinQuestPanel(id))},
         {questFocusKey, "X", QuestFocusLabel(focused), reserve = "Unfocus", disabled = focused == nil},
@@ -1967,29 +2242,43 @@ local function AddCursorPrompt(prompts, setting, defaultKey, fallback, label)
 end
 
 local cursor = ConsolePortCursor
-local cursorDB = cursorAPI and cursorAPI.GetData and cursorAPI:GetData()
-local cursorLayers = cursorDB and cursorDB.Layers
+local cursorState = {db = cursorAPI and cursorAPI.GetData and cursorAPI:GetData()}
+local cursorLayers = cursorState.db and cursorState.db.Layers
 local mapCursorBindings
-local mapCursorBindingMode
 
 local function BindMapCursorClick(key, button)
+    local trigger = button == "MapTrigger"
     if cursorLayers then
-        cursorLayers:Claim(mapCursorBindings, "MODAL", key, "click", mapCursorBindings, button)
+        -- Above gameplay bindings, below ConsolePort's own cursor clicks and navigation.
+        cursorLayers:Claim(mapCursorBindings, trigger and "OVERRIDE" or "MODAL", key, "click", mapCursorBindings, button)
     else
-        SetOverrideBindingClick(mapCursorBindings, true, key, mapCursorBindings:GetName(), button)
+        local db = cursorState.db
+        if trigger and CanUseCursor() and db and (db("Settings/UICursorLeftClick") == key
+            or db("Settings/UICursorRightClick") == key or db("Settings/UICursorSpecial") == key
+            or db("Settings/UICursorCancel") == key) then return end
+        SetOverrideBindingClick(mapCursorBindings, not trigger, key, mapCursorBindings:GetName(), button)
     end
 end
 
-local function SetMapCursorBindings(mode)
-    if not mapCursorBindings or mode == mapCursorBindingMode or InCombatLockdown() then return end
-    if mapCursorBindingMode then
+SetMapCursorBindings = function(mode)
+    if not mapCursorBindings or mode == cursorState.mode or InCombatLockdown() then return end
+    if cursorState.mode then
         if cursorLayers then
             cursorLayers:ReleaseAll(mapCursorBindings)
         else
             ClearOverrideBindings(mapCursorBindings)
         end
     end
-    mapCursorBindingMode = mode
+    cursorState.mode = mode
+    if not mode then return end
+    -- A short tap of an emulated modifier can also fire Interact on release.
+    -- Consume just that binding, leaving Shift tooltip updates and chords intact.
+    for _, key in ipairs({panTooltipKey, panExpandedTooltipKey}) do
+        if mode ~= "pointer" or not GetCVar or (GetCVar("GamePadCursorLeftClick") ~= key
+            and GetCVar("GamePadCursorRightClick") ~= key) then
+            BindMapCursorClick(key, "MapTrigger")
+        end
+    end
     if mode == "row" then
         BindMapCursorClick(questRowMenuKey, "RightButton")
         BindMapCursorClick(questFocusKey, "MiddleButton")
@@ -2005,12 +2294,43 @@ local function SetMapCursorBindings(mode)
     end
 end
 
+local function GetMapPointerMode()
+    if not HasFreeMapCursor() then
+        -- Forever leaves the soft cursor visible while focus is on the quest list.
+        if SoftCursor and SoftCursor:IsShown() and InputUtil and InputUtil.IsGamepadUIEnabled
+            and InputUtil.IsGamepadUIEnabled() and map.IsCanvasGamepadFocus and map:IsCanvasGamepadFocus() then
+            return "soft"
+        end
+        return
+    end
+    -- A free pointer can be over a different window covering the map.
+    if not map:IsMouseOver() then return end
+    if GetMouseFoci then
+        local ok, within = pcall(function() return IsWithin(GetMouseFoci()[1], map) end)
+        if not ok or not within then return end
+    end
+    return "pointer"
+end
+
 local function GetMapCursorTarget(node)
-    if not node or not CanUseCursor() or panInput:IsShown() or GetOpenMenu() or GetCurrentKeyBoardFocus()
-        or ConsolePort:GetCursorNode() ~= node then return end
-    if node.Click and IsQuestRow(node, GetQuestList()) then return "row", node.questID end
-    local id, name = GetPinQuest(node)
-    if id then return "pin", id, name end
+    if not map:IsShown() or panInput:IsShown() or cursorState.panel or InCombatLockdown()
+        or (GameMenuFrame and GameMenuFrame:IsShown()) or (SpellIsTargeting and SpellIsTargeting()) then return end
+    local pointer
+    if cursorAPI and cursorAPI:IsCursorActive() then
+        if not node or ConsolePort:GetCursorNode() ~= node or not node:IsVisible() then return end
+    else
+        pointer = GetMapPointerMode()
+        if not pointer then return end
+    end
+    local view = OpenMap and OpenMap.GetModule and OpenMap:GetModule("worldmap")
+    if GetOpenMenu() or GetCurrentKeyBoardFocus() or (view and view.MenuShown and view.MenuShown()) then return end
+    if pointer then return pointer end
+    if not islandNotice:IsShown() then
+        if node.Click and IsQuestRow(node, GetQuestList()) then return "row", node.questID end
+        local id, name = GetPinQuest(node)
+        if id then return "pin", id, name end
+    end
+    if IsWithin(node, map) then return "map" end
 end
 
 local function OpenControllerMapPanel(scope, validate, open, restore)
@@ -2021,6 +2341,7 @@ local function OpenControllerMapPanel(scope, validate, open, restore)
         local cursor = ConsolePortCursor
         local hadCursor = ConsolePort:IsCursorActive() and cursor and cursor.SetEnabled
         local function ReleaseCursor(leavingForAction)
+            cursorState.panel = nil
             if ConsolePort.SetCursorObstructor then ConsolePort:SetCursorObstructor(scope, false) end
             if InCombatLockdown() then return end
             C_Timer.After(0, function()
@@ -2030,6 +2351,7 @@ local function OpenControllerMapPanel(scope, validate, open, restore)
             end)
         end
         if open(ReleaseCursor) then
+            cursorState.panel = true
             SetMapCursorBindings(nil)
             if ConsolePort.SetCursorObstructor then ConsolePort:SetCursorObstructor(scope, true) end
             if hadCursor and ConsolePort:IsCursorActive() then cursor:SetEnabled(false) end
@@ -2107,8 +2429,8 @@ local function UpdateHint()
         LayoutMapHeader()
     end
     if IsMapValue(mapID, "number") and mapID == 2521 and not addon.GetOpenMapDisplay(OpenMapAPI) then
-        SetMapCursorBindings(nil)
         LayoutIslandNotice()
+        SetMapCursorBindings(GetMapCursorTarget(CanUseCursor() and ConsolePort:GetCursorNode()))
         hint:Show()
         return
     elseif islandNotice:IsShown() then
@@ -2162,6 +2484,7 @@ end
 local resizePending = false
 local function QueueMapLayout()
     resizePending = true
+    panButtonPeers.count = nil
 end
 map:HookScript("OnSizeChanged", QueueMapLayout)
 if coordinateCanvas ~= map then coordinateCanvas:HookScript("OnSizeChanged", QueueMapLayout) end
@@ -2174,6 +2497,11 @@ end
 
 local hintElapsed = 0
 map:HookScript("OnUpdate", function(_, elapsed)
+    -- Native hover can start with the journal or menu covering the map.
+    if QuestieGamepadMapTooltip ~= QuestieIcons.padTooltip
+        and (panInput:IsShown() or (GameMenuFrame and GameMenuFrame:IsShown())) then
+        QuestieIcons.HidePadTooltip()
+    end
     if InCombatLockdown() then
         panButtonDown, panEnteredOnPress = nil, nil
         return
@@ -2198,6 +2526,27 @@ map:HookScript("OnUpdate", function(_, elapsed)
     UpdateHint()
 end)
 map:HookScript("OnShow", UpdateHint)
+local function CloseMapTooltip()
+    QuestieIcons.HidePadTooltip()
+    if not addon.HideMapTooltip then return end
+    addon.HideMapTooltip()
+    -- Cursor restoration can show a tooltip later in the same frame.
+    C_Timer.After(0, function()
+        if not map:IsShown() or (GameMenuFrame and GameMenuFrame:IsShown()) then
+            QuestieIcons.HidePadTooltip()
+            addon.HideMapTooltip()
+        end
+    end)
+end
+if GameMenuFrame then
+    GameMenuFrame:HookScript("OnShow", function()
+        if map:IsShown() then
+            SetMapCursorBindings(nil)
+            if panHover and panHover.tooltip then SetPanHover(nil) end
+            CloseMapTooltip()
+        end
+    end)
+end
 if InputDeviceIconSetManager and InputDeviceIconSetManager.RegisterActiveInputDeviceIconSetUpdatedCallback then
     InputDeviceIconSetManager:RegisterActiveInputDeviceIconSetUpdatedCallback(function()
         mapPromptSignature = nil
@@ -2205,6 +2554,7 @@ if InputDeviceIconSetManager and InputDeviceIconSetManager.RegisterActiveInputDe
     end)
 end
 map:HookScript("OnHide", function()
+    panButtonPeers.count = nil
     readouts.SuppressOpenMap(false)
     playerCoordinates:Hide()
     panZoneLabel:Hide()
@@ -2216,6 +2566,7 @@ map:HookScript("OnHide", function()
     panShortcut:Hide()
     hint:Hide()
     addon.CancelCenteredQuestPin()
+    CloseMapTooltip()
 end)
 
 local SetupQuestDetails
@@ -2225,7 +2576,6 @@ panInput:RegisterEvent("PLAYER_LOGOUT")
 panInput:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_REGEN_ENABLED" then
         if InCombatLockdown() then return end
-        HidePanQuestieTooltip()
         if panTarget:GetParent() ~= panInput then HidePanTarget() end
         UpdatePanButton()
         for frame, cancel in pairs(deferredMenuResets) do
@@ -2249,8 +2599,6 @@ panInput:SetScript("OnEvent", function(_, event)
     addon.CancelCenteredQuestPin()
 end)
 
-if not cursorAPI then return end
-
 -- Own the temporary bindings so ConsolePort's cursor bindings can resume when focus leaves a quest row or pin.
 mapCursorBindings = addon.CreateFrame("Button", "MapCursorBindings", UIParent,
     "SecureHandlerStateTemplate")
@@ -2258,7 +2606,7 @@ mapCursorBindings:Hide()
 mapCursorBindings:RegisterForClicks("AnyUp")
 if cursorLayers then mapCursorBindings:SetFrameRef("layers", cursorLayers) end
 function mapCursorBindings:ForgetBindings()
-    mapCursorBindingMode = nil
+    cursorState.mode = nil
 end
 mapCursorBindings:SetAttribute("_onstate-combat", [[
     if newstate == "combat" then
@@ -2272,6 +2620,8 @@ mapCursorBindings:SetAttribute("_onstate-combat", [[
     end
 ]])
 RegisterStateDriver(mapCursorBindings, "combat", "[combat] combat; nocombat")
+
+if not cursorAPI then return end
 
 local function RestoreQuestCursor(list, questId)
     if not (list and questId) then return end
@@ -2306,9 +2656,10 @@ local function OpenControllerQuestDetails(list, questId, name, pin, actions)
 end
 
 mapCursorBindings:SetScript("OnClick", function(_, button)
+    if button == "MapTrigger" then return end
     local node = ConsolePort:GetCursorNode()
     local mode, id, name = GetMapCursorTarget(node)
-    if not mode or mode ~= mapCursorBindingMode then return end
+    if not mode or mode ~= cursorState.mode then return end
     if button == "MiddleButton" then
         local focused, useQuestie = GetQuestFocusState(id)
         if focused ~= nil then ToggleQuestFocus(id, focused, useQuestie) end
