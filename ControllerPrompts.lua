@@ -312,6 +312,7 @@ local function ShowPrompt(slot, footer, x, y, width, height, labelOffset, conten
     slot.glyph:SetPoint("LEFT", footer, "TOPLEFT", x, center)
     slot.glyph:SetAlpha(alpha)
     slot.glyph:Show()
+    if prompt.indicator then prompt.indicator:SetPoint("CENTER", slot.glyph, "CENTER") end
     slot.label:ClearAllPoints()
     slot.label:SetPoint("LEFT", footer, "TOPLEFT", x + labelOffset, center)
     slot.label:SetAlpha(alpha)

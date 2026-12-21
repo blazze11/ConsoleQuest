@@ -671,53 +671,7 @@ local SelectPanExitNode, panFocusRequest, UpdatePanPreview, ClearPanPreview, Tog
 local panTargetNode
 local panDestinationQuest
 local panQuestPresses = {}
--- Keep the confirmation on the fixed reticle, independent of map zoom and footer layout.
-local clearHold = addon.CreateFrame("Frame", "MapClearHold", panCrosshair, "BackdropTemplate")
-do
-    local duration, width = 1, 160
-    clearHold:SetSize(width + 24, 42)
-    clearHold:SetPoint("TOP", panCrosshair, "BOTTOM", 0, -8)
-    clearHold:EnableMouse(false)
-    addon.StyleQuestPanel(clearHold, 32)
-    local label = clearHold:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    label:SetPoint("TOP", 0, -8)
-    local track = clearHold:CreateTexture(nil, "ARTWORK")
-    track:SetTexture("Interface\\Buttons\\WHITE8X8")
-    track:SetVertexColor(0.26, 0.20, 0.13)
-    track:SetSize(width, 5)
-    track:SetPoint("BOTTOM", 0, 9)
-    local fill = clearHold:CreateTexture(nil, "OVERLAY")
-    fill:SetTexture("Interface\\Buttons\\WHITE8X8")
-    fill:SetPoint("LEFT", track, "LEFT")
-    addon.SnapJournalTexture(fill)
-    clearHold:Hide()
-
-    function clearHold:Update(now)
-        local remaining = math.max(0, self.readyAt - now)
-        local tenths = math.ceil(remaining * 10)
-        if self.tenths ~= tenths then
-            self.tenths = tenths
-            local color = tenths == 0 and colors.completed or colors.ready
-            label:SetTextColor(unpack(color))
-            fill:SetVertexColor(unpack(color))
-            label:SetText(tenths == 0 and "Release to clear" or ("Clear all pins  ·  %.1fs"):format(tenths / 10))
-        end
-        fill:SetSize(math.max(1, width * (1 - remaining / duration)), 5)
-    end
-
-    function clearHold:Begin()
-        if self.readyAt then return end
-        local now = GetTime()
-        self.readyAt = now + duration
-        self:Update(now)
-        self:Show()
-    end
-
-    function clearHold:Reset()
-        self.readyAt, self.tenths = nil, nil
-        self:Hide()
-    end
-end
+local clearHold
 local panQuestPanel
 local zoomTilt, zoomLimit = 0, nil
 local zoomRate = 1.8
@@ -1121,7 +1075,7 @@ panInput:SetScript("OnUpdate", function(_, elapsed)
     if not view or (display == "pad") ~= (padPan ~= nil) or GetOpenMenu() or GetCurrentKeyBoardFocus() then
         return StopMapPan(false)
     end
-    if clearHold.readyAt and clearHold.tenths > 0 then clearHold:Update(GetTime()) end
+    if clearHold.readyAt and not clearHold.complete then clearHold:Update(GetTime()) end
     UpdatePanPreview()
     if padPan then ReadPadViewSticks() end
     local moving = panStickX and (panStickX ~= 0 or panStickY ~= 0)
@@ -2206,6 +2160,55 @@ addon.StyleQuestPanel(hint.panel, 28)
 local mapFooter = addon.CreateMapFooter(hint)
 mapFooter:SetFrameLevel(hint.panel:GetFrameLevel() + 1)
 
+-- The ring follows the LB glyph when the footer scales or changes layout.
+clearHold = addon.CreateFrame("Frame", "MapClearHold", mapFooter)
+clearHold:SetSize(26, 26)
+clearHold:EnableMouse(false)
+clearHold:Hide()
+do
+    local duration, count, radius = 1, 32, 11.5
+    local segments = {}
+    local function Point(angle)
+        return radius * math.sin(angle), radius * math.cos(angle)
+    end
+
+    function clearHold:Begin()
+        if self.readyAt then return end
+        self.readyAt = GetTime() + duration
+        self.filled = 0
+        -- Build the clockwise arc once, starting at twelve o'clock.
+        for i = 1, count do
+            local line = segments[i]
+            if not line then
+                local step = 2 * math.pi / count
+                line = self:CreateLine(nil, "OVERLAY")
+                line:SetThickness(2)
+                line:SetStartPoint("CENTER", Point((i - 1) * step - 0.02))
+                line:SetEndPoint("CENTER", Point(i * step + 0.02))
+                segments[i] = line
+            end
+            line:SetColorTexture(0.35, 0.28, 0.17)
+        end
+        self:Show()
+    end
+
+    function clearHold:Update(now)
+        local ready = now >= self.readyAt
+        local filled = ready and count or math.floor(count * (1 - (self.readyAt - now) / duration))
+        if filled == self.filled then return end
+        local color = ready and colors.completed or colors.ready
+        for i = ready and 1 or self.filled + 1, filled do
+            segments[i]:SetColorTexture(unpack(color))
+        end
+        self.filled, self.complete = filled, ready
+    end
+
+    function clearHold:Reset()
+        self.readyAt, self.complete = nil, nil
+        self:Hide()
+    end
+end
+
 local function UpdatePlayerReadout()
     local visible = readouts.Visible("playerMapCoords")
     if visible then
@@ -2324,7 +2327,7 @@ local function UpdatePanHints(view, freshZone)
         {panMarkerKey, "L3", markerLabel, reserve = "Remove marker", disabled = not point},
         {panKey, "R3", "Exit pan"},
         {panClearKey, "LB", clearReady and "Release to clear" or "Hold: clear all pins",
-            reserve = clearReady and "Hold: clear all pins" or "Release to clear"},
+            indicator = clearHold, reserve = clearReady and "Hold: clear all pins" or "Release to clear"},
         {questActionsKey, "RB", "Actions", disabled = not CanOpenPinQuestPanel(id)},
         {panTooltipKey, "LT", panHover and panHover.mode == "normal" and "Hide tooltip" or "Tooltip",
             reserve = "Hide tooltip", disabled = not hasTarget},
