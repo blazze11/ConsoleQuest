@@ -287,7 +287,7 @@ local function TooltipCategory(title, preview, choices)
             if addon.RefreshNPCTooltip then addon.RefreshNPCTooltip() end
         else
             if addon.InvalidatePanQuestTooltip then addon.InvalidatePanQuestTooltip() end
-            if (not key or key == "mapQuestTags" or key == "mapQuestNotes") and addon.RefreshCursorQuestTooltip then
+            if (not key or key == "mapQuestTags") and addon.RefreshCursorQuestTooltip then
                 addon.RefreshCursorQuestTooltip()
             end
         end
@@ -383,7 +383,6 @@ local categories = {
     }),
     TooltipCategory("Map Tooltips", addon.PreviewMapTooltip, {
         {"Chain and dungeon tags", nil, "mapQuestTags", group = "Cursor and pan"},
-        {"Journal notes and requirements", nil, "mapQuestNotes"},
         {"Group nearby pins", nil, "panGroupPins", group = "Pan mode"},
         {"Quest giver names", nil, "panGivers"},
         {"Objective progress", nil, "panProgress"},

@@ -106,7 +106,6 @@ local descriptions = {
     ["Active objectives"] = "Add details to your active quests on an objective NPC.",
     ["Reset NPC Tooltips"] = "Restore XP and tags for all quest types, including in combat. Leave instances off.",
 
-    ["Journal notes and requirements"] = "Show extra chain notes and restrictions for single quests, plus instance and level details in pan mode.",
     ["Group nearby pins"] = "Group nearby quests on Questie pins with LT or RT. On WoW and OpenMap pins, only RT groups quests.",
     ["Quest giver names"] = "Show the name above quests offered or completed at the same location.",
     ["Objective progress"] = "Show progress on active quests, including available party counts.",

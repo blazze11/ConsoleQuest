@@ -259,42 +259,35 @@ local function AddColoredLine(tooltip, text, color)
     tooltip:AddLine(text, color[1], color[2], color[3], true)
 end
 
+-- Profession notes may repeat the lock with only a different prefix or period.
+local function RequirementKey(text)
+    return text:gsub("^Requires ", ""):gsub("%.$", "")
+end
+
 -- Only a single-quest tooltip has an unambiguous place for extra requirements.
-local function AddSingleQuestDetails(tooltip, quest, hasTitle, showTag, optionalInTitle)
+local function AddQuestRequirements(tooltip, quest, showOptional)
     if not quest then return end
-    local optional = quest.optional and not optionalInTitle
-    local journal = not (hasTitle and quest.journal == quest.name) and quest.journal
-    local chainName = quest.chainName ~= quest.name and quest.chainName ~= quest.journal and quest.chainName
-    local color = colors[quest.state]
-    -- GetQuestStatus already reports a class lock for the current character.
-    if not (journal or chainName or optional or (quest.journal and color) or quest.missing or quest.requirement
-        or quest.state == "locked") then return end
+    local optional = showOptional and quest.optional
+    local restriction = quest.state == "locked" and quest.status
+    if not (optional or restriction or quest.missing or quest.requirement) then return end
     tooltip:AddLine(" ")
-    if journal then
-        local label = journal
-        if optional then
-            label = label .. "  ·  Optional step"
-        elseif showTag and quest.tag then
-            label = label .. "  ·  " .. quest.tag
-        end
-        AddColoredLine(tooltip, label, colors.heading)
-    elseif optional then
-        AddColoredLine(tooltip, "Optional step", colors.heading)
-    end
-    if chainName then AddColoredLine(tooltip, chainName, colors.secondary) end
-    if color then AddColoredLine(tooltip, quest.status, color) end
+    if optional then AddColoredLine(tooltip, "Optional step", colors.heading) end
+    if restriction then AddColoredLine(tooltip, restriction, colors.locked) end
     if quest.missing then AddColoredLine(tooltip, quest.missing, colors.locked) end
-    if quest.requirement then AddColoredLine(tooltip, quest.requirement, colors.secondary) end
+    local note = quest.requirement
+    if note and (not restriction or RequirementKey(note) ~= RequirementKey(restriction)) then
+        AddColoredLine(tooltip, note, colors.secondary)
+    end
     return true
 end
 
 function addon.AddQuestTooltipDetails(tooltip, ids)
     local settings = QuestieControllerDetailsSettings or {}
-    local single = #ids == 1 and settings.mapQuestNotes ~= false
+    local single = #ids == 1
     if not single and settings.mapQuestTags == false then return end
     local details = addon.GetQuestTooltipDetails(ids, single)
     if settings.mapQuestTags == false then
-        return AddSingleQuestDetails(tooltip, details[ids[1]], true)
+        return AddQuestRequirements(tooltip, details[ids[1]])
     end
     local profile = addon.QuestieDisplayOptions
     local byTitle = {}
@@ -316,7 +309,7 @@ function addon.AddQuestTooltipDetails(tooltip, ids)
     local rows = FindQuestTitleRows(tooltip, byTitle)
     local added = UpdateQuestTitles(rows, details)
 
-    return AddSingleQuestDetails(tooltip, single and details[ids[1]], #rows > 0, not added) or added
+    return AddQuestRequirements(tooltip, single and details[ids[1]], true) or added
 end
 
 local function PublicText(value)
@@ -547,7 +540,7 @@ local function PanTitle(entry, expanded, profile, detail, showTag)
     local prefix = addon.JournalIconMarkup(marker, 16, profile and id) .. " "
     local name = PublicText(addon.QuestData.Quest(id, "name"))
     if profile and name then
-        return CompactTitle(id, name, profile, showTag and detail), prefix, showTag and detail and detail.optional
+        return CompactTitle(id, name, profile, showTag and detail), prefix
     end
     -- Retain the native title while quest data is loading.
     local log = C_QuestLog
@@ -574,7 +567,8 @@ local function AddPanTitle(tooltip, title, xp, money, status, prefix, tint)
     end
     if prefix then title = prefix .. title end
     if #reward == 0 then
-        AddColoredLine(tooltip, title, colors.heading)
+        -- Size the tooltip to the header so the chain step stays beside the name.
+        tooltip:AddLine(title, colors.heading[1], colors.heading[2], colors.heading[3], false)
     else
         tooltip:AddDoubleLine(title, table.concat(reward, "  "), 1, 1, 1, 1, 1, 0)
     end
@@ -639,7 +633,7 @@ end
 
 local function AddPanSummary(tooltip, entry, profile, detail, settings)
     local id = entry.id
-    local instance = settings.mapQuestNotes ~= false and addon.GetPanInstanceName(id)
+    local instance = addon.GetPanInstanceName(id)
     if instance then tooltip:AddLine(inset .. "Instance: " .. instance, 0.7, 0.7, 0.7) end
     if entry.offer or entry.turnIn or entry.native then
         local text = settings.panDescriptions ~= false and addon.QuestData.Quest(id, "objectivesText")
@@ -649,7 +643,7 @@ local function AddPanSummary(tooltip, entry, profile, detail, settings)
                 if PublicText(line) then AddPanDescription(tooltip, line) end
             end
         end
-        local minimum = settings.mapQuestNotes ~= false and addon.QuestData.Quest(id, "requiredLevel")
+        local minimum = addon.QuestData.Quest(id, "requiredLevel")
         if type(minimum) == "number" and minimum > 1 and addon.GetPlayerLevel() < minimum then
             local label = "Requires level " .. minimum
             if not detail or detail.status ~= label then AddColoredLine(tooltip, inset .. label, colors.muted) end
@@ -764,7 +758,7 @@ function addon.ShowPanQuestTooltip(hover)
     tooltip:ClearLines()
     local details = profile and (#ids == 1 or settings.mapQuestTags ~= false)
         and addon.GetQuestTooltipDetails(ids, #ids == 1) or {}
-    local giver, optionalInTitle
+    local giver
     for i, entry in ipairs(entries) do
         if i > 1 and (giver ~= entry.giver or (expanded and not giver)) then tooltip:AddLine(" ") end
         if settings.panGivers ~= false and entry.giver and entry.giver ~= giver then
@@ -773,8 +767,7 @@ function addon.ShowPanQuestTooltip(hover)
         giver = entry.giver
         local detail = details[entry.id]
         local showTag = settings.mapQuestTags ~= false
-        local title, prefix, optional = PanTitle(entry, expanded, profile, detail, showTag)
-        optionalInTitle = optional
+        local title, prefix = PanTitle(entry, expanded, profile, detail, showTag)
         if not title then
             hover.key = nil
             title = "Quest #" .. entry.id
@@ -796,9 +789,7 @@ function addon.ShowPanQuestTooltip(hover)
         if entry.party then AddPanPartyRows(tooltip, entry, expanded) end
         if expanded and profile then AddPanSummary(tooltip, entry, profile, detail, settings) end
     end
-    if #ids == 1 and settings.mapQuestNotes ~= false then
-        AddSingleQuestDetails(tooltip, details[ids[1]], true, false, optionalInTitle)
-    end
+    if #ids == 1 then AddQuestRequirements(tooltip, details[ids[1]]) end
     tooltip:Show()
 end
 
@@ -904,18 +895,13 @@ end
 function addon.PreviewMapTooltip(tooltip, key, settings)
     local profile = addon.QuestieDisplayOptions
     local objective = key == "panParty" or key == "panTargets" or key == "panProgress"
-    -- Journal notes only appear on a single pin. Always show the relevant
-    -- example even when grouping is off or no party member is nearby.
-    local grouped = settings.panGroupPins ~= false and key ~= "mapQuestNotes"
+    local grouped = settings.panGroupPins ~= false
     PreviewHeading(tooltip, grouped and "Pan RT · Nearby pins" or "Pan RT · Single pin")
     if grouped or not objective then PreviewMapOffer(tooltip, settings, profile) end
     if grouped then tooltip:AddLine(" ") end
     if grouped or objective then PreviewMapObjective(tooltip, settings, profile) end
     if key == "panParty" and settings.panProgress == false then
         AddColoredLine(tooltip, "Enable objective progress to see party counts.", colors.muted)
-    end
-    if not grouped and not objective and settings.mapQuestNotes ~= false then
-        AddSingleQuestDetails(tooltip, {journal = "Tiragarde Keep"}, true)
     end
 end
 
