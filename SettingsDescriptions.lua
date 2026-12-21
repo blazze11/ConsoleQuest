@@ -80,8 +80,11 @@ local descriptions = {
         ["Current view"] = "Start pan mode where you’re already looking.",
         ["Selected pin"] = "Start pan mode at the selected pin when one is available.",
     },
-    ["Player coordinates"] = "Show your position beside the arrow on the world map. The diamond shows the crosshair position in pan mode.",
-    ["Zone text"] = "Show the zone name and quest counts on the world map. Coordinates are controlled separately.",
+    ["Zone banner"] = "Show the banner at the top of the world map. Turning it off keeps your choices below.",
+    ["Zone text"] = "Show the zone name and level range when available.",
+    ["Quest counts"] = "Show how many quests in this zone are active or ready to turn in.",
+    ["Player coordinates"] = "Show your position beside the arrow in the zone banner.",
+    ["Cursor coordinates"] = "Show the crosshair position beside the diamond in pan mode.",
     ["Waypoint provider"] = {
         Blizzard = "Place quest waypoints on the Blizzard map.",
         TomTom = "Send quest waypoints to TomTom when it’s available.",

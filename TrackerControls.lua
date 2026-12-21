@@ -366,8 +366,11 @@ local categories = {
         {"Reopen journal after combat", "resume", "resumeAfterCombat", group = "Journal"},
         {"Skip Questie objectives with map cursor", "skipobjectives", "skipObjectives", group = "Map Cursor"},
         panStartChoice,
-        addon.MapReadouts.Choice("Player coordinates", "playerMapCoords", "Map display"),
+        addon.MapReadouts.Choice("Zone banner", "mapZoneBanner", "Map display"),
         addon.MapReadouts.Choice("Zone text", "mapZoneText"),
+        addon.MapReadouts.Choice("Quest counts", "mapQuestCounts"),
+        addon.MapReadouts.Choice("Player coordinates", "playerMapCoords"),
+        addon.MapReadouts.Choice("Cursor coordinates", "cursorMapCoords"),
         {"Waypoint provider", action = "Next provider", group = "Waypoints",
             value = function() return addon.AdjustWaypointProvider() end,
             adjust = function(direction) addon.AdjustWaypointProvider(direction) end},
@@ -1764,7 +1767,7 @@ local canAutoFocus = updateReasons.QUEST_UPDATED
     and C_QuestLog.GetQuestObjectives and C_QuestLog.IsComplete and C_QuestLog.IsFailed
 
 GetSettingValue = function(key)
-    if key == "playerMapCoords" or key == "mapZoneText" then return addon.MapReadouts.Enabled(key) end
+    if addon.MapReadouts.keys[key] then return addon.MapReadouts.Enabled(key) end
     if key == "autoFocusOnProgress" and not canAutoFocus then return end
     if key == "skipObjectives" and not addon.ApplyObjectiveFilter then return end
     if key == "showQuestObjectNameplates" and not addon.RefreshQuestObjectNameplate then return end
@@ -3706,7 +3709,7 @@ local categoryResets = {
     resetjournalmap = function(settings)
         settings.resumeAfterCombat, settings.skipObjectives = nil, nil
         settings.panStartMode, settings.waypointProvider = nil, nil
-        settings.playerMapCoords, settings.mapZoneText = nil, nil
+        for key in pairs(addon.MapReadouts.keys) do settings[key] = nil end
         CancelResume()
         if addon.ApplyObjectiveFilter then addon.ApplyObjectiveFilter() end
     end,

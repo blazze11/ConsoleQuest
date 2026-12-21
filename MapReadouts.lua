@@ -2,16 +2,30 @@ local _, addon = ...
 local readouts = {}
 addon.MapReadouts = readouts
 
+readouts.keys = {
+    mapZoneBanner = true, mapZoneText = true, mapQuestCounts = true,
+    playerMapCoords = true, cursorMapCoords = true,
+}
+
 function readouts.Enabled(key)
     local settings = QuestieControllerDetailsSettings
     if type(settings) ~= "table" then return true end
     -- Older profiles used text modes. Auto and Always now count as On.
     local value = settings[key]
+    -- Zone text used to control both the name and the counts.
+    if key == "mapQuestCounts" and value == nil then value = settings.mapZoneText end
     return value ~= false and value ~= "Off"
+end
+
+function readouts.Visible(key)
+    return readouts.Enabled("mapZoneBanner") and readouts.Enabled(key)
 end
 
 function readouts.Choice(label, key, group)
     local function toggle(settings)
+        if key == "mapZoneText" and settings.mapQuestCounts == nil then
+            settings.mapQuestCounts = readouts.Enabled("mapQuestCounts")
+        end
         settings[key] = not readouts.Enabled(key)
     end
     return {label, toggle, key, group = group}
@@ -135,7 +149,8 @@ local function Layout(header, room, canvas)
     header.playerWidth, header.cursorWidth = p, c
 
     local gap, padding = 21, 12
-    local zone = name + (count > 0 and gap + count or 0)
+    local split = name > 0 and count > 0
+    local zone = name + count + (split and gap or 0)
     local coords = p + c + (p > 0 and c > 0 and 8 or 0)
     local both = zone > 0 and coords > 0
     local width = zone + coords + (both and gap or 0) + padding * 2
@@ -150,11 +165,9 @@ local function Layout(header, room, canvas)
 
     local left, top = wrap and (width - zone) / 2 or padding, wrap and 9 or 0
     Place(title, header, left, top)
-    header.countRule:SetShown(count > 0)
-    if count > 0 then
-        Place(header.countRule, header, left + name + 10, top)
-        Place(summary, header, left + name + gap, top)
-    end
+    header.countRule:SetShown(split)
+    if split then Place(header.countRule, header, left + name + 10, top) end
+    if count > 0 then Place(summary, header, left + zone - count, top) end
     header.coordinateRule:SetShown(both and not wrap)
     if both and not wrap then Place(header.coordinateRule, header, padding + zone + 10, 0) end
     local x = wrap and (width - coords) / 2 or padding + (both and zone + gap or 0)
