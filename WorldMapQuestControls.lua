@@ -787,10 +787,9 @@ local function CenterPanTarget()
     end
 end
 
-local function SetPanControlsEnabled(enabled)
+local function SetPanButtonsEnabled(enabled)
     if not enabled then clearMarkersReadyAt = nil end
     if not enabled and panButtonDown then panButtonDown, panEnteredOnPress = nil, nil end
-    panInput:EnableGamePadStick(enabled)
     panInput:EnableGamePadButton(enabled)
     panInput:EnableKeyboard(enabled)
     if enabled then panInput:SetPropagateKeyboardInput(false) end
@@ -804,7 +803,8 @@ local function StopMapPan(restoreCursor)
     panDestinationQuest = nil
     padPan = nil
     panZoneInfo = nil
-    SetPanControlsEnabled(false)
+    panInput:EnableGamePadStick(false)
+    SetPanButtonsEnabled(false)
     ClearPanPreview()
     panInput:Hide()
     panZoneLabel:Hide()
@@ -930,7 +930,8 @@ local function StartMapPan(useStartMode)
         if ConsolePort:IsCursorActive() then cursor:SetEnabled(false) end
     end
     if HasFreeMapCursor() then ReleaseFreeMapCursor() end
-    SetPanControlsEnabled(true)
+    panInput:EnableGamePadStick(true)
+    SetPanButtonsEnabled(true)
     panShortcut:Hide()
     panInput:Show()
     -- The pointer may already be over a pin when X or R3 starts panning.
@@ -1058,8 +1059,9 @@ local function UpdatePanStick(stick, stickX, stickY, length)
 end
 
 panInput:SetScript("OnGamePadStick", function(self, stick, stickX, stickY, length)
-    if InCombatLockdown() or panQuestPanel then return end
+    if InCombatLockdown() then return end
     self:SetPropagateKeyboardInput(false)
+    if panQuestPanel then return end
     UpdatePanStick(stick, stickX, stickY, length)
 end)
 
@@ -2056,7 +2058,8 @@ OpenPanPanel = function(open)
     panQuestPanel = request
     panQuestPresses = {}
     panStickX, panStickY, zoomTilt, zoomLimit = nil, nil, 0, nil
-    SetPanControlsEnabled(false)
+    -- Hand buttons to the journal but keep the sticks captured until pan ends.
+    SetPanButtonsEnabled(false)
     SetPanHover(nil)
 
     local function ResumePan(leavingForAction)
@@ -2067,7 +2070,7 @@ OpenPanPanel = function(open)
                 return StopMapPan(false)
             end
             panQuestPanel = nil
-            SetPanControlsEnabled(true)
+            SetPanButtonsEnabled(true)
             UpdatePanPreview(true)
         end)
     end
