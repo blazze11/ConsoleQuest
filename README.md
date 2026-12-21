@@ -51,9 +51,13 @@ Open **Field Journal → Addon Settings** and choose **NPC Tooltips** or **Map T
 
 ## Map controls
 
-With **OpenMap**, open the world map and press **R3** to enter pan mode. Move the reticle with the left stick, zoom with the right stick, and press **L3** to place a marker. Press **R3** again to leave pan mode. To clear markers across all zones, hold **LB** until **Release to clear** appears, then release it. This also removes saved OpenMap pins and TomTom waypoints.
+With **OpenMap**, open the world map and press **R3** to enter pan mode. Move the reticle with the left stick, zoom with the right stick, and press **L3** to place a marker. Press **R3** again to leave pan mode.
+
+Hold **LB** for one second to fill the gold ring around the **LB** icon. Release early to cancel. Releasing when the ring turns green and the prompt says **Release to clear** removes markers across all zones, including saved OpenMap pins and TomTom waypoints.
 
 In pan mode, center the reticle on a quest pin. Press **LT (Tooltip)** for a quick look or **RT (Expanded tooltip)** for details such as quest descriptions and rewards. Press the same trigger again to hide the tooltip.
+
+In ConsolePort cursor mode, select an OpenMap dungeon entrance and press **Y (Dungeon Overview)**. If a quest pin overlaps the entrance, **Y** still opens the dungeon while **A (Details)** and **RB (Actions)** open the quest.
 
 ![World map with a quest under the reticle and pan controls along the bottom](docs/screenshots/map_controls.png)
 

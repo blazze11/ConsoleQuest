@@ -44,4 +44,5 @@ TrackerControls.lua
 AddonSettings.lua
 AddonSettings.xml
 MapPanIndex.lua
+MapHoldRing.xml
 WorldMapQuestControls.lua
