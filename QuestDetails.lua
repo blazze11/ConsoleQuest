@@ -1409,6 +1409,7 @@ end
 
 -- Make the tooltip available to skins that discover named frames at login.
 rewardTooltip = addon.CreateFrame("GameTooltip", "RewardTooltip", UIParent, "GameTooltipTemplate")
+addon.JournalRewardTooltip = rewardTooltip
 rewardTooltip:SetClampedToScreen(true)
 rewardTooltip:Hide()
 
@@ -1428,6 +1429,15 @@ local function ShowReward(row)
         tip:AddLine("Vendor price unavailable", unpack(colors.muted))
     end
     tip:Show()
+end
+
+-- Reapply the vendor line when refreshing an open reward's quest text.
+function addon.RefreshJournalRewardTooltip()
+    local row = card.focused
+    if card.hoveredReward and row and row.key == card.hoveredReward and row.reward
+        and not card.refreshing and not card.expandedLootKey and rewardTooltip:IsShown() then
+        ShowReward(row)
+    end
 end
 
 local function QuestStatusIcon(state)

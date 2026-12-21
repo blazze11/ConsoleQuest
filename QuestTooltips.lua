@@ -179,7 +179,7 @@ local function ObjectSource(name, id, role)
 end
 
 local function SourceQuestMatcher(data, profile, settings, source, matches)
-    local native = NativeQuestIDs(data)
+    local native = data and NativeQuestIDs(data)
     local function Match(icon, title)
         if not title:match("^" .. colorCode) then return end
         local role
@@ -246,18 +246,28 @@ local function ObjectiveLine(text)
     return objectiveInset .. (rate and WithReward(body .. "|r", rate) or body)
 end
 
-local function FindQuestTitleRows(tooltip, byTitle, matchQuest)
+local function HasRightText(tooltip, i)
+    local right = tooltip.GetRightLine and tooltip:GetRightLine(i)
+    if not right or (right.IsShown and not right:IsShown()) then return false end
+    local value = right:GetText()
+    return IsSecret(value) or (value ~= nil and value ~= "")
+end
+
+local function FindQuestTitleRows(tooltip, byTitle, matchQuest, firstItemLine)
     local rows, ids, seen = {}, {}, {}
     if not (tooltip.GetLeftLine and (matchQuest or next(byTitle))) then return rows, ids end
     local inObjectives
-    for i = matchQuest and 2 or 1, tooltip:NumLines() do
+    for i = firstItemLine or (matchQuest and 2 or 1), tooltip:NumLines() do
         local row = tooltip:GetLeftLine(i)
         local text = row and row:GetText()
-        if IsSecret(text) or type(text) ~= "string" then
+        if IsSecret(text) or type(text) ~= "string" or (firstItemLine and HasRightText(tooltip, i)) then
             inObjectives = false
         elseif inObjectives and text:sub(1, 3) == "   " then
             local styled = ObjectiveLine(text)
-            if styled then row:SetText(styled) end
+            if styled then
+                local heading = rows[#rows]
+                heading[#heading + 1] = {font = row, text = styled}
+            end
         else
             local prefix, title, id, marker
             if matchQuest then
@@ -290,7 +300,8 @@ local function FindQuestTitleRows(tooltip, byTitle, matchQuest)
                 end
             end
             if id then
-                rows[#rows + 1] = {font = row, prefix = prefix or "", title = title or text, id = id, map = not matchQuest}
+                rows[#rows + 1] = {font = row, prefix = prefix or "", title = title or text, id = id,
+                    map = not matchQuest, offer = marker == "available"}
                 if not seen[id] then
                     ids[#ids + 1], seen[id] = id, true
                 end
@@ -339,6 +350,7 @@ local function UpdateQuestTitles(rows, details, addXP, showTags)
                 prefix = prefix .. addon.JournalIconMarkup(marker, 16, row.id) .. " "
             end
             row.font:SetText(prefix .. AnnotatedTitle(title, xp))
+            for _, line in ipairs(row) do line.font:SetText(line.text) end
             added = true
         end
     end
@@ -989,6 +1001,7 @@ local samples = {
     [825] = {"|cffff4040[8]", "From The Wreckage....", "QC 2/2"},
     [443] = {"|cffffff00[17]", "Rot Hide Ichor", "QC 4/8"},
     [4402] = {"|cffffff00[3]", "Galgar's Cactus Apple Surprise"},
+    [361] = {"|cffffff00[7]", "A Letter Undelivered"},
     [805] = {"|cffffff00[5]", "Report to Sen'jin Village"},
     [792] = {"|cffffff00[4]", "Vile Familiars"},
 }
@@ -1008,18 +1021,18 @@ end
 function addon.PreviewNPCTooltip(tooltip, key, settings)
     local combat, instance = key == "npcInCombat", key == "npcInInstances"
     local enabled = NPCDetailsEnabled(settings, combat, instance)
-    local function QuestLine(marker, visible)
+    local function QuestLine(marker, visible, id, reward)
         local done = marker == "ready"
         if not enabled or visible == false then
             if done then return "|cffffff00?|r " .. PreviewOriginalTitle(825) .. " |cff40ff40(Complete)|r" end
-            return "|cffff8040!|r " .. PreviewOriginalTitle(784)
+            return "|cffff8040!|r " .. PreviewOriginalTitle(id)
         end
-        local title = PreviewCompactTitle(done and 825 or 784, settings.npcQuestTags)
-        local xp = settings.npcQuestXP ~= false and (done and "700 XP" or "625 XP")
+        local title = PreviewCompactTitle(id, settings.npcQuestTags)
+        local xp = settings.npcQuestXP ~= false and reward
         return addon.JournalIconMarkup(marker, 16) .. " " .. AnnotatedTitle(title, xp)
     end
     PreviewHeading(tooltip, combat and "In combat" or instance and "In an instance" or
-        key == "npcObjectives" and "NPC and object" or "World NPC")
+        key == "npcObjectives" and "NPC and object" or key == "npcOffers" and "NPC and item" or "World NPC")
     local noGiverDetails = settings.npcOffers == false and settings.npcTurnIns == false
     local useObjective = key == "npcObjectives" or (key ~= "npcOffers" and key ~= "npcTurnIns"
         and (noGiverDetails or ((combat or instance) and settings.npcObjectives ~= false)))
@@ -1043,8 +1056,13 @@ function addon.PreviewNPCTooltip(tooltip, key, settings)
         end
     else
         tooltip:AddLine("Gar'Thok", 0.2, 1, 0.2)
-        tooltip:AddLine(QuestLine("available", settings.npcOffers))
-        tooltip:AddLine(QuestLine("ready", settings.npcTurnIns))
+        tooltip:AddLine(QuestLine("available", settings.npcOffers, 784, "625 XP"))
+        tooltip:AddLine(QuestLine("ready", settings.npcTurnIns, 825, "700 XP"))
+        if key == "npcOffers" then
+            tooltip:AddLine(" ")
+            tooltip:AddLine("A Letter to Yvette", 1, 1, 1)
+            tooltip:AddLine(QuestLine("available", settings.npcOffers, 361, "475 XP"))
+        end
     end
     if settings.npcQuestXP == false and settings.npcQuestTags == false then
         AddColoredLine(tooltip, "Enable quest XP or tags to see added details.", colors.muted)
@@ -1105,6 +1123,154 @@ function addon.PreviewMapTooltip(tooltip, key, settings)
     end
 end
 
+-- Questie adds quest lines to bag, tracker and clicked item links. Match
+-- only quests that actually use this item, including quest-provided tools.
+local function ItemSource(item, id, role)
+    if role == "startedBy" then return PublicNumber(addon.QuestData.Item(item, "startQuest")) == id end
+    if role ~= "objectives" then return end
+    local read = addon.QuestData.Quest
+    if PublicNumber(read(id, "sourceItemId")) == item then return true end
+    for _, value in ipairs(SourceList(read(id, "requiredSourceItems"))) do
+        if SourceID(value) == item then return true end
+    end
+    local groups = SourceList(read(id, "objectives"))
+    for _, entry in ipairs(SourceList(groups[3])) do
+        if SourceID(entry, true) == item then return true end
+    end
+    for _, spell in ipairs(SourceList(groups[6])) do
+        if IsPublicTable(spell) and PublicNumber(spell[3]) == item then return true end
+    end
+end
+
+local function DisplayedItem(tooltip, data)
+    if tooltip:IsForbidden() or tooltip.ShownAsMapIcon or not IsPublicTable(data)
+        or not IsPublicTable(data.lines) or IsSecret(data.id) then return end
+    local primary = tooltip:GetPrimaryTooltipData()
+    if not IsPublicTable(primary) or primary ~= data then return end
+    local _, link = tooltip:GetItem()
+    if IsSecret(link) then return end
+    local linked = type(link) == "string" and tonumber(link:match("item:(%d+)"))
+    if link and (not linked or (data.id and data.id ~= linked)) then return end
+    local item = PublicNumber(data.id) or linked
+    if item and item > 0 then return item end
+end
+
+-- WoW records the rendered index on each native line. Keep all stats,
+-- comparison text and objective textures. Only a typed quest heading with
+-- a confirmed identity may change inside the native part of the tooltip.
+local function ItemQuestRows(tooltip, data, item, profile)
+    local types = Enum.TooltipDataLineType
+    local native, last = {}, math.max(1, #data.lines)
+    for _, line in ipairs(data.lines) do
+        if not IsPublicTable(line) or IsSecret(line.lineIndex) or IsSecret(line.type) then return end
+        local index = PublicNumber(line.lineIndex)
+        if index then
+            last = math.max(last, index)
+            if index > 1 and types and types.QuestTitle and line.type == types.QuestTitle then
+                local font, id = tooltip:GetLeftLine(index), PublicNumber(line.id)
+                local title = font and PublicText(font:GetText())
+                if id and id > 0 and title and title == PublicText(line.leftText) and not HasRightText(tooltip, index)
+                    and title == PublicText(addon.QuestData.Quest(id, "name")) then
+                    local marker
+                    if addon.IsQuestInLog(id) then
+                        local state = addon.GetQuestLogState(id)
+                        marker = state == -1 and "locked" or state == 1 and "ready" or "active"
+                    elseif ItemSource(item, id, "startedBy") then
+                        marker = "available"
+                    end
+                    if marker then
+                        native[#native + 1] = {font = font, id = id, offer = marker == "available",
+                            prefix = addon.JournalIconMarkup(marker, 16, id) .. " "}
+                    end
+                end
+            end
+        end
+    end
+    if #native == 0 and last >= tooltip:NumLines() then return end
+    local match = SourceQuestMatcher(nil, profile, {}, item, ItemSource)
+    local rows, ids = FindQuestTitleRows(tooltip, nil, match, last + 1)
+    for _, row in ipairs(native) do
+        rows[#rows + 1], ids[#ids + 1] = row, row.id
+    end
+    return rows, ids
+end
+
+local itemHovers = {}
+
+local function RegisterItemTooltips()
+    local kind = Enum.TooltipDataType.Item
+    if not kind then return end
+    local function Watch(tooltip)
+        if not (tooltip and tooltip.HookScript and tooltip.GetLeftLine and tooltip.GetPrimaryTooltipData
+            and tooltip.GetItem and tooltip.RebuildFromTooltipInfo) then return end
+        local state = {}
+        itemHovers[tooltip] = state
+        local function Clear()
+            state.data, state.pending = nil, nil
+        end
+        tooltip:HookScript("OnTooltipCleared", Clear)
+        tooltip:HookScript("OnHide", Clear)
+    end
+    Watch(GameTooltip)
+    Watch(ItemRefTooltip)
+    Watch(addon.JournalRewardTooltip)
+    TooltipDataProcessor.AddTooltipPostCall(kind, function(tooltip, data)
+        local state = itemHovers[tooltip]
+        if not state or state.data or not addon.QuestData.IsReady() then return end
+        local profile, settings = addon.QuestieDisplayOptions, QuestieControllerDetailsSettings or {}
+        if not profile.enableTooltips or GetNumGroupMembers() > 6 then return end
+        local ok, item = pcall(DisplayedItem, tooltip, data)
+        if not ok or not item then return end
+        local enabled = NPCDetailsEnabled(settings, InCombatLockdown(), IsInInstance())
+        local read, rows, ids = pcall(ItemQuestRows, tooltip, data, item, profile)
+        if not read or not ids or #ids == 0 then return end
+        state.data, state.item, state.count = data, item, tooltip:NumLines()
+        if enabled then
+            for i = #rows, 1, -1 do
+                if settings[rows[i].offer and "npcOffers" or "npcObjectives"] == false then table.remove(rows, i) end
+            end
+            if #rows == 0 then return end
+            local details = settings.npcQuestTags ~= false and addon.GetQuestTooltipDetails(ids) or {}
+            UpdateQuestTitles(rows, details, settings.npcQuestXP ~= false)
+        end
+    end)
+end
+
+-- An item and a world tooltip can both be open. A synchronous quest event
+-- during either rebuild must not start another refresh on the other frame.
+local rebuilding
+local function RedrawTooltip(redraw, tooltip)
+    rebuilding = true
+    local ok, err = pcall(redraw, tooltip)
+    rebuilding = nil
+    if not ok then geterrorhandler()(err) end
+end
+
+local function QueueItemRefresh(tooltip, state)
+    -- Questie counts GameTooltip lines even for clicked links. Forcing a
+    -- link rebuild can silently discard its quest rows and item ID.
+    if tooltip == ItemRefTooltip or not state.data or state.pending or tooltip:IsForbidden() or not tooltip:IsShown() then return end
+    local owner = tooltip:GetOwner()
+    if IsSecret(owner) or not owner then return end
+    local function Refresh()
+        if state.pending ~= Refresh then return end
+        state.pending = nil
+        if tooltip:IsForbidden() or not tooltip:IsShown() then return end
+        local current = tooltip:GetOwner()
+        if IsSecret(current) or current ~= owner then return end
+        local ok, item = pcall(DisplayedItem, tooltip, state.data)
+        if not ok or item ~= state.item then return end
+        if tooltip == addon.JournalRewardTooltip then
+            -- The journal appends exactly one vendor price line.
+            if tooltip:NumLines() == state.count + 1 then RedrawTooltip(addon.RefreshJournalRewardTooltip, tooltip) end
+        elseif tooltip:NumLines() == state.count then
+            RedrawTooltip(tooltip.RebuildFromTooltipInfo, tooltip)
+        end
+    end
+    state.pending = Refresh
+    C_Timer.After(0.1, Refresh)
+end
+
 -- Ask the client to fetch the same tooltip again. Reusing the rendered
 -- lines would keep Questie's old counts and could append a second XP tag.
 local function WorldTooltipData()
@@ -1122,23 +1288,25 @@ end
 
 local function RegisterWorldTooltipRefresh()
     if not GameTooltip.RebuildFromTooltipInfo then return end
-    local pending, rebuilding
+    local pending
     local function Cancel()
         pending = nil
     end
     local function QueueRefresh()
-        if pending or rebuilding then return end
+        if rebuilding then return end
+        for tooltip, state in pairs(itemHovers) do QueueItemRefresh(tooltip, state) end
+        if pending then return end
         local data = WorldTooltipData()
         if not data then return end
         local owner = GameTooltip:GetOwner()
+        if IsSecret(owner) or not owner then return end
         local function Refresh()
             if pending ~= Refresh then return end
             pending = nil
-            if WorldTooltipData() ~= data or GameTooltip:GetOwner() ~= owner then return end
-            rebuilding = true
-            local ok, err = pcall(GameTooltip.RebuildFromTooltipInfo, GameTooltip)
-            rebuilding = nil
-            if not ok then geterrorhandler()(err) end
+            if WorldTooltipData() ~= data then return end
+            local current = GameTooltip:GetOwner()
+            if IsSecret(current) or current ~= owner then return end
+            RedrawTooltip(GameTooltip.RebuildFromTooltipInfo, GameTooltip)
         end
         -- One kill can update several objectives and emit several events.
         pending = Refresh
@@ -1161,6 +1329,7 @@ local function RegisterWorldQuestTooltips()
     if not (unitType and TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall
         and GameTooltip and GameTooltip.GetPrimaryTooltipData and GameTooltip.GetLeftLine
         and addon.GetDatabaseQuestTitle) then return end
+    RegisterItemTooltips()
     RegisterWorldTooltipRefresh()
     local added
     GameTooltip:HookScript("OnTooltipCleared", function() added = nil end)
