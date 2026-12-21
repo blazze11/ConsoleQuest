@@ -12,7 +12,7 @@ function addon.IsQuestieReady()
     return Questie.started == true
 end
 
-local cleanedRecords
+local cleanedRecords, migratedRecords
 local function GetSavedChains()
     if type(QuestieControllerDetailsTrackedChains) ~= "table" then
         QuestieControllerDetailsTrackedChains = {}
@@ -24,6 +24,28 @@ local function GetSavedChains()
             if type(record) == "table" and record.hidden == true then records[key] = nil end
         end
         cleanedRecords = records
+    end
+    if migratedRecords ~= records and addon.QuestData and addon.QuestData.IsReady()
+        and addon.IsDungeonCharacterReady() then
+        -- Old saves used the repeat offer as the final step. Preserve the
+        -- tracked label and expansion state under the one-time quest's ID.
+        local moved = {}
+        for key, record in pairs(records) do
+            if type(record) == "table" and record.area == "quest" and type(record.root) == "number"
+                and key == "quest:" .. record.root then
+                local previous = addon.GetRepeatablePredecessor(record.root)
+                if previous and not addon.GetAccessQuestRoute(record.root) then
+                    records[key] = nil
+                    -- A single quest followed only by its repeat has no chain left to track.
+                    if addon.GetLinearQuestRoute(previous) then
+                        record.root = previous
+                        moved["quest:" .. previous] = record
+                    end
+                end
+            end
+        end
+        for key, record in pairs(moved) do records[key] = records[key] or record end
+        migratedRecords = records
     end
     return records
 end
