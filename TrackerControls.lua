@@ -721,17 +721,13 @@ do
             row:RegisterForClicks("LeftButtonUp")
             addon.EnableJournalBack(row)
             addon.StyleJournalChoice(row)
-            if choice.icon then
-                row.icon = addon.CreateJournalChoiceIcon(row, 24)
-                addon.SetJournalIconTexture(row.icon, addon.GetJournalIcon(choice.icon))
-            end
             if choice.group then
                 row.groupLabel = menu:CreateFontString(nil, "ARTWORK", "GameFontNormal")
                 row.groupLabel:SetText(choice.group)
                 row.groupLabel:SetTextColor(unpack(colors.heading))
             end
             local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-            row.labelInset = choice.icon and 44 or 10
+            row.labelInset = 10
             label:SetPoint("LEFT", row.labelInset, 0)
             label:SetJustifyH("LEFT")
             label:SetMaxLines(singleLineLabels and 1 or 2)
@@ -787,8 +783,8 @@ do
     end
 
     local resetRunMenu = CreatePanelMenu("Reset tracked run?", {
-        {"Keep current run", "keep", icon = "journal"},
-        {"Reset all run progress", "reset", icon = "restore"},
+        {"Keep current run", "keep"},
+        {"Reset all run progress", "reset"},
     }, function(choice)
         if choice == "reset" then
             addon.ApplyDungeonRunAction("reset", dungeonRunMenu.target)
@@ -799,13 +795,13 @@ do
     end, BackFromRunReset, "Back", "singleLine")
 
     dungeonRunMenu = CreatePanelMenu("Dungeon Run", {
-        {"Reset tracked run", "reset", icon = "restore", hideWhenEmpty = true, value = function()
+        {"Reset tracked run", "reset", hideWhenEmpty = true, value = function()
             if dungeonRunMenu.target then return "" end
         end},
-        {"Stop run", "close", icon = "conceal", hideWhenEmpty = true, value = function()
+        {"Stop run", "close", hideWhenEmpty = true, value = function()
             if dungeonRunMenu.target and not dungeonRunMenu.target.closed then return "" end
         end},
-        {"Show dungeon run tracker", "runtracker", "showDungeonRun", icon = "watch"},
+        {"Show dungeon run tracker", "runtracker", "showDungeonRun"},
     }, function(choice)
         if choice == "reset" then
             ShowPanelMenu(resetRunMenu)

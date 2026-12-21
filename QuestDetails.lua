@@ -857,14 +857,6 @@ function addon.StyleJournalChoice(row)
     rule:SetColorTexture(0.82, 0.62, 0.36, 0.22)
 end
 
-function addon.CreateJournalChoiceIcon(row, size)
-    local icon = row:CreateTexture(nil, "ARTWORK")
-    icon:SetPoint("LEFT", 10, 0)
-    icon:SetSize(size, size)
-    addon.SnapJournalTexture(icon)
-    return icon
-end
-
 function addon.StyleQuestPanel(frame, headerHeight, footerHeight)
     frame:SetBackdrop({
         bgFile = "Interface\\Buttons\\WHITE8X8",
