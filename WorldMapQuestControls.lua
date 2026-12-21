@@ -2158,14 +2158,12 @@ local mapFooter = addon.CreateMapFooter(hint)
 mapFooter:SetFrameLevel(hint.panel:GetFrameLevel() + 1)
 
 local function UpdatePlayerReadout()
-    local mode = readouts.Mode("playerMapCoords")
-    local playerID, x, y
-    if mode ~= "Off" then playerID, x, y = GetPanPlayerPosition() end
-    local visible = mode == "Always" or (mode == "Auto" and playerID and not readouts.OtherPlayerCoords(map))
+    local visible = readouts.PlayerCoordinatesEnabled()
     if visible then
+        local _, x, y = GetPanPlayerPosition()
         WriteCoordinates(playerCoordinates, x, y)
     end
-    playerCoordinates:SetShown(not not visible)
+    playerCoordinates:SetShown(visible)
 end
 local islandNotice = hint.panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 islandNotice:SetPoint("CENTER")

@@ -3,7 +3,6 @@ local readouts = {}
 addon.MapReadouts = readouts
 
 local modes = {
-    playerMapCoords = {"Auto", "Always", "Off"},
     mapZoneText = {"Auto", "On", "Off"},
 }
 
@@ -13,8 +12,7 @@ function readouts.Mode(key)
     for i, value in ipairs(modes[key]) do
         if value == saved then return value, i end
     end
-    if key == "mapZoneText" then return "On", 2 end
-    return "Auto", 1
+    return "On", 2
 end
 
 function readouts.Choice(label, key, group)
@@ -32,33 +30,15 @@ function readouts.Choice(label, key, group)
         end}
 end
 
-local function VisibleText(region)
-    if not (region and region.GetText and region:IsVisible()) then return end
-    if region.GetEffectiveAlpha and region:GetEffectiveAlpha() == 0 then return end
-    local text = region:GetText()
-    if not (issecretvalue and issecretvalue(text)) and type(text) == "string" then return text end
+function readouts.PlayerCoordinatesEnabled()
+    local settings = QuestieControllerDetailsSettings
+    if type(settings) ~= "table" then return true end
+    -- Older profiles used Auto, Always and Off. Only an explicit Off opts out.
+    return settings.playerMapCoords ~= false and settings.playerMapCoords ~= "Off"
 end
 
-local function QuestieTitle(frame)
-    if not (frame and frame:IsVisible()) then return end
-    local title = frame.TitleContainer and frame.TitleContainer.TitleText or frame.TitleText
-    if title then return (VisibleText(title) or ""):find("Player:", 1, true) end
-    -- Questie also supports older map borders with an unnamed title FontString.
-    for i = 1, frame:GetNumRegions() do
-        local region = select(i, frame:GetRegions())
-        if region.GetText then return (VisibleText(region) or ""):find("Player:", 1, true) end
-    end
-end
-
-function readouts.OtherPlayerCoords(map)
-    local tom = TomTomWorldFrame and VisibleText(TomTomWorldFrame.Player)
-    if tom and tom:find("%d") then return true end
-    if addon.QuestieDisplayOptions.mapCoordinatesEnabled
-        and (QuestieTitle(map.BorderFrame) or QuestieTitle(map.MiniBorderFrame)) then return true end
-    for _, overlay in ipairs(map.overlayFrames or {}) do
-        local text = overlay.PlayerCoords and VisibleText(overlay.PlayerCoords.Label)
-        if text and text:find("%d") then return true end
-    end
+function readouts.TogglePlayerCoordinates(settings)
+    settings.playerMapCoords = not readouts.PlayerCoordinatesEnabled()
 end
 
 -- Only change opacity. A provider can still update or hide its own frame.
