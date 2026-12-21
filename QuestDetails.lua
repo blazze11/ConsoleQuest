@@ -792,13 +792,22 @@ for index, key in ipairs({
     symbols[key] = {x = offset % sheetWidth, y = math.floor(offset / sheetWidth) * symbolSize}
 end
 
-local function SymbolMarkup(symbol, size)
-    return ("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d|t"):format(symbolSheet, size, size, sheetWidth, sheetHeight,
-        symbol.x, symbol.x + symbolSize, symbol.y, symbol.y + symbolSize)
+-- Multiply only the gold markers. Active holidays take precedence over PvP.
+local function MarkerTint(symbol, id)
+    if not id or (symbol ~= symbols.available and symbol ~= symbols.active and symbol ~= symbols.ready) then return end
+    if addon.IsQuestEventActive and addon.IsQuestEventActive(id) then return 90, 255, 65 end
+    if addon.IsPvPQuest and addon.IsPvPQuest(id) then return 255, 115, 90 end
 end
 
-function addon.JournalIconMarkup(key, size)
-    return SymbolMarkup(symbols[key], size)
+local function SymbolMarkup(symbol, size, id)
+    local r, g, b = MarkerTint(symbol, id)
+    local tint = r and (":%d:%d:%d"):format(r, g, b) or ""
+    return ("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d%s|t"):format(symbolSheet, size, size, sheetWidth, sheetHeight,
+        symbol.x, symbol.x + symbolSize, symbol.y, symbol.y + symbolSize, tint)
+end
+
+function addon.JournalIconMarkup(key, size, id)
+    return SymbolMarkup(symbols[key], size, id)
 end
 
 function addon.SnapJournalTexture(texture)
@@ -815,7 +824,7 @@ function addon.CreateQuestSectionDivider(parent, width)
     return rule
 end
 
-function addon.SetJournalIconTexture(texture, icon)
+function addon.SetJournalIconTexture(texture, icon, id)
     if type(icon) == "table" then
         texture:SetTexture(symbolSheet)
         texture:SetTexCoord(icon.x / sheetWidth, (icon.x + symbolSize) / sheetWidth,
@@ -824,9 +833,11 @@ function addon.SetJournalIconTexture(texture, icon)
         texture:SetTexture(icon or 134400)
         texture:SetTexCoord(0.06, 0.94, 0.06, 0.94)
     end
-    -- Row textures can be reused after displaying a defeated boss.
+    -- Rows are recycled across quests, rewards and defeated bosses.
     texture:SetDesaturated(false)
-    texture:SetVertexColor(1, 1, 1)
+    local r, g, b = MarkerTint(icon, id)
+    if r then texture:SetVertexColor(r / 255, g / 255, b / 255)
+    else texture:SetVertexColor(1, 1, 1) end
 end
 
 function addon.GetJournalIcon(key)
@@ -1427,8 +1438,8 @@ local function QuestStatusIcon(state)
     return symbols[state] or symbols.available
 end
 
-function addon.QuestStatusIconMarkup(state)
-    return SymbolMarkup(QuestStatusIcon(state), 16)
+function addon.QuestStatusIconMarkup(state, id)
+    return SymbolMarkup(QuestStatusIcon(state), 16, id)
 end
 
 local trackedChainBadge = "  " .. SymbolMarkup(symbols.waypoint, 14)
@@ -1807,7 +1818,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     if showIcon then
         local size = prerequisite and 14 or 24
         row.icon:SetSize(size, size)
-        addon.SetJournalIconTexture(row.icon, icon)
+        addon.SetJournalIconTexture(row.icon, icon, quest and quest.id)
     end
     -- Detail prose spans the same edges as the header and cards. Tiles keep their internal padding.
     local edgeInset = reading and not tile and 0 or 4
@@ -2413,7 +2424,7 @@ local function QuestPageTitle(name, id, quest, accepted, credit)
         state = ReadAPIResult(PreviewStatus, id)
     end
     if not state then return name end
-    local icon = addon.QuestStatusIconMarkup(state)
+    local icon = addon.QuestStatusIconMarkup(state, id)
     if credit and credit ~= id then icon = icon .. addon.QuestStatusIconMarkup("chain") end
     return icon .. " " .. name
 end

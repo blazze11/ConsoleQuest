@@ -1489,8 +1489,8 @@ local function DrawRowCount(row, entry, font, size, flags, top, maxWidth)
     return width + 8
 end
 
-local function SetTrackerMarker(icon, state, parent, x, top, fontSize)
-    addon.SetJournalIconTexture(icon, addon.GetJournalIcon(state))
+local function SetTrackerMarker(icon, state, parent, x, top, fontSize, id)
+    addon.SetJournalIconTexture(icon, addon.GetJournalIcon(state), id)
     -- Align with the first line even when a title wraps.
     icon:SetPoint("CENTER", parent, "TOPLEFT", x, -top - math.ceil(fontSize / 2))
 end
@@ -1530,7 +1530,7 @@ local function DrawChainStep(line, step, number, status, objectives, width, font
     line.number:SetWidth(numberWidth)
     line.number:SetText(number and (number .. ".") or "")
     local lineHeight = math.max(iconSize, size, math.ceil(line.number:GetStringHeight()))
-    SetTrackerMarker(line.icon, step.state or "available", line, 8, 0, size)
+    SetTrackerMarker(line.icon, step.state or "available", line, 8, 0, size, step.id)
     line.number:SetTextColor(unpack(colors.muted))
     line.name:SetPoint("TOPLEFT", line, "TOPLEFT", nameLeft, 0)
     local titleColor = step.state == "completed" and colors.completed or colors.questTitle
@@ -1780,7 +1780,7 @@ local function DrawRow(row, entry, width, size, bodySize, focusId)
             addon.SnapJournalTexture(icon)
             row.statusIcon = icon
         end
-        SetTrackerMarker(row.statusIcon, entry.weekly and "weekly" or entry.state, row, inset + 8, titleTop, size)
+        SetTrackerMarker(row.statusIcon, entry.weekly and "weekly" or entry.state, row, inset + 8, titleTop, size, entry.id)
         row.statusIcon:Show()
         inset = inset + 20
     elseif row.statusIcon then
