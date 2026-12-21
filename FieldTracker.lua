@@ -209,14 +209,40 @@ local function GetNumericLayoutSetting(key)
     return math.max(bounds[1], math.min(bounds[2], math.floor(value + 0.5)))
 end
 
+-- A HUD can move and resize the transparent minimap to draw tracking dots.
+-- Keep reserving the space it occupied before the move.
+local lastMinimap = {}
+local function MinimapBounds()
+    local alpha = Minimap:GetAlpha()
+    if (issecretvalue and issecretvalue(alpha)) or alpha == 0 then
+        if lastMinimap.left then
+            return lastMinimap.left, lastMinimap.bottom, lastMinimap.width, lastMinimap.height, lastMinimap.scale
+        end
+        -- Already transparent on reload. Forever centers its 198x198
+        -- minimap inside this container (Blizzard_Minimap/Mainline/Minimap.xml).
+        local container = MinimapCluster and MinimapCluster.MinimapContainer
+        if not (container and container:IsVisible()) then return end
+        local left, bottom, width, height = container:GetRect()
+        if not (left and bottom and width and height) then return end
+        local size = 198
+        return left + (width - size) / 2, bottom + (height - size) / 2, size, size, container:GetEffectiveScale()
+    end
+    local left, bottom, width, height = Minimap:GetRect()
+    if not (left and bottom and width and height) then return end
+    lastMinimap.left, lastMinimap.bottom = left, bottom
+    lastMinimap.width, lastMinimap.height = width, height
+    lastMinimap.scale = Minimap:GetEffectiveScale()
+    return left, bottom, width, height, lastMinimap.scale
+end
+
 -- Use UIParent coordinates even when another addon scales or moves the minimap.
 local function DefaultTopOffset(layout, width, height)
     if AnchorCorner(layout) ~= "TOPRIGHT" or type(layout.offsetY) == "number"
         or not (Minimap and Minimap:IsVisible()) then return cornerMargin end
-    local left, bottom, mapWidth, mapHeight = Minimap:GetRect()
+    local left, bottom, mapWidth, mapHeight, mapScale = MinimapBounds()
     local top, right = UIParent:GetTop(), UIParent:GetRight()
     if not (left and bottom and mapWidth and mapHeight and top and right) then return cornerMargin end
-    local scale = Minimap:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    local scale = mapScale / UIParent:GetEffectiveScale()
     local offsetX = type(layout.offsetX) == "number" and layout.offsetX or cornerMargin
     local trackerRight = right - math.max(0, math.min(offsetX, UIParent:GetWidth() - width))
     if left * scale >= trackerRight or (left + mapWidth) * scale <= trackerRight - width
