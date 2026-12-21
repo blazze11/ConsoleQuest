@@ -2160,7 +2160,8 @@ mapFooter:SetFrameLevel(hint.panel:GetFrameLevel() + 1)
 local function UpdatePlayerReadout()
     local visible = readouts.PlayerCoordinatesEnabled()
     if visible then
-        local _, x, y = GetPanPlayerPosition()
+        local ok, _, x, y = pcall(GetPanPlayerPosition)
+        if not ok then x, y = nil, nil end
         WriteCoordinates(playerCoordinates, x, y)
     end
     playerCoordinates:SetShown(visible)
@@ -2184,7 +2185,7 @@ local function VisibleCanvasWidth()
     local log = GetQuestLog()
     if log and log:IsVisible() then
         local left, logLeft = coordinateCanvas:GetLeft(), log:GetLeft()
-        if left and logLeft then
+        if IsMapValue(left, "number") and IsMapValue(logLeft, "number") then
             local boundary = (logLeft * log:GetEffectiveScale() - left * canvasScale) / scale
             if boundary > 0 then edge = math.min(edge, boundary) end
         end
@@ -2443,25 +2444,11 @@ local function LayoutIslandNotice()
     AnchorMapFrame(hint, "BOTTOMLEFT", coordinateCanvas, "BOTTOMLEFT", x, 0)
 end
 
-local function UpdateHint()
-    if mapDragging or InCombatLockdown() then return end
-    readouts.SuppressOpenMap(true)
-    local view = GetPanView()
-    if view then AnchorPanButton() end
-    panButton:SetShown(view ~= nil and not panQuestPanel)
-    local panAvailable = not not CanUsePanShortcut()
-    panShortcut:SetShown(panAvailable)
-    if panQuestPanel then
-        SetMapCursorBindings(nil)
-        panZoneLabel:Hide()
-        playerCoordinates:Hide()
-        hint:Hide()
-        return
-    end
-
+-- Combat can refresh the map header without touching prompts, bindings or pan input.
+local function UpdateMapReadouts(view)
     local mapID = map:GetMapID()
     UpdatePlayerReadout()
-    if not (panInput:IsShown() and view) then
+    if not (view and panInput:IsShown()) then
         diamondCoordinates:Hide()
         local title, zoneID
         if readouts.Mode("mapZoneText") == "On" then
@@ -2480,6 +2467,27 @@ local function UpdateHint()
         end
         ShowZone(title, zoneID)
     end
+    return mapID
+end
+
+local function UpdateHint()
+    if mapDragging then return end
+    readouts.SuppressOpenMap(true)
+    if InCombatLockdown() then return UpdateMapReadouts(nil) end
+    local view = GetPanView()
+    if view then AnchorPanButton() end
+    panButton:SetShown(view ~= nil and not panQuestPanel)
+    local panAvailable = not not CanUsePanShortcut()
+    panShortcut:SetShown(panAvailable)
+    if panQuestPanel then
+        SetMapCursorBindings(nil)
+        panZoneLabel:Hide()
+        playerCoordinates:Hide()
+        hint:Hide()
+        return
+    end
+
+    local mapID = UpdateMapReadouts(view)
     if IsMapValue(mapID, "number") and mapID == 2521 and not addon.GetOpenMapDisplay(OpenMapAPI) then
         LayoutIslandNotice()
         SetMapCursorBindings(GetMapCursorTarget(CanUseCursor() and ConsolePort:GetCursorNode()))
@@ -2553,11 +2561,10 @@ map:HookScript("OnUpdate", function(_, elapsed)
         and (panInput:IsShown() or (GameMenuFrame and GameMenuFrame:IsShown())) then
         QuestieIcons.HidePadTooltip()
     end
-    if InCombatLockdown() then
+    local combat = InCombatLockdown()
+    if combat then
         panButtonDown, panEnteredOnPress = nil, nil
-        return
-    end
-    if resizePending then
+    elseif resizePending then
         resizePending = false
         if not panQuestPanel then LayoutMapHeader() end
         if hint:IsShown() then
@@ -2569,11 +2576,11 @@ map:HookScript("OnUpdate", function(_, elapsed)
         end
     end
     if mapDragging then return end
-    PollPanButton()
+    if not combat then PollPanButton() end
     hintElapsed = hintElapsed + elapsed
     if hintElapsed < 0.1 then return end
     hintElapsed = 0
-    RefreshPanExitNode()
+    if not combat then RefreshPanExitNode() end
     UpdateHint()
 end)
 map:HookScript("OnShow", UpdateHint)
@@ -2639,15 +2646,19 @@ panInput:SetScript("OnEvent", function(_, event)
         end
         return
     end
-    readouts.SuppressOpenMap(false)
-    playerCoordinates:Hide()
-    panZoneLabel:Hide()
     panButtonDown, panEnteredOnPress = nil, nil
     StopMapPan(false)
     panShortcut:Hide()
     panButton:Hide()
     hint:Hide()
     addon.CancelCenteredQuestPin()
+    if event == "PLAYER_REGEN_DISABLED" and map:IsShown() then
+        UpdateMapReadouts(nil)
+    else
+        readouts.SuppressOpenMap(false)
+        playerCoordinates:Hide()
+        panZoneLabel:Hide()
+    end
 end)
 
 -- Own the temporary bindings so ConsolePort's cursor bindings can resume when focus leaves a quest row or pin.

@@ -143,8 +143,9 @@ local function Place(region, header, x, y)
 end
 
 local function Layout(header, room, canvas)
-    -- Stay on the map's own strata, above pins and below map tools.
-    local level = math.min(canvas:GetFrameLevel() + 9000, 9900)
+    -- OpenMap raises the combat canvas to 9200. Stay below the map tools at +9400.
+    local offset = InCombatLockdown() and 9350 or 9000
+    local level = math.min(canvas:GetFrameLevel() + offset, 9900)
     if header:GetFrameLevel() ~= level then header:SetFrameLevel(level) end
     local title, summary = header.title, header.summary
     local player, cursor = header.player, header.cursor
