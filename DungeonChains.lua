@@ -1371,7 +1371,10 @@ local function RetryDungeonTags()
     pendingTags = nil
     local changed
     for id in pairs(pending) do
-        if ReadDungeonTag(id) then changed = true end
+        if ReadDungeonTag(id) then
+            changed = true
+            if addon.InvalidatePartyQuestTag then addon.InvalidatePartyQuestTag(id) end
+        end
     end
     if changed then
         if addon.InvalidatePanQuestTooltip then addon.InvalidatePanQuestTooltip() end

@@ -837,6 +837,25 @@ end
 
 local partyTooltip, hoveredRow, hoverTicker, nativePartyQuest
 
+-- Only the chain lookup is stable across party updates. Read the log label,
+-- state and tooltip preferences again when the same row changes.
+local partyDetail, partyDetailID
+function addon.InvalidatePartyQuestTag(id)
+    if partyDetailID == id then partyDetail = nil end
+end
+
+local function PartyTitle(quest, state)
+    local id, name = quest.Id, quest.name
+    if IsSecret(name) or type(name) ~= "string" or name == "" then return end
+    if partyDetailID ~= id then partyDetail, partyDetailID = nil, id end
+    if not partyDetail and addon.QuestData.IsReady() then
+        partyDetail = addon.GetQuestTooltipDetails({id})[id]
+    end
+    local marker = state == -1 and "locked" or state == 1 and "ready" or "active"
+    return addon.JournalIconMarkup(marker, 16, id) .. " " ..
+        addon.CompactQuestTooltipTitle(id, name, addon.QuestieDisplayOptions, partyDetail, false, quest.level)
+end
+
 -- SetQuestPartyProgress can still render when the structured read fails.
 -- Limit the line callbacks to this tooltip and keep Blizzard's completion marks.
 local function StyleNativePartyTooltip(tooltip)
@@ -853,14 +872,7 @@ local function StyleNativePartyTooltip(tooltip)
         if not IsSecret(index) and type(index) == "number" then return tooltip:GetLeftLine(index) end
     end
     local function Title(id, quest)
-        local profile = addon.QuestieDisplayOptions
-        local showId = profile.tooltipQuestIDs
-        local name = addon.QuestData.Quest(id, "name")
-        if not IsSecret(name) and type(name) == "string" and name ~= "" then
-            local state = addon.GetQuestLogState(id, quest)
-            return addon.GetDatabaseQuestTitle(id, profile.enableTooltipsQuestLevel, showId, state)
-        end
-        return addon.GetQuestLogTitle(quest, profile.enableTooltipsQuestLevel, showId)
+        return PartyTitle(quest, addon.GetQuestLogState(id, quest))
     end
     tooltip:HookScript("OnTooltipCleared", function() member = nil end)
     processor.AddLinePostCall(types.QuestTitle, function(frame, row)
@@ -869,7 +881,7 @@ local function StyleNativePartyTooltip(tooltip)
         if not Active(frame) or not PublicTable(row) then return end
         local quest = nativePartyQuest
         local id = hoveredRow and hoveredRow.entry and hoveredRow.entry.id
-        if not id or IsSecret(quest.Id) or quest.Id ~= id or (not IsSecret(row.id) and row.id ~= id) then return end
+        if not id or IsSecret(quest.Id) or quest.Id ~= id or IsSecret(row.id) or row.id ~= id then return end
         local line = LeftLine(row)
         if not line then return end
         -- Keep WoW's original line if quest state is unavailable during a rebuild.
@@ -913,6 +925,7 @@ end
 function field:HidePartyTooltip()
     hoveredRow = nil
     nativePartyQuest = nil
+    partyDetail, partyDetailID = nil, nil
     if hoverTicker then
         hoverTicker:Cancel()
         hoverTicker = nil
@@ -943,9 +956,12 @@ local function RefreshPartyTooltip()
     local onLeft = x and x * row:GetEffectiveScale() < UIParent:GetWidth() * UIParent:GetEffectiveScale() / 2
     partyTooltip:SetOwner(row, onLeft and "ANCHOR_RIGHT" or "ANCHOR_LEFT")
     if progress then
-        local profile = addon.QuestieDisplayOptions
-        partyTooltip:SetText(addon.GetQuestLogTitle(quest, profile.enableTooltipsQuestLevel,
-            profile.tooltipQuestIDs))
+        local ok, title = pcall(PartyTitle, quest, state)
+        if not ok or not title then
+            local profile = addon.QuestieDisplayOptions
+            title = addon.GetQuestLogTitle(quest, profile.enableTooltipsQuestLevel, profile.tooltipQuestIDs)
+        end
+        partyTooltip:SetText(title)
         local screenHeight = UIParent:GetHeight() * UIParent:GetEffectiveScale() / partyTooltip:GetEffectiveScale()
         local remaining = math.floor((screenHeight - 60) / 18)
         for i, group in ipairs(progress) do

@@ -230,8 +230,9 @@ local function WithLabel(title, label)
     return label and (title .. "  " .. label) or title
 end
 
-local function CompactTitle(id, name, profile, detail, repeatOffer)
-    local title, levelShown = addon.GetQuestStyleTitle(id, name, profile.enableTooltipsQuestLevel, profile.tooltipQuestIDs)
+local function CompactTitle(id, name, profile, detail, repeatOffer, level)
+    local title, levelShown = addon.GetQuestStyleTitle(id, name, profile.enableTooltipsQuestLevel,
+        profile.tooltipQuestIDs, false, false, level)
     if repeatOffer then
         -- A same-name terminal repeat is a separate offer, even with tags hidden.
         local kind, tint = addon.GetQuestDisplayType(id)

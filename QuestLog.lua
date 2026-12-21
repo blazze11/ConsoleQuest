@@ -547,8 +547,7 @@ function addon.FormatCompactQuestLabel(text, tint)
     if text then return (tint or "|cffeac27a") .. Parentheses(text) .. "|r" end
 end
 
-function addon.GetQuestStyleTitle(id, name, showLevel, showId, details, focused)
-    local level
+function addon.GetQuestStyleTitle(id, name, showLevel, showId, details, focused, level)
     if details then
         -- The tracker, chain list and map may pass a prefixed or bare title.
         local number, plain = name:match("^%[(%d+)[^%]]*%]%s+(.+)$")
