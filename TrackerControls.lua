@@ -245,16 +245,16 @@ function addon.GetPanStartMode()
     return panStartModes[GetPanStartIndex()][1]
 end
 
-local panStartChoice = {"Start at", icon = "waypoint", action = "Next start point", group = "Pan mode",
+local panStartChoice = {"Start at", action = "Next start point", group = "Pan mode",
     value = function() return panStartModes[GetPanStartIndex()][2] end,
     adjust = function(direction) SetPanStartIndex((GetPanStartIndex() - 1 + direction) % #panStartModes + 1) end}
 
 local xpOptions = {
-    {"Show XP tracker", "xptracker", "showXPTracker", icon = "watch"},
-    {"Show rested XP", "xprested", "showRestedXP", icon = "watch"},
-    {"Show quest XP forecasts", "xpquests", "showQuestXPForecasts", icon = "note"},
-    {"Show XP/hour", "xprate", "showXPRate", icon = "watch"},
-    {"Show time to level", "xptime", "showXPTimeToLevel", icon = "watch"},
+    {"Show XP tracker", "xptracker", "showXPTracker"},
+    {"Show rested XP", "xprested", "showRestedXP"},
+    {"Show quest XP forecasts", "xpquests", "showQuestXPForecasts"},
+    {"Show XP/hour", "xprate", "showXPRate"},
+    {"Show time to level", "xptime", "showXPTimeToLevel"},
 }
 local xpCommands, xpDefaultsOn = {}, {}
 for _, choice in ipairs(xpOptions) do
@@ -275,7 +275,7 @@ local function TooltipMode(label, key)
         if index == 1 then settings[key] = nil else settings[key] = index == 2 end
         if addon.InvalidatePanQuestTooltip then addon.InvalidatePanQuestTooltip() end
     end
-    return {label, key = key, icon = "tools", action = "Next mode", modes = options, selectMode = Select,
+    return {label, key = key, action = "Next mode", modes = options, selectMode = Select,
         value = function() return options[Index()] end,
         adjust = function(direction) Select((Index() - 1 + direction) % #options + 1) end}
 end
@@ -297,7 +297,6 @@ local function TooltipCategory(title, preview, choices)
         keys[#keys + 1] = key or choice.key
         if key then
             tooltipDefaults[key] = choice.default ~= false
-            choice.icon = choice.icon or "note"
             choice[2] = function(settings)
                 settings[key] = not GetSettingValue(key)
                 Refresh(key)
@@ -308,12 +307,12 @@ local function TooltipCategory(title, preview, choices)
         for _, key in ipairs(keys) do settings[key] = nil end
         Refresh()
     end
-    return {title = title, icon = "note", choices = choices, reset = Reset, preview = preview,
+    return {title = title, choices = choices, reset = Reset, preview = preview,
         layout = #choices > 9 and "compact" or nil}
 end
 
 local function FieldSettingChoice(title, key, group, previewBackdrop)
-    return {title, icon = "tools", action = "Adjust", group = group, previewBackdrop = previewBackdrop,
+    return {title, action = "Adjust", group = group, previewBackdrop = previewBackdrop,
         value = function() return field:GetSetting(key) end,
         adjust = function(direction) field:AdjustSetting(key, direction) end}
 end
@@ -322,12 +321,12 @@ local minimizeChoice = FieldSettingChoice("Minimize section", "combatSection")
 minimizeChoice.hideWhenEmpty = true
 
 local nameplateChoices = {
-    {"Show nameplates", "objectplates", "showQuestObjectNameplates", icon = "focus"},
+    {"Show nameplates", "objectplates", "showQuestObjectNameplates"},
 }
 local nameplateText = addon.QuestObjectNameplateText
 if nameplateText then
     local function AddTextChoice(title, key, action, group)
-        nameplateChoices[#nameplateChoices + 1] = {title, icon = "tools", action = action, group = group,
+        nameplateChoices[#nameplateChoices + 1] = {title, action = action, group = group,
             value = function() return nameplateText:GetSetting(key) end,
             adjust = function(direction) nameplateText:AdjustSetting(key, direction) end}
     end
@@ -347,34 +346,34 @@ local function ToggleTrackerPartyTooltips(settings)
 end
 
 local categories = {
-    {title = "Tracker", reset = "resettracker", icon = "journal", choices = {
-        {"Sort quests by", icon = "tools", action = "Next sort", value = function() return TrackerSort() end,
+    {title = "Tracker", reset = "resettracker", choices = {
+        {"Sort quests by", action = "Next sort", value = function() return TrackerSort() end,
             adjust = function(direction) TrackerSort(direction) end},
-        {"Auto-focus on quest progress", "autofocus", "autoFocusOnProgress", icon = "focus"},
-        {"Auto-collapse completed quests", "autocollapse", "autoCollapseCompletedQuests", icon = "journal"},
-        {"Show party progress tooltips", ToggleTrackerPartyTooltips, "showTrackerPartyTooltips", icon = "note"},
+        {"Auto-focus on quest progress", "autofocus", "autoFocusOnProgress"},
+        {"Auto-collapse completed quests", "autocollapse", "autoCollapseCompletedQuests"},
+        {"Show party progress tooltips", ToggleTrackerPartyTooltips, "showTrackerPartyTooltips"},
         FieldSettingChoice("In combat", "combatMode", "Combat"),
         minimizeChoice,
     }},
-    {title = "Mouse Bindings", reset = "resetmouse", icon = "focus"},
-    {title = "Dungeons", reset = "resetdungeons", icon = "dungeon", choices = {
-        {"Auto-select current dungeon", "autodungeon", "autoSelectDungeon", icon = "dungeon", group = "Dungeon Quests"},
-        {"Track current dungeon quests", "trackdungeon", "trackCurrentDungeonQuests", icon = "journal"},
-        {"Hide completed dungeon quests", "hidecompleted", "hideCompletedDungeonQuests", icon = "spent"},
-        {"Show dungeon run tracker", "runtracker", "showDungeonRun", icon = "watch", group = "Dungeon Run"},
+    {title = "Mouse Bindings", reset = "resetmouse"},
+    {title = "Dungeons", reset = "resetdungeons", choices = {
+        {"Auto-select current dungeon", "autodungeon", "autoSelectDungeon", group = "Dungeon Quests"},
+        {"Track current dungeon quests", "trackdungeon", "trackCurrentDungeonQuests"},
+        {"Hide completed dungeon quests", "hidecompleted", "hideCompletedDungeonQuests"},
+        {"Show dungeon run tracker", "runtracker", "showDungeonRun", group = "Dungeon Run"},
     }},
-    {title = "Journal & Map", reset = "resetjournalmap", icon = "note", choices = {
-        {"Reopen journal after combat", "resume", "resumeAfterCombat", icon = "restore", group = "Journal"},
-        {"Skip Questie objectives with map cursor", "skipobjectives", "skipObjectives", icon = "skip", group = "Map Cursor"},
+    {title = "Journal & Map", reset = "resetjournalmap", choices = {
+        {"Reopen journal after combat", "resume", "resumeAfterCombat", group = "Journal"},
+        {"Skip Questie objectives with map cursor", "skipobjectives", "skipObjectives", group = "Map Cursor"},
         panStartChoice,
         addon.MapReadouts.Choice("Player coordinates", "playerMapCoords", "Map display"),
         addon.MapReadouts.Choice("Zone text", "mapZoneText"),
-        {"Waypoint provider", icon = "waypoint", action = "Next provider", group = "Waypoints",
+        {"Waypoint provider", action = "Next provider", group = "Waypoints",
             value = function() return addon.AdjustWaypointProvider() end,
             adjust = function(direction) addon.AdjustWaypointProvider(direction) end},
     }},
     TooltipCategory("NPC Tooltips", addon.PreviewNPCTooltip, {
-        {"Quest XP", nil, "npcQuestXP", icon = "watch"},
+        {"Quest XP", nil, "npcQuestXP"},
         {"Chain and dungeon tags", nil, "npcQuestTags"},
         {"Show in combat", nil, "npcInCombat", group = "Visibility"},
         {"Show in instances", nil, "npcInInstances", default = false},
@@ -391,28 +390,28 @@ local categories = {
         TooltipMode("Party progress", "panParty"),
         {"Quest descriptions", nil, "panDescriptions", group = "Expanded tooltip"},
         {"Targets and levels", nil, "panTargets"},
-        {"Quest XP", nil, "panXP", icon = "watch"},
+        {"Quest XP", nil, "panXP"},
         {"Money", nil, "panMoney"},
         {"Reputation", nil, "panReputation"},
         TooltipMode("Next in chain", "panFollowUps"),
         TooltipMode("Breadcrumb quests", "panBreadcrumbs"),
     }),
-    {title = "Quest Object Nameplates", reset = "resetnameplates", icon = "focus", choices = nameplateChoices},
-    {title = "XP Tracker", reset = "resetxp", icon = "watch", choices = xpOptions},
+    {title = "Quest Object Nameplates", reset = "resetnameplates", choices = nameplateChoices},
+    {title = "XP Tracker", reset = "resetxp", choices = xpOptions},
 }
 
 local mouse = {
-    quests = {title = "Quest Rows", icon = "journal", settingsKey = "trackerMouseBindings", actions = {
-        {"details", "Open Quest Details", "LeftButton", icon = "journal", group = "Quest Windows"},
-        {"actions", "Open Quest Actions", "RightButton", icon = "tools"},
-        {"objectives", "Toggle objectives", "Shift-LeftButton", icon = "watch", group = "Tracker Actions"},
-        {"map", "Show on map", "MiddleButton", icon = "waypoint"},
-        {"focus", "Toggle quest focus", "Shift-MiddleButton", icon = "focus"},
-        {"hide", "Hide quest", "Shift-RightButton", icon = "conceal"},
+    quests = {title = "Quest Rows", settingsKey = "trackerMouseBindings", actions = {
+        {"details", "Open Quest Details", "LeftButton", group = "Quest Windows"},
+        {"actions", "Open Quest Actions", "RightButton"},
+        {"objectives", "Toggle objectives", "Shift-LeftButton", group = "Tracker Actions"},
+        {"map", "Show on map", "MiddleButton"},
+        {"focus", "Toggle quest focus", "Shift-MiddleButton"},
+        {"hide", "Hide quest", "Shift-RightButton"},
     }},
-    headers = {title = "Tracker Headers", icon = "tools", settingsKey = "trackerHeaderMouseBindings", actions = {
-        {"toggle", "Expand / collapse", "LeftButton", icon = "watch"},
-        {"journal", "Open Field Journal", "RightButton", icon = "journal"},
+    headers = {title = "Tracker Headers", settingsKey = "trackerHeaderMouseBindings", actions = {
+        {"toggle", "Expand / collapse", "LeftButton"},
+        {"journal", "Open Field Journal", "RightButton"},
     }},
     bindings = {{"none", "Unassigned"}},
     labels = {none = "Unassigned"},
@@ -690,7 +689,7 @@ do
                     if row.value then
                         row.value:SetText(value or "")
                         if choice.value then
-                            local labelSpace = row:GetWidth() - row.labelInset - 14
+                            local labelSpace = row:GetWidth() - row.labelInset - row.rightInset
                             local valueWidth = value and value ~= "" and math.floor(math.min(
                                 math.ceil(row.value:GetUnboundedStringWidth()),
                                 (panelWidth - 62) * 0.50,
@@ -702,7 +701,7 @@ do
                                 row.value:SetWidth(valueWidth)
                                 row.label:SetPoint("RIGHT", row.value, "LEFT", -8, 0)
                             else
-                                row.label:SetPoint("RIGHT", -14, 0)
+                                row.label:SetPoint("RIGHT", -row.rightInset, 0)
                             end
                         end
                     end
@@ -722,26 +721,30 @@ do
             row:RegisterForClicks("LeftButtonUp")
             addon.EnableJournalBack(row)
             addon.StyleJournalChoice(row)
-            if choice.icon then
-                row.icon = addon.CreateJournalChoiceIcon(row, 24)
-                addon.SetJournalIconTexture(row.icon, addon.GetJournalIcon(choice.icon))
-            end
             if choice.group then
                 row.groupLabel = menu:CreateFontString(nil, "ARTWORK", "GameFontNormal")
                 row.groupLabel:SetText(choice.group)
                 row.groupLabel:SetTextColor(unpack(colors.heading))
             end
             local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-            row.labelInset = choice.icon and 44 or 10
+            row.labelInset = 10
             label:SetPoint("LEFT", row.labelInset, 0)
             label:SetJustifyH("LEFT")
             label:SetMaxLines(singleLineLabels and 1 or 2)
             if singleLineLabels then label:SetWordWrap(false) end
             label:SetText(choice[1])
             row.label = label
+            row.rightInset = 14
+            if choice.opensPage then
+                -- Keep the arrow in its own column even when a dungeon name is truncated.
+                row.arrow = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+                row.arrow:SetPoint("RIGHT", -row.rightInset, 0)
+                row.arrow:SetText("|TInterface\\ChatFrame\\ChatFrameExpandArrow:12:12|t")
+                row.rightInset = row.rightInset + 12 + 8
+            end
             if choice[3] or choice.value then
                 row.value = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-                row.value:SetPoint("RIGHT", -14, 0)
+                row.value:SetPoint("RIGHT", -row.rightInset, 0)
                 row.value:SetJustifyH("RIGHT")
                 row.value:SetMaxLines(1)
                 row.value:SetWordWrap(false)
@@ -751,7 +754,7 @@ do
                     row.value:SetTextColor(unpack(colors.secondary))
                 end
             else
-                label:SetPoint("RIGHT", -14, 0)
+                label:SetPoint("RIGHT", -row.rightInset, 0)
             end
             row:SetScript("OnClick", function()
                 if not row:IsShown() then return end
@@ -780,8 +783,8 @@ do
     end
 
     local resetRunMenu = CreatePanelMenu("Reset tracked run?", {
-        {"Keep current run", "keep", icon = "journal"},
-        {"Reset all run progress", "reset", icon = "restore"},
+        {"Keep current run", "keep"},
+        {"Reset all run progress", "reset"},
     }, function(choice)
         if choice == "reset" then
             addon.ApplyDungeonRunAction("reset", dungeonRunMenu.target)
@@ -792,13 +795,13 @@ do
     end, BackFromRunReset, "Back", "singleLine")
 
     dungeonRunMenu = CreatePanelMenu("Dungeon Run", {
-        {"Reset tracked run", "reset", icon = "restore", hideWhenEmpty = true, value = function()
+        {"Reset tracked run", "reset", hideWhenEmpty = true, value = function()
             if dungeonRunMenu.target then return "" end
         end},
-        {"Stop run", "close", icon = "conceal", hideWhenEmpty = true, value = function()
+        {"Stop run", "close", hideWhenEmpty = true, value = function()
             if dungeonRunMenu.target and not dungeonRunMenu.target.closed then return "" end
         end},
-        {"Show dungeon run tracker", "runtracker", "showDungeonRun", icon = "watch"},
+        {"Show dungeon run tracker", "runtracker", "showDungeonRun"},
     }, function(choice)
         if choice == "reset" then
             ShowPanelMenu(resetRunMenu)
@@ -813,17 +816,17 @@ do
     dungeonRunMenu.GetValue = function(_, key) return GetSettingValue(key) end
 
     mainMenu = CreatePanelMenu("Field Journal", {
-        {"Restore quest tracker", "restore", icon = "restore", value = addon.GetDungeonTrackingScope,
+        {"Restore quest tracker", "restore", value = addon.GetDungeonTrackingScope,
             hideWhenEmpty = true, action = "Confirm"},
-        {BINDING_NAME_QUESTIE_CONTROLLER_TRACKER, icon = "journal", xpForecastAbove = true},
-        {journalTitles.questLog, "quests", icon = "note"},
-        {journalTitles.dungeons, "dungeon", icon = "dungeon", value = GetCurrentDungeonName},
-        {"Dungeon Run", "run", icon = "watch", value = function()
+        {BINDING_NAME_QUESTIE_CONTROLLER_TRACKER, opensPage = true, xpForecastAbove = true},
+        {journalTitles.questLog, "quests", opensPage = true},
+        {journalTitles.dungeons, "dungeon", opensPage = true, value = GetCurrentDungeonName},
+        {"Dungeon Run", "run", opensPage = true, value = function()
             return addon.GetDungeonRunStatus() or "No tracked run"
         end},
-        {journalTitles.questChains, "chains", icon = "chain"},
-        {"Keys & Attunements", "attunements", icon = "key"},
-        {journalTitles.settings, "settings", icon = "tools"},
+        {journalTitles.questChains, "chains", opensPage = true},
+        {"Keys & Attunements", "attunements", opensPage = true},
+        {journalTitles.settings, "settings", opensPage = true},
     }, function(choice)
         if choice == "restore" then
             RestoreDungeonTracker()
@@ -853,19 +856,18 @@ do
     end
 
     local function SettingsPageChoice(page)
-        return {page.title, page, icon = page.icon,
-            value = function() return "|TInterface\\ChatFrame\\ChatFrameExpandArrow:12:12|t" end}
+        return {page.title, page, opensPage = true}
     end
 
     local trackerCategory, mouseCategory = categories[1], categories[2]
-    local appearance = {title = "Appearance & Layout", reset = "resetappearance", icon = "tools", choices = {}}
+    local appearance = {title = "Appearance & Layout", reset = "resetappearance", choices = {}}
     local function ChooseSetting(choice)
         if type(choice) == "table" then ShowPanelMenu(choice.menu)
         else ApplyTrackerSetting(choice) end
     end
     local function BackToAppearance() ShowPanelMenu(appearance.menu) end
     local appearancePages = {
-        {title = "Size & Text", reset = "resetsizetext", icon = "tools", choices = {
+        {title = "Size & Text", reset = "resetsizetext", choices = {
             FieldSettingChoice("Width", "width", "Size"),
             FieldSettingChoice("Max height", "height"),
             FieldSettingChoice("Header", "headerFont", "Text size"),
@@ -873,22 +875,22 @@ do
             FieldSettingChoice("Quest names", "questNameFont"),
             FieldSettingChoice("Objectives", "objectiveFont"),
         }},
-        {title = "Position", icon = "focus", choices = {
-            {"Lock tracker position", "trackerlock", "positionLocked", icon = "focus"},
+        {title = "Position", choices = {
+            {"Lock tracker position", "trackerlock", "positionLocked"},
             FieldSettingChoice("Anchor corner", "position"),
             FieldSettingChoice("Horizontal offset", "offsetX"),
             FieldSettingChoice("Vertical offset", "offsetY"),
-            {"Reset tracker position", "resettrackerposition", icon = "restore", action = "Reset position", gapBefore = true},
+            {"Reset tracker position", "resettrackerposition", action = "Reset position", gapBefore = true},
         }},
-        {title = "Background & Border", reset = "resetbackdrop", icon = "journal", choices = {
-            {"Show background", "trackerbackground", "background", icon = "journal", previewBackdrop = true},
+        {title = "Background & Border", reset = "resetbackdrop", choices = {
+            {"Show background", "trackerbackground", "background", previewBackdrop = true},
             FieldSettingChoice("Background opacity", "backgroundOpacity", nil, true),
-            {"Show border", "trackerborder", "border", icon = "journal", previewBackdrop = true},
+            {"Show border", "trackerborder", "border", previewBackdrop = true},
         }},
     }
     local function AddCategoryReset(page)
         if page.reset then
-            page.choices[#page.choices + 1] = {"Reset " .. page.title, page.reset, icon = "restore",
+            page.choices[#page.choices + 1] = {"Reset " .. page.title, page.reset,
                 action = "Reset", gapBefore = true, previewBackdrop = page.reset == "resetbackdrop"}
         end
     end
@@ -942,10 +944,10 @@ do
     for _, scope in ipairs({mouse.quests, mouse.headers}) do
         local choices = {}
         for _, action in ipairs(scope.actions) do
-            choices[#choices + 1] = {action[2], action, action = "Choose binding", icon = action.icon, group = action.group,
+            choices[#choices + 1] = {action[2], action, action = "Choose binding", group = action.group,
                 value = function() return mouse.labels[mouse.GetActionBinding(scope, action)] .. "  " .. dropdownArrow end}
         end
-        choices[#choices + 1] = {"Reset bindings", "reset", icon = "restore", action = "Reset bindings", gapBefore = true,
+        choices[#choices + 1] = {"Reset bindings", "reset", action = "Reset bindings", gapBefore = true,
             description = scope == mouse.quests and "Restore the default clicks for quest rows."
                 or "Restore the default clicks for tracker headers."}
         scope.menu = CreateSettingsMenu(scope.title, choices, function(choice)
@@ -978,7 +980,7 @@ do
         categoryChoices[#categoryChoices + 1] = SettingsPageChoice(category)
     end
     categoryChoices[#categoryChoices + 1] = {
-        "Reset all window positions", "reset", icon = "restore", action = "Reset positions", gapBefore = true,
+        "Reset all window positions", "reset", action = "Reset positions", gapBefore = true,
     }
     settingsMenu = CreateSettingsMenu(journalTitles.settings, categoryChoices, ChooseSetting, ShowMainMenu, "Back")
 end
@@ -2442,7 +2444,6 @@ local function AddWowheadAction(options, id)
     options[#options + 1] = {
         text = "Wowhead Link",
         description = "Open a window with a copyable Wowhead link for this quest.",
-        icon = "focus",
         leaveTracker = true,
         allowOutsideLog = true,
         func = function() ShowWowheadLink(id) end,
@@ -2490,7 +2491,6 @@ local function AddQuestPinAction(options, id, actions)
     end
     options[#options + 1] = {
         text = hidden and "Show Questie Objective Pins" or "Hide Questie Objective Pins",
-        icon = hidden and "focus" or "conceal",
         description = hidden and "Allow Questie to show this quest's objective pins again."
             or "Hides this quest's objective pins on the map and minimap. Turn-in pins stay visible.",
         func = function() pcall(Apply) end,
@@ -2526,7 +2526,6 @@ local function AddQuestLinkActions(options, id, quest)
         options[#options + 1] = {
             text = labelPrefix .. label,
             description = description,
-            icon = "send",
             func = function()
                 if channel == "SAY" or channel == GroupChatDestination() then C_ChatInfo.SendChatMessage(link, channel) end
             end,
@@ -2753,16 +2752,14 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
             row:RegisterForClicks("LeftButtonUp")
             addon.EnableJournalBack(row)
             addon.StyleJournalChoice(row)
-            row.icon = addon.CreateJournalChoiceIcon(row, 20)
             row.label = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-            row.label:SetPoint("LEFT", 39, 0)
+            row.label:SetPoint("LEFT", 10, 0)
             row:SetScript("OnClick", function() ActivateQuestAction(i) end)
             addon.HookJournalRowHover(row, function()
                 if not questActions.pressed and i ~= questActions.index then SelectQuestAction(i) end
             end)
             questActions.rows[i] = row
         end
-        addon.SetJournalIconTexture(row.icon, addon.GetJournalIcon(action.icon))
         row.label:SetText(action.text)
         row:Show()
     end
@@ -2792,7 +2789,6 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
         options[#options + 1] = {
             text = "Open Quest Details",
             description = entry.fromPin and "Read the full objectives and rewards in the journal.",
-            icon = "journal",
             keepPanel = true,
             allowOutsideLog = entry.fromPin,
             func = function()
@@ -2810,7 +2806,6 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
         if route then
             options[#options + 1] = {
                 text = existing and "Back to chain" or "Show chain",
-                icon = "chain",
                 allowOutsideLog = true,
                 func = function() details:OpenQuestChain() end,
             }
@@ -2821,7 +2816,6 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
         options[#options + 1] = {
             text = "Set Waypoint",
             description = entry.waypoint and "Place a waypoint at this map marker.",
-            icon = "waypoint",
             allowOutsideLog = true,
             func = function() addon.SetQuestWaypoint(waypoint, entry.text) end,
         }
@@ -2832,14 +2826,12 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
     if map and (showTurnIn or showUnloggedQuest) then
         options[#options + 1] = {
             text = turnIn and "Show Turn-in on Map" or "Show Quest on Map",
-            icon = turnIn and "turnIn" or "dungeon",
             allowOutsideLog = not accepted,
             func = function() ShowTrackerQuestOnMap(entry) end,
         }
     elseif mappedQuest and capabilities and capabilities.canShowFinisher then
         options[#options + 1] = {
             text = "Show Turn-in on Map",
-            icon = "turnIn",
             leaveTracker = true,
             func = function() ShowFallbackTurnIn(id, capabilities.quest) end,
         }
@@ -2847,7 +2839,6 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
     if addon.GetQuestWaypoint() then
         options[#options + 1] = {
             text = "Clear Waypoint",
-            icon = "conceal",
             allowOutsideLog = true,
             func = function() addon.ClearQuestWaypoint() end,
         }
@@ -2863,7 +2854,6 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
             text = tracked and "Stop Tracking Quest Chain" or "Track Quest Chain",
             description = tracked and "Remove this quest chain from your Tracked Chains list."
                 or "Add this quest chain to your Tracked Chains list.",
-            icon = tracked and "restore" or "chain",
             allowOutsideLog = true,
             func = function()
                 addon.UpdateChainTracking(target, tracked and "untrack" or "track")
@@ -2876,7 +2866,6 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
         options[#options + 1] = {
             text = tracked and "Hide Quest from Tracker" or "Show Quest in Tracker",
             description = tracked and "The quest stays in your quest log." or nil,
-            icon = tracked and "conceal" or "focus",
             func = function() ChangeVisibility(id) end,
         }
     end
@@ -2885,7 +2874,6 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
         options[#options + 1] = {
             text = "Share Quest with Party",
             description = "Offer this quest to party members who can accept it.",
-            icon = "share",
             allowOutsideLog = not accepted,
             func = function() addon.ShareQuests({id}) end,
         }
@@ -2895,7 +2883,6 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
         options[#options + 1] = {
             text = ("Share Dungeon Quests (%d)"):format(#shareable),
             description = "Offer the shareable quests for this dungeon to your party.",
-            icon = "share",
             allowOutsideLog = true,
             func = function() addon.ShareQuests(addon.GetDungeonShareQuests(route)) end,
         }
@@ -2907,7 +2894,6 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
         options[#options + 1] = {
             text = "Abandon Quest",
             description = "Ask for confirmation before removing the quest from your log.",
-            icon = "abandon",
             leaveTracker = true,
             func = function()
                 if not addon.RequestQuestAbandon(id) then

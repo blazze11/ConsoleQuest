@@ -24,7 +24,7 @@ function readouts.Choice(label, key, group)
         if type(QuestieControllerDetailsSettings) ~= "table" then QuestieControllerDetailsSettings = {} end
         QuestieControllerDetailsSettings[key] = options[index]
     end
-    return {label, group = group, icon = "tools", action = "Next mode", modes = options, selectMode = selectMode,
+    return {label, group = group, action = "Next mode", modes = options, selectMode = selectMode,
         value = function() return readouts.Mode(key) end,
         adjust = function(direction)
             local _, index = readouts.Mode(key)

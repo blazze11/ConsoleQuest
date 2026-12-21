@@ -776,28 +776,38 @@ local journalTitles = {
 addon.JournalTitles = journalTitles
 
 local symbolSheet = "Interface\\AddOns\\" .. addonName .. "\\Media\\JournalSymbols.tga"
-local symbolSize, sheetWidth, sheetHeight = 64, 256, 512
-local questBang = {x = 0, y = 0}
-local symbols = {
-    available = questBang, ready = {x = 64, y = 0},
-    active = {x = 128, y = 0}, completed = {x = 192, y = 0},
-    locked = {x = 0, y = 64}, dungeon = {x = 64, y = 64},
-    chain = {x = 128, y = 64}, boss = {x = 192, y = 64},
-    journal = {x = 0, y = 128}, key = {x = 64, y = 128},
-    tools = {x = 128, y = 128}, restore = {x = 192, y = 128},
-    focus = {x = 0, y = 192}, watch = {x = 64, y = 192},
-    conceal = {x = 128, y = 192}, skip = {x = 192, y = 192},
-    waypoint = {x = 0, y = 256}, turnIn = {x = 64, y = 256},
-    note = {x = 128, y = 256}, send = {x = 192, y = 256},
-    share = {x = 0, y = 320}, abandon = {x = 64, y = 320},
-    spent = {x = 128, y = 320}, torch = {x = 192, y = 320},
-    empty = {x = 0, y = 384},
-    weekly = {x = questBang.x, y = questBang.y, tint = colors.active},
-}
+-- One 32px cell per small icon, in row order. Both textures and inline
+-- tooltip markup use these coordinates.
+local symbolSize, sheetWidth, sheetHeight = 32, 128, 256
+local symbols = {}
+for index, key in ipairs({
+    "available", "ready", "active", "completed",
+    "locked", "dungeon", "chain", "boss",
+    "journal", "restore", "focus", "watch",
+    "conceal", "weekly", "waypoint", "turnIn",
+    "note", "send", "share", "abandon",
+    "reputation", "nextQuest", "breadcrumb", "party",
+}) do
+    local offset = (index - 1) * symbolSize
+    symbols[key] = {x = offset % sheetWidth, y = math.floor(offset / sheetWidth) * symbolSize}
+end
 
-local function SymbolMarkup(symbol, size)
-    return ("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d|t"):format(symbolSheet, size, size, sheetWidth, sheetHeight,
-        symbol.x, symbol.x + symbolSize, symbol.y, symbol.y + symbolSize)
+-- Multiply only the gold markers. Active holidays take precedence over PvP.
+local function MarkerTint(symbol, id)
+    if not id or (symbol ~= symbols.available and symbol ~= symbols.active and symbol ~= symbols.ready) then return end
+    if addon.IsQuestEventActive and addon.IsQuestEventActive(id) then return 90, 255, 65 end
+    if addon.IsPvPQuest and addon.IsPvPQuest(id) then return 255, 115, 90 end
+end
+
+local function SymbolMarkup(symbol, size, id)
+    local r, g, b = MarkerTint(symbol, id)
+    local tint = r and (":%d:%d:%d"):format(r, g, b) or ""
+    return ("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d%s|t"):format(symbolSheet, size, size, sheetWidth, sheetHeight,
+        symbol.x, symbol.x + symbolSize, symbol.y, symbol.y + symbolSize, tint)
+end
+
+function addon.JournalIconMarkup(key, size, id)
+    return SymbolMarkup(symbols[key], size, id)
 end
 
 function addon.SnapJournalTexture(texture)
@@ -814,8 +824,7 @@ function addon.CreateQuestSectionDivider(parent, width)
     return rule
 end
 
-function addon.SetJournalIconTexture(texture, icon)
-    local tint = type(icon) == "table" and icon.tint
+function addon.SetJournalIconTexture(texture, icon, id)
     if type(icon) == "table" then
         texture:SetTexture(symbolSheet)
         texture:SetTexCoord(icon.x / sheetWidth, (icon.x + symbolSize) / sheetWidth,
@@ -824,9 +833,11 @@ function addon.SetJournalIconTexture(texture, icon)
         texture:SetTexture(icon or 134400)
         texture:SetTexCoord(0.06, 0.94, 0.06, 0.94)
     end
-    -- Row textures are reused for ordinary quests and item icons.
-    texture:SetDesaturated(not not tint)
-    if tint then texture:SetVertexColor(unpack(tint)) else texture:SetVertexColor(1, 1, 1) end
+    -- Rows are recycled across quests, rewards and defeated bosses.
+    texture:SetDesaturated(false)
+    local r, g, b = MarkerTint(icon, id)
+    if r then texture:SetVertexColor(r / 255, g / 255, b / 255)
+    else texture:SetVertexColor(1, 1, 1) end
 end
 
 function addon.GetJournalIcon(key)
@@ -844,14 +855,6 @@ function addon.StyleJournalChoice(row)
     rule:SetPoint("BOTTOMRIGHT", -5, 0)
     rule:SetHeight(1)
     rule:SetColorTexture(0.82, 0.62, 0.36, 0.22)
-end
-
-function addon.CreateJournalChoiceIcon(row, size)
-    local icon = row:CreateTexture(nil, "ARTWORK")
-    icon:SetPoint("LEFT", 10, 0)
-    icon:SetSize(size, size)
-    addon.SnapJournalTexture(icon)
-    return icon
 end
 
 function addon.StyleQuestPanel(frame, headerHeight, footerHeight)
@@ -940,7 +943,9 @@ local bossHeaderPortrait = card:CreateTexture(nil, "ARTWORK")
 bossHeaderPortrait:SetPoint("CENTER", card, "TOPRIGHT", -62, -57)
 bossHeaderPortrait:SetSize(56, 56)
 addon.SnapJournalTexture(bossHeaderPortrait)
-addon.SetJournalIconTexture(bossHeaderPortrait, symbols.boss)
+-- Keep the 64px fallback for this larger portrait below the six icon rows.
+bossHeaderPortrait:SetTexture(symbolSheet)
+bossHeaderPortrait:SetTexCoord(0, 64 / sheetWidth, 192 / sheetHeight, 1)
 bossHeaderPortrait:Hide()
 local showBossHeaderBorder = CreateBossPortraitBorder(bossHeaderPortrait)
 local zone = card:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
@@ -1425,8 +1430,8 @@ local function QuestStatusIcon(state)
     return symbols[state] or symbols.available
 end
 
-function addon.QuestStatusIconMarkup(state)
-    return SymbolMarkup(QuestStatusIcon(state), 16)
+function addon.QuestStatusIconMarkup(state, id)
+    return SymbolMarkup(QuestStatusIcon(state), 16, id)
 end
 
 local trackedChainBadge = "  " .. SymbolMarkup(symbols.waypoint, 14)
@@ -1794,7 +1799,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     if row.showBossBorder then row.showBossBorder(not not boss) end
     local hasArtwork = dungeon and addon.HasDungeonArtwork(dungeon)
     row.dungeonArtwork = hasArtwork and dungeon or nil
-    local showIcon = tile and (not prerequisite or icon ~= nil)
+    local showIcon = tile and not filterRow and (not prerequisite or icon ~= nil)
     if reward and reward.slot then
         DescribeItem(reward)
         description = reward.typeText
@@ -1805,12 +1810,12 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     if showIcon then
         local size = prerequisite and 14 or 24
         row.icon:SetSize(size, size)
-        addon.SetJournalIconTexture(row.icon, icon)
+        addon.SetJournalIconTexture(row.icon, icon, quest and quest.id)
     end
     -- Detail prose spans the same edges as the header and cards. Tiles keep their internal padding.
     local edgeInset = reading and not tile and 0 or 4
     local inset = hasArtwork and dungeonThumbnailWidth + 17 or prerequisite and (showIcon and 42 or 27)
-        or tile and 35 or edgeInset
+        or filterRow and 10 or tile and 35 or edgeInset
     inset = inset + LayoutStepColumns(row, stepColumns, quest)
     local grouped = quest and quest.grouped
     local questRow = grouped or (style == "quest" and quest and quest.status)
@@ -1825,7 +1830,9 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.badges:SetPoint("RIGHT", row, "RIGHT", -8, 0)
     end
     row.text:ClearAllPoints()
-    if (boss and not bossDescription) or (quest and quest.followUps) or (style == "quest" and card.questList == true) then
+    -- Both the quest log and the map's list of offers have title-only rows.
+    local titleOnlyList = style == "quest" and (card.questList or card.followUpList)
+    if titleOnlyList or (boss and not bossDescription) or (quest and quest.followUps) then
         row.text:SetPoint("LEFT", row, "LEFT", inset, 0)
     else
         row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset, prerequisite and -4 or tile and -7 or -headingInset)
@@ -2038,10 +2045,10 @@ local function BossSummary(boss)
 end
 
 local dungeonFilterOptions = {
-    {"low", "Hide low-level dungeons", "torch"},
-    {"high", "Hide high-level dungeons", "key"},
-    {"completed", "Hide completed dungeons", "spent"},
-    {"empty", "Hide dungeons with no quests", "empty"},
+    {"low", "Hide low-level dungeons"},
+    {"high", "Hide high-level dungeons"},
+    {"completed", "Hide completed dungeons"},
+    {"empty", "Hide dungeons with no quests"},
 }
 
 local function GetDungeonFilters()
@@ -2409,7 +2416,7 @@ local function QuestPageTitle(name, id, quest, accepted, credit)
         state = ReadAPIResult(PreviewStatus, id)
     end
     if not state then return name end
-    local icon = addon.QuestStatusIconMarkup(state)
+    local icon = addon.QuestStatusIconMarkup(state, id)
     if credit and credit ~= id then icon = icon .. addon.QuestStatusIconMarkup("chain") end
     return icon .. " " .. name
 end
@@ -2790,12 +2797,12 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         local filters = GetDungeonFilters()
         for _, option in ipairs(dungeonFilterOptions) do
             local key, label = option[1], option[2]
-            Add(label, "quest", addon.GetJournalIcon(option[3]), "dungeonFilter:" .. key, nil, {
+            Add(label, "quest", nil, "dungeonFilter:" .. key, nil, {
                 dungeonFilter = key, filterState = filters and filters[key] and "On" or "Off",
             })
         end
         if self:GetDungeonFilterCount() > 0 then
-            Add("Clear all filters", "quest", addon.GetJournalIcon("restore"), "dungeonFilter:clear", nil,
+            Add("Clear all filters", "quest", nil, "dungeonFilter:clear", nil,
                 {dungeonFilter = "clear"})
         end
     elseif self.dungeons then

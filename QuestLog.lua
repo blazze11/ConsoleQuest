@@ -388,6 +388,10 @@ local function TitleTag(id)
     return addon.ReadNativeQuestTag(id)
 end
 
+function addon.IsPvPQuest(id)
+    return TitleTag(id) == correctedTags.PvP
+end
+
 local function TitlePrefix(level, tag, name)
     local suffix = ""
     if tag and name then

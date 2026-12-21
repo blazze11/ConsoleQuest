@@ -137,6 +137,13 @@ local function NPCQuestMatcher(npc, data, profile, settings)
     end
 end
 
+-- Match Questie's original markers before styling the lines we annotate.
+-- Leave special markers such as quest-starting item drops intact.
+local npcIcons = {
+    ["tooltip_available.png"] = "available",
+    ["tooltip_complete.png"] = "ready",
+}
+
 local function FindQuestTitleRows(tooltip, byTitle, matchNPC)
     local rows, ids, seen = {}, {}, {}
     if not (tooltip.GetLeftLine and (matchNPC or next(byTitle))) then return rows, ids end
@@ -150,6 +157,7 @@ local function FindQuestTitleRows(tooltip, byTitle, matchNPC)
                 local icon
                 prefix, icon, title = text:match("^(|TInterface\\Addons\\Questie\\Icons\\([^:]+):[^|]*|t)(.*)$")
                 id = matchNPC(icon, title or text)
+                if id and npcIcons[icon] then prefix = addon.JournalIconMarkup(npcIcons[icon], 14, id) end
             else
                 -- Questie may indent giver lines with spaces or a reputation texture.
                 prefix, title = text:match("^(%s*|T[^|]*|t%s*)(.*)$")
@@ -511,9 +519,9 @@ local function AddPanTitle(tooltip, title, xp, money, status, prefix)
 end
 
 local panIcons = {
-    reputation = "|TInterface\\AddOns\\Questie\\Icons\\reputation.blp:16:16|t" .. iconGap,
-    chain = "|TInterface\\AddOns\\Questie\\Icons\\nextquest.blp:16:16|t" .. iconGap,
-    breadcrumb = "|TInterface\\AddOns\\Questie\\Icons\\breadcrumbtooltip.png:16:16|t" .. iconGap,
+    reputation = addon.JournalIconMarkup("reputation", 16) .. iconGap,
+    chain = addon.JournalIconMarkup("nextQuest", 16) .. iconGap,
+    breadcrumb = addon.JournalIconMarkup("breadcrumb", 16) .. iconGap,
 }
 
 local function AddPanReputation(tooltip, text, rewards)
@@ -669,7 +677,12 @@ function addon.ShowPanQuestTooltip(hover)
     local key = table.concat(keys, "\n")
     if key == hover.key and tooltip:IsShown() then return end
     hover.key = key
-    if not tooltip:IsShown() then tooltip:SetOwner(hover.node, "ANCHOR_RIGHT", 8, 0) end
+    if not tooltip:IsShown() then
+        -- Keep the pin as owner, but avoid following its fractional movement during zoom.
+        tooltip:SetOwner(hover.node, "ANCHOR_NONE")
+        tooltip:ClearAllPoints()
+        tooltip:SetPoint("BOTTOMLEFT", hover.anchor, "TOPRIGHT", 8, 0)
+    end
     tooltip:ClearLines()
     local details = profile and (#ids == 1 or settings.mapQuestTags ~= false)
         and addon.GetQuestTooltipDetails(ids, #ids == 1) or {}
@@ -746,10 +759,9 @@ function addon.PreviewNPCTooltip(tooltip, key, settings)
         tooltip:AddLine("   4/10 Kul Tiras Sailors slain", 0.9, 0.9, 0.9)
     else
         tooltip:AddLine("Gar'Thok", 0.2, 1, 0.2)
-        local icons = "|TInterface\\AddOns\\Questie\\Icons\\tooltip_"
-        tooltip:AddLine(icons .. "available.png:14:14|t" .. QuestLine(sampleOffer, sampleTag, "625 XP", settings.npcOffers))
+        tooltip:AddLine(addon.JournalIconMarkup("available", 14) .. QuestLine(sampleOffer, sampleTag, "625 XP", settings.npcOffers))
         local done = "|cffffff00[5] Report to Gar'Thok|r |cff40ff40(Complete)|r"
-        tooltip:AddLine(icons .. "complete.png:14:14|t" .. QuestLine(done, "[QC 2/2]", "450 XP", settings.npcTurnIns))
+        tooltip:AddLine(addon.JournalIconMarkup("ready", 14) .. QuestLine(done, "[QC 2/2]", "450 XP", settings.npcTurnIns))
     end
     if settings.npcQuestXP == false and settings.npcQuestTags == false then
         AddColoredLine(tooltip, "Enable quest XP or tags to see added details.", colors.muted)

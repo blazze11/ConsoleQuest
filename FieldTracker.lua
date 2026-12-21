@@ -1489,6 +1489,12 @@ local function DrawRowCount(row, entry, font, size, flags, top, maxWidth)
     return width + 8
 end
 
+local function SetTrackerMarker(icon, state, parent, x, top, fontSize, id)
+    addon.SetJournalIconTexture(icon, addon.GetJournalIcon(state), id)
+    -- Align with the first line even when a title wraps.
+    icon:SetPoint("CENTER", parent, "TOPLEFT", x, -top - math.ceil(fontSize / 2))
+end
+
 local function NewChainStep(row)
     local line = addon.CreateFrame("Button", "FieldTrackerChainStep", row)
     line:SetScript("OnClick", function(self, button)
@@ -1518,14 +1524,13 @@ local function DrawChainStep(line, step, number, status, objectives, width, font
     for _, text in ipairs({line.number, line.name, line.status, line.objectives}) do
         text:SetFont(font, size, flags)
     end
-    addon.SetJournalIconTexture(line.icon, addon.GetJournalIcon(step.state or "available"))
     local iconSize = math.min(16, size + 4)
     line.icon:SetSize(iconSize, iconSize)
     line.number:SetPoint("TOPLEFT", line, "TOPLEFT", 18, 0)
     line.number:SetWidth(numberWidth)
     line.number:SetText(number and (number .. ".") or "")
     local lineHeight = math.max(iconSize, size, math.ceil(line.number:GetStringHeight()))
-    line.icon:SetPoint("CENTER", line, "TOPLEFT", 8, -lineHeight / 2 + 3)
+    SetTrackerMarker(line.icon, step.state or "available", line, 8, 0, size, step.id)
     line.number:SetTextColor(unpack(colors.muted))
     line.name:SetPoint("TOPLEFT", line, "TOPLEFT", nameLeft, 0)
     local titleColor = step.state == "completed" and colors.completed or colors.questTitle
@@ -1775,8 +1780,7 @@ local function DrawRow(row, entry, width, size, bodySize, focusId)
             addon.SnapJournalTexture(icon)
             row.statusIcon = icon
         end
-        addon.SetJournalIconTexture(row.statusIcon, addon.GetJournalIcon(entry.weekly and "weekly" or entry.state))
-        row.statusIcon:SetPoint("CENTER", row, "TOPLEFT", inset + 8, -titleTop - math.max(16, size) / 2 + 3)
+        SetTrackerMarker(row.statusIcon, entry.weekly and "weekly" or entry.state, row, inset + 8, titleTop, size, entry.id)
         row.statusIcon:Show()
         inset = inset + 20
     elseif row.statusIcon then
