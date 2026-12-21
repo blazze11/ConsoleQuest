@@ -532,11 +532,19 @@ local function AddPanReputation(tooltip, text, rewards)
         tooltip:AddLine(prefix .. text, 0.58, 0.75, 1)
         return
     end
-    -- Keep each amount with its faction if the combined rewards won't fit.
+    -- Pack whole faction amounts onto each line. Only a single oversized
+    -- reward needs the client's word wrap.
+    local line
     for _, reward in ipairs(rewards) do
-        tooltip:AddLine(prefix .. reward, 0.58, 0.75, 1, PanWidth(reward) > width)
-        prefix = linkInset
+        local candidate = line and (line .. " / " .. reward) or reward
+        if line and PanWidth(candidate) > width then
+            tooltip:AddLine(prefix .. line, 0.58, 0.75, 1, PanWidth(line) > width)
+            prefix, line = linkInset, reward
+        else
+            line = candidate
+        end
     end
+    if line then tooltip:AddLine(prefix .. line, 0.58, 0.75, 1, PanWidth(line) > width) end
 end
 
 local function PanRewards(id, settings)
@@ -688,7 +696,7 @@ function addon.ShowPanQuestTooltip(hover)
         and addon.GetQuestTooltipDetails(ids, #ids == 1) or {}
     local giver
     for i, entry in ipairs(entries) do
-        if i > 1 and (expanded or giver ~= entry.giver) then tooltip:AddLine(" ") end
+        if i > 1 and (giver ~= entry.giver or (expanded and not giver)) then tooltip:AddLine(" ") end
         if settings.panGivers ~= false and entry.giver and entry.giver ~= giver then
             tooltip:AddLine(entry.giver, 0.2, 1, 0.2)
         end
