@@ -736,7 +736,8 @@ function addon.GetMapQuestPreview(id, waypoint, loadedObjectives)
     local questType = ReadAPIResult(addon.GetMapQuestTag, id)
     local facts = {}
     if zoneName and zoneName ~= "" then facts[#facts + 1] = zoneName end
-    if weekly then facts[#facts + 1] = "Weekly" end
+    if weekly then facts[#facts + 1] = "Weekly"
+    elseif addon.IsRepeatableQuest(id) then facts[#facts + 1] = "Repeatable" end
     if type(level) == "number" and level > 0 then facts[#facts + 1] = "Quest level " .. level end
     if not (issecretvalue and issecretvalue(questType)) and type(questType) == "string" and questType ~= "" then
         facts[#facts + 1] = questType
@@ -792,15 +793,22 @@ for index, key in ipairs({
     symbols[key] = {x = offset % sheetWidth, y = math.floor(offset / sheetWidth) * symbolSize}
 end
 
--- Multiply only the gold markers. Active holidays take precedence over PvP.
-local function MarkerTint(symbol, id)
-    if not id or (symbol ~= symbols.available and symbol ~= symbols.active and symbol ~= symbols.ready) then return end
-    if addon.IsQuestEventActive and addon.IsQuestEventActive(id) then return 90, 255, 65 end
-    if addon.IsPvPQuest and addon.IsPvPQuest(id) then return 255, 115, 90 end
+local function MarkerStyle(symbol, id, texture)
+    if not id or (symbol ~= symbols.available and symbol ~= symbols.active and symbol ~= symbols.ready) then return symbol end
+    local kind = addon.GetQuestDisplayType(id)
+    if kind == "Event" then return symbol, 90, 255, 65 end
+    if kind == "PvP" then return symbol, 255, 115, 90 end
+    if kind == "Repeatable" then
+        if symbol == symbols.available then return symbols.weekly end
+        -- Inline markup cannot desaturate the gold art before tinting it blue.
+        if texture then return symbol, 55, 204, 255, true end
+    end
+    return symbol
 end
 
 local function SymbolMarkup(symbol, size, id)
-    local r, g, b = MarkerTint(symbol, id)
+    local r, g, b
+    symbol, r, g, b = MarkerStyle(symbol, id)
     local tint = r and (":%d:%d:%d"):format(r, g, b) or ""
     return ("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d%s|t"):format(symbolSheet, size, size, sheetWidth, sheetHeight,
         symbol.x, symbol.x + symbolSize, symbol.y, symbol.y + symbolSize, tint)
@@ -825,6 +833,8 @@ function addon.CreateQuestSectionDivider(parent, width)
 end
 
 function addon.SetJournalIconTexture(texture, icon, id)
+    local r, g, b, desaturate
+    icon, r, g, b, desaturate = MarkerStyle(icon, id, texture)
     if type(icon) == "table" then
         texture:SetTexture(symbolSheet)
         texture:SetTexCoord(icon.x / sheetWidth, (icon.x + symbolSize) / sheetWidth,
@@ -834,8 +844,7 @@ function addon.SetJournalIconTexture(texture, icon, id)
         texture:SetTexCoord(0.06, 0.94, 0.06, 0.94)
     end
     -- Rows are recycled across quests, rewards and defeated bosses.
-    texture:SetDesaturated(false)
-    local r, g, b = MarkerTint(icon, id)
+    texture:SetDesaturated(desaturate or false)
     if r then texture:SetVertexColor(r / 255, g / 255, b / 255)
     else texture:SetVertexColor(1, 1, 1) end
 end
@@ -2432,7 +2441,13 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
     local levelRequirement = minimumLevel and minimumLevel > 0 and ("Requires level " .. minimumLevel)
     local zoneName = ZoneName(id, quest)
     local weekly = weeklyQuests[id]
-    if weekly then zoneName = (zoneName or "Booty Bay") .. "  ·  " .. colorCodes.active .. "Weekly|r" end
+    local kind, tint = addon.GetQuestDisplayType(id)
+    if weekly then
+        zoneName = (zoneName or "Booty Bay") .. "  ·  " .. colorCodes.active .. "Weekly|r"
+    elseif kind == "Repeatable" or kind == "PvP" or kind == "Dungeon" then
+        local label = tint and (tint .. kind .. "|r") or kind
+        zoneName = zoneName and (zoneName .. "  ·  " .. label) or label
+    end
     local zoneWidth = detailContentWidth - (weekly and weeklyIconInset or 0)
     zone:SetWidth(zoneWidth)
     zone:SetMaxLines(0)

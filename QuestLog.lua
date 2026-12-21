@@ -388,8 +388,20 @@ local function TitleTag(id)
     return addon.ReadNativeQuestTag(id)
 end
 
-function addon.IsPvPQuest(id)
-    return TitleTag(id) == correctedTags.PvP
+function addon.IsRepeatableQuest(id)
+    local flags = ReadStoredField(id, "specialFlags")
+    return not IsSecret(flags) and type(flags) == "number" and flags % 2 == 1
+end
+
+-- A quest can have several types. Use the same priority for the offer
+-- label and the journal marker without changing the native title prefix.
+function addon.GetQuestDisplayType(id)
+    if addon.IsQuestEventActive and addon.IsQuestEventActive(id) then return "Event", "|cFF6ce314" end
+    local tag = TitleTag(id)
+    if tag == correctedTags.PvP then return "PvP", "|cFFE35639" end
+    if addon.foreverDungeonWeeklies and addon.foreverDungeonWeeklies[id] then return "Weekly", "|cFF21CCE7" end
+    if addon.IsRepeatableQuest(id) then return "Repeatable", "|cFF21CCE7" end
+    if tag == correctedTags.Dungeon then return "Dungeon" end
 end
 
 local function TitlePrefix(level, tag, name)
@@ -498,8 +510,7 @@ end
 local function QuestTypeColor(id, tag)
     if seasonalTitles[id] or (questInfo[id] and questInfo[id].status == "event") then return "|cFF6ce314" end
     if tag == 41 then return "|cFFE35639" end
-    local flags = ReadStoredField(id, "specialFlags")
-    if not IsSecret(flags) and type(flags) == "number" and flags % 2 == 1 then return "|cFF21CCE7" end
+    if addon.IsRepeatableQuest(id) then return "|cFF21CCE7" end
 end
 
 local function LabelText(key)

@@ -157,7 +157,11 @@ local function FindQuestTitleRows(tooltip, byTitle, matchNPC)
                 local icon
                 prefix, icon, title = text:match("^(|TInterface\\Addons\\Questie\\Icons\\([^:]+):[^|]*|t)(.*)$")
                 id = matchNPC(icon, title or text)
-                if id and npcIcons[icon] then prefix = addon.JournalIconMarkup(npcIcons[icon], 14, id) end
+                local marker = id and npcIcons[icon]
+                -- Keep the blue turn-in already present on a repeatable NPC row.
+                if marker and not (marker == "ready" and addon.GetQuestDisplayType(id) == "Repeatable") then
+                    prefix = addon.JournalIconMarkup(marker, 14, id)
+                end
             else
                 -- Questie may indent giver lines with spaces or a reputation texture.
                 prefix, title = text:match("^(%s*|T[^|]*|t%s*)(.*)$")
@@ -502,14 +506,17 @@ local function PanTitle(entry, expanded, profile)
     return title or PublicText(entry.name) or name
 end
 
-local function AddPanTitle(tooltip, title, xp, money, status, prefix)
+local function AddPanTitle(tooltip, title, xp, money, status, prefix, tint)
     local reward = {}
     if xp then
         local color = title:match("^" .. colorCode) or colorCodes.ready
         reward[#reward + 1] = color .. "(" .. xp .. ")|r"
     end
     if money then reward[#reward + 1] = "|cffffffff(" .. money .. ")|r" end
-    if status then reward[#reward + 1] = "(" .. status .. ")" end
+    if status then
+        local label = "(" .. status .. ")"
+        reward[#reward + 1] = tint and (tint .. label .. "|r") or label
+    end
     if prefix then title = prefix .. title end
     if #reward == 0 then
         AddColoredLine(tooltip, title, colors.heading)
@@ -558,13 +565,15 @@ local function AddLinkHeading(tooltip, label)
     tooltip:AddLine(inset .. label .. ":", 0.86, 0.86, 0.86)
 end
 
-local function AddPanLinks(tooltip, label, ids, profile, settings)
+local function AddPanLinks(tooltip, label, ids, profile, settings, repeatID)
     if #ids == 0 then return end
     AddLinkHeading(tooltip, label)
     for _, id in ipairs(ids) do
         local title = GetTooltipQuestTitle(id, profile)
         local xp, money = PanRewards(id, settings)
-        AddPanTitle(tooltip, title, xp, money, nil, linkInset)
+        local status, tint
+        if id == repeatID then status, tint = addon.GetQuestDisplayType(id) end
+        AddPanTitle(tooltip, title, xp, money, status, linkInset, tint)
     end
 end
 
@@ -596,7 +605,11 @@ local function AddPanSummary(tooltip, entry, profile, detail, settings)
         AddPanLinks(tooltip, panIcons.breadcrumb .. "Breadcrumb Quests", addon.GetPanBreadcrumbs(id), profile, settings)
     end
     if entry.followUps then
-        AddPanLinks(tooltip, panIcons.chain .. "Next in chain", addon.GetPanFollowUps(id), profile, settings)
+        local ids = addon.GetPanFollowUps(id)
+        local last = ids[#ids]
+        local repeatID = last and addon.GetRepeatablePredecessor(last) and last
+        local label = repeatID and "Follow-up quests" or "Next in chain"
+        AddPanLinks(tooltip, panIcons.chain .. label, ids, profile, settings, repeatID)
     end
 end
 
@@ -607,6 +620,7 @@ local function ReadPanEntry(entry, expanded, questie, profile, settings, showPar
     local active = addon.IsQuestInLog(id)
     local complete = active and C_QuestLog.IsComplete and C_QuestLog.IsComplete(id)
     entry.complete = entry.turnIn or (not IsSecret(complete) and complete == true)
+    if entry.offer and not entry.turnIn then entry.kind, entry.tint = addon.GetQuestDisplayType(id) end
     local counters = entry.native or not entry.extras or next(entry.indices)
     local showProgress = settings.panProgress ~= false and not entry.complete
     local rows = counters and active and showProgress and C_QuestLog.GetQuestObjectives and C_QuestLog.GetQuestObjectives(id)
@@ -662,7 +676,7 @@ local function ReadPanEntry(entry, expanded, questie, profile, settings, showPar
     end
     return table.concat({id, entry.giver or "", tostring(entry.offer), tostring(entry.turnIn), tostring(active), tostring(entry.complete),
         table.concat(targets, "\n"), entry.objectives or "", entry.party and entry.party.key or "", table.concat(indices, ","),
-        table.concat(extras, "\n"), entry.xp or "", entry.money or "",
+        table.concat(extras, "\n"), entry.xp or "", entry.money or "", entry.kind or "",
         entry.breadcrumbs and "1" or "", entry.followUps and "1" or ""}, "\t")
 end
 
@@ -708,10 +722,10 @@ function addon.ShowPanQuestTooltip(hover)
         end
         local detail = details[entry.id]
         if settings.mapQuestTags ~= false and detail and detail.tag then title = FormatTaggedTitle(title, detail.tag) end
-        local status = entry.turnIn and "Complete" or entry.offer and "Available"
+        local status = entry.turnIn and "Complete" or entry.offer and (entry.kind or "Available")
         if entry.offer and detail and detail.state == "locked" then status = nil end
         if not entry.offer and not status and entries[1].giver and not giver then status = "Active" end
-        AddPanTitle(tooltip, title, entry.xp, entry.money, status)
+        AddPanTitle(tooltip, title, entry.xp, entry.money, status, nil, entry.tint)
         for _, extra in ipairs(entry.extras or {}) do
             if extra.names then tooltip:AddLine(IndentLines(targetInset, extra.names), 0.87, 0.87, 0.87, true) end
             if extra.description then
