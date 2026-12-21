@@ -2161,46 +2161,27 @@ local mapFooter = addon.CreateMapFooter(hint)
 mapFooter:SetFrameLevel(hint.panel:GetFrameLevel() + 1)
 
 -- The ring follows the LB glyph when the footer scales or changes layout.
-clearHold = addon.CreateFrame("Frame", "MapClearHold", mapFooter)
-clearHold:SetSize(26, 26)
-clearHold:EnableMouse(false)
-clearHold:Hide()
+clearHold = addon.CreateFrame("Frame", "MapClearHold", mapFooter, "ConsoleQuestMapHoldRingTemplate")
+clearHold.Track:SetVertexColor(0.35, 0.28, 0.17)
 do
-    local duration, count, radius = 1, 32, 11.5
-    local segments = {}
-    local function Point(angle)
-        return radius * math.sin(angle), radius * math.cos(angle)
-    end
+    local duration = 1
 
     function clearHold:Begin()
         if self.readyAt then return end
         self.readyAt = GetTime() + duration
-        self.filled = 0
-        -- Build the clockwise arc once, starting at twelve o'clock.
-        for i = 1, count do
-            local line = segments[i]
-            if not line then
-                local step = 2 * math.pi / count
-                line = self:CreateLine(nil, "OVERLAY")
-                line:SetThickness(2)
-                line:SetStartPoint("CENTER", Point((i - 1) * step - 0.02))
-                line:SetEndPoint("CENTER", Point(i * step + 0.02))
-                segments[i] = line
-            end
-            line:SetColorTexture(0.35, 0.28, 0.17)
-        end
+        self.Fill:SetVertexColor(unpack(colors.ready))
+        self.Fill:SetRadialProgressBarPercent(0)
         self:Show()
     end
 
     function clearHold:Update(now)
-        local ready = now >= self.readyAt
-        local filled = ready and count or math.floor(count * (1 - (self.readyAt - now) / duration))
-        if filled == self.filled then return end
-        local color = ready and colors.completed or colors.ready
-        for i = ready and 1 or self.filled + 1, filled do
-            segments[i]:SetColorTexture(unpack(color))
+        if now >= self.readyAt then
+            self.complete = true
+            self.Fill:SetVertexColor(unpack(colors.completed))
+            self.Fill:SetRadialProgressBarPercent(1)
+        else
+            self.Fill:SetRadialProgressBarPercent(1 - (self.readyAt - now) / duration)
         end
-        self.filled, self.complete = filled, ready
     end
 
     function clearHold:Reset()

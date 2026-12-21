@@ -1,0 +1,15 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+    <Frame name="ConsoleQuestMapHoldRingTemplate" virtual="true" enableMouse="false" hidden="true">
+        <Size x="26" y="26"/>
+        <Layers>
+            <Layer level="BACKGROUND">
+                <Texture parentKey="Track" file="Interface\AddOns\ConsoleQuest\Media\HoldRing.tga" setAllPoints="true"/>
+            </Layer>
+            <Layer level="ARTWORK">
+                <Texture parentKey="Fill" file="Interface\AddOns\ConsoleQuest\Media\HoldRing.tga" setAllPoints="true">
+                    <RadialProgressBar startOffset="0.5"/>
+                </Texture>
+            </Layer>
+        </Layers>
+    </Frame>
+</Ui>
