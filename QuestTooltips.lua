@@ -158,6 +158,12 @@ local function FindQuestTitleRows(tooltip, byTitle, matchNPC)
                 prefix, icon, title = text:match("^(|TInterface\\Addons\\Questie\\Icons\\([^:]+):[^|]*|t)(.*)$")
                 id = matchNPC(icon, title or text)
                 marker = id and npcIcons[icon]
+                if id and not icon then
+                    -- Objective titles have no leading texture. Keep the
+                    -- state Questie printed, even before the next log event.
+                    local state = PrintedState(text)
+                    marker = state == -1 and "locked" or state == 1 and "ready" or "active"
+                end
                 if marker then prefix = addon.JournalIconMarkup(marker, 16, id) .. " " end
             else
                 -- Questie may indent giver lines with spaces or a reputation texture.
@@ -204,7 +210,7 @@ local function UpdateQuestTitles(rows, details, addXP)
         local tag = detail and detail.tag
         local xp = addXP and addon.GetQuestRewardXPText(row.id)
         local title = row.title
-        if row.marker == "available" then
+        if row.marker then
             local name = addon.QuestData.Quest(row.id, "name")
             if name then
                 title = CompactTitle(row.id, name, addon.QuestieDisplayOptions, detail)
@@ -785,18 +791,24 @@ local function PreviewHeading(tooltip, context)
 end
 
 local sampleOffer = "|cffff8040[7] Vanquish the Betrayers|r"
-local sampleTag = "[QC 1/2]"
-
-local function PreviewOfferTitle(tags)
-    return "|cffff8040[7]|r Vanquish the Betrayers" .. (tags ~= false and "  |cffeac27a(QC 1/2)|r" or "")
+local function PreviewCompactTitle(level, name, tags, step)
+    return level .. "|r " .. colorCodes.questTitle .. name .. "|r"
+        .. (tags ~= false and ("  |cffeac27a(QC " .. step .. "/2)|r") or "")
 end
 
 function addon.PreviewNPCTooltip(tooltip, key, settings)
     local combat, instance = key == "npcInCombat", key == "npcInInstances"
     local enabled = NPCDetailsEnabled(settings, combat, instance)
-    local function QuestLine(title, tag, xp, visible)
-        if not enabled or visible == false then return title end
-        return AnnotatedTitle(title, settings.npcQuestTags ~= false and tag, settings.npcQuestXP ~= false and xp)
+    local function QuestLine(marker, visible)
+        local done = marker == "ready"
+        if not enabled or visible == false then
+            if done then return "|cffffff00? [5] Report to Gar'Thok|r |cff40ff40(Complete)|r" end
+            return (marker == "available" and "|cffff8040!|r " or "") .. sampleOffer
+        end
+        local title = done and PreviewCompactTitle("|cffffff00[5]", "Report to Gar'Thok", settings.npcQuestTags, 2)
+            or PreviewCompactTitle("|cffff8040[7]", "Vanquish the Betrayers", settings.npcQuestTags, 1)
+        local xp = settings.npcQuestXP ~= false and (done and "450 XP" or "625 XP")
+        return addon.JournalIconMarkup(marker, 16) .. " " .. AnnotatedTitle(title, nil, xp)
     end
     PreviewHeading(tooltip, combat and "In combat" or instance and "In an instance" or "World NPC")
     local noGiverDetails = settings.npcOffers == false and settings.npcTurnIns == false
@@ -804,17 +816,12 @@ function addon.PreviewNPCTooltip(tooltip, key, settings)
         and (noGiverDetails or ((combat or instance) and settings.npcObjectives ~= false)))
     if useObjective then
         tooltip:AddLine("Kul Tiras Sailor", 1, 0.35, 0.3)
-        tooltip:AddLine(QuestLine(sampleOffer, sampleTag, "625 XP", settings.npcObjectives))
+        tooltip:AddLine(QuestLine("active", settings.npcObjectives))
         tooltip:AddLine("   4/10 Kul Tiras Sailors slain", 0.9, 0.9, 0.9)
     else
         tooltip:AddLine("Gar'Thok", 0.2, 1, 0.2)
-        local offer = sampleOffer
-        if enabled and settings.npcOffers ~= false then
-            offer = AnnotatedTitle(PreviewOfferTitle(settings.npcQuestTags), nil, settings.npcQuestXP ~= false and "625 XP")
-        end
-        tooltip:AddLine(addon.JournalIconMarkup("available", 16) .. " " .. offer)
-        local done = "|cffffff00[5] Report to Gar'Thok|r |cff40ff40(Complete)|r"
-        tooltip:AddLine(addon.JournalIconMarkup("ready", 16) .. " " .. QuestLine(done, "[QC 2/2]", "450 XP", settings.npcTurnIns))
+        tooltip:AddLine(QuestLine("available", settings.npcOffers))
+        tooltip:AddLine(QuestLine("ready", settings.npcTurnIns))
     end
     if settings.npcQuestXP == false and settings.npcQuestTags == false then
         AddColoredLine(tooltip, "Enable quest XP or tags to see added details.", colors.muted)
@@ -828,7 +835,7 @@ local function PreviewMapOffer(tooltip, settings, profile)
     local coins = GetCoinTextureString or (C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString)
     local money = settings.panMoney ~= false and (coins and coins(175) or "1s 75c")
     local xp = settings.panXP ~= false
-    local title = PreviewOfferTitle(settings.mapQuestTags)
+    local title = PreviewCompactTitle("|cffff8040[7]", "Vanquish the Betrayers", settings.mapQuestTags, 1)
     AddPanTitle(tooltip, title, xp and "625 XP", money, nil, addon.JournalIconMarkup("available", 16) .. " ")
     if settings.panDescriptions ~= false then
         AddPanDescription(tooltip, "Defeat the Kul Tiras troops and return to Gar'Thok in Razor Hill.")
