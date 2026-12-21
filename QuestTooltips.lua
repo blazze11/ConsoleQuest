@@ -144,13 +144,42 @@ local npcIcons = {
     ["tooltip_complete.png"] = "ready",
 }
 
+-- A fixed-width spacer keeps wrapped lines and nested quests aligned across fonts.
+local function TooltipIndent(width)
+    return "|TInterface\\Minimap\\UI-bonusobjectiveblob-inside.blp:1:" .. width .. "|t"
+end
+
+local function WithReward(text, reward)
+    return text .. "  " .. colorCodes.heading .. "· " .. reward .. "|r"
+end
+
+-- Match the 16px state icon and the space before the level above it.
+local objectiveInset = TooltipIndent(16) .. " "
+local function NPCDropLine(text)
+    -- Keep the displayed precision, player names and progress colors. Leave
+    -- unknown formats (including extra debug textures) to the original owner.
+    local body, rate = text:match("^   (.-) +|c[fF][fF]999999%[(%d+[.,]?%d*%%)%]|r$")
+    if not body or body == "" then return end
+    local tint = body:sub(1, 10):lower()
+    if tint == "|cffeeeeee" or tint == "|cffefefef" then
+        body = colorCodes.questTitle .. body:sub(11)
+    end
+    return objectiveInset .. WithReward(body .. "|r", rate)
+end
+
 local function FindQuestTitleRows(tooltip, byTitle, matchNPC)
     local rows, ids, seen = {}, {}, {}
     if not (tooltip.GetLeftLine and (matchNPC or next(byTitle))) then return rows, ids end
+    local inObjectives
     for i = matchNPC and 2 or 1, tooltip:NumLines() do
         local row = tooltip:GetLeftLine(i)
         local text = row and row:GetText()
-        if not IsSecret(text) and type(text) == "string" then
+        if IsSecret(text) or type(text) ~= "string" then
+            inObjectives = false
+        elseif inObjectives and text:sub(1, 3) == "   " then
+            local styled = NPCDropLine(text)
+            if styled then row:SetText(styled) end
+        else
             local prefix, title, id, marker
             if matchNPC then
                 -- Questie uses different icons on offers, turn-ins and item drops.
@@ -158,7 +187,8 @@ local function FindQuestTitleRows(tooltip, byTitle, matchNPC)
                 prefix, icon, title = text:match("^(|TInterface\\Addons\\Questie\\Icons\\([^:]+):[^|]*|t)(.*)$")
                 id = matchNPC(icon, title or text)
                 marker = id and npcIcons[icon]
-                if id and not icon then
+                inObjectives = id and not icon
+                if inObjectives then
                     -- Objective titles have no leading texture. Keep the
                     -- state Questie printed, even before the next log event.
                     local state = PrintedState(text)
@@ -193,7 +223,7 @@ end
 
 local function AnnotatedTitle(title, tag, xp)
     if tag then title = FormatTaggedTitle(title, tag) end
-    if xp then title = title .. "  " .. colorCodes.heading .. "· " .. xp .. "|r" end
+    if xp then title = WithReward(title, xp) end
     return title
 end
 
@@ -403,13 +433,8 @@ local function PanTargetText(targets)
     return table.concat(names, "\n")
 end
 
--- A fixed-width spacer keeps wrapped lines and nested quests aligned across fonts.
-local function PanIndent(width)
-    return "|TInterface\\Minimap\\UI-bonusobjectiveblob-inside.blp:1:" .. width .. "|t"
-end
-
-local inset, targetInset, progressInset = PanIndent(10), PanIndent(14), PanIndent(21)
-local iconGap, linkInset = PanIndent(4), PanIndent(10 + 16 + 4)
+local inset, targetInset, progressInset = TooltipIndent(10), TooltipIndent(14), TooltipIndent(21)
+local iconGap, linkInset = TooltipIndent(4), TooltipIndent(10 + 16 + 4)
 
 local function IndentLines(prefix, text)
     return prefix .. text:gsub("\n", "\n" .. prefix)
@@ -793,7 +818,7 @@ end
 local sampleOffer = "|cffff8040[7] Vanquish the Betrayers|r"
 local function PreviewCompactTitle(level, name, tags, step)
     return level .. "|r " .. colorCodes.questTitle .. name .. "|r"
-        .. (tags ~= false and ("  |cffeac27a(QC " .. step .. "/2)|r") or "")
+        .. (tags ~= false and ("  |cffeac27a(QC " .. step .. ")|r") or "")
 end
 
 function addon.PreviewNPCTooltip(tooltip, key, settings)
@@ -805,8 +830,8 @@ function addon.PreviewNPCTooltip(tooltip, key, settings)
             if done then return "|cffffff00? [5] Report to Gar'Thok|r |cff40ff40(Complete)|r" end
             return (marker == "available" and "|cffff8040!|r " or "") .. sampleOffer
         end
-        local title = done and PreviewCompactTitle("|cffffff00[5]", "Report to Gar'Thok", settings.npcQuestTags, 2)
-            or PreviewCompactTitle("|cffff8040[7]", "Vanquish the Betrayers", settings.npcQuestTags, 1)
+        local title = done and PreviewCompactTitle("|cffffff00[5]", "Report to Gar'Thok", settings.npcQuestTags, "2/2")
+            or PreviewCompactTitle("|cffff8040[7]", "Vanquish the Betrayers", settings.npcQuestTags, "1/2")
         local xp = settings.npcQuestXP ~= false and (done and "450 XP" or "625 XP")
         return addon.JournalIconMarkup(marker, 16) .. " " .. AnnotatedTitle(title, nil, xp)
     end
@@ -815,9 +840,16 @@ function addon.PreviewNPCTooltip(tooltip, key, settings)
     local useObjective = key == "npcObjectives" or (key ~= "npcOffers" and key ~= "npcTurnIns"
         and (noGiverDetails or ((combat or instance) and settings.npcObjectives ~= false)))
     if useObjective then
-        tooltip:AddLine("Kul Tiras Sailor", 1, 0.35, 0.3)
-        tooltip:AddLine(QuestLine("active", settings.npcObjectives))
-        tooltip:AddLine("   4/10 Kul Tiras Sailors slain", 0.9, 0.9, 0.9)
+        tooltip:AddLine("Rot Hide Plague Weaver", 1, 0.35, 0.3)
+        local title = "|cffffff00[17] Rot Hide Ichor|r"
+        local progress = "   |cFFEEEEEE7/8 Rot Hide Ichor  |cFF999999[30%]|r"
+        if enabled and settings.npcObjectives ~= false then
+            title = PreviewCompactTitle("|cffffff00[17]", "Rot Hide Ichor", settings.npcQuestTags, "4/8")
+            title = addon.JournalIconMarkup("active", 16) .. " " .. AnnotatedTitle(title, nil, settings.npcQuestXP ~= false and "1,250 XP")
+            progress = NPCDropLine(progress)
+        end
+        tooltip:AddLine(title)
+        tooltip:AddLine(progress)
     else
         tooltip:AddLine("Gar'Thok", 0.2, 1, 0.2)
         tooltip:AddLine(QuestLine("available", settings.npcOffers))
@@ -835,7 +867,7 @@ local function PreviewMapOffer(tooltip, settings, profile)
     local coins = GetCoinTextureString or (C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString)
     local money = settings.panMoney ~= false and (coins and coins(175) or "1s 75c")
     local xp = settings.panXP ~= false
-    local title = PreviewCompactTitle("|cffff8040[7]", "Vanquish the Betrayers", settings.mapQuestTags, 1)
+    local title = PreviewCompactTitle("|cffff8040[7]", "Vanquish the Betrayers", settings.mapQuestTags, "1/2")
     AddPanTitle(tooltip, title, xp and "625 XP", money, nil, addon.JournalIconMarkup("available", 16) .. " ")
     if settings.panDescriptions ~= false then
         AddPanDescription(tooltip, "Defeat the Kul Tiras troops and return to Gar'Thok in Razor Hill.")
