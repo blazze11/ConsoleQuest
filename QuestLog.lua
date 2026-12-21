@@ -563,6 +563,21 @@ function addon.GetQuestStyleTitle(id, name, showLevel, showId, details, focused,
     return addon.FormatQuestStyleTitle(name, showId and id, prefix, focused)
 end
 
+-- Actions can be opened from a plain pin, a colored journal row or the
+-- tracker with levels disabled. Prefer the character's current log entry.
+function addon.GetQuestActionTitle(entry)
+    local id = entry.id
+    local ok, name, level = pcall(LiveQuestTitle, id)
+    if not ok then name, level = nil, nil end
+    name = name or ReadTitle(entry.name) or ReadTitle(entry.text) or ("Quest #" .. id)
+    name = name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    local prefix, plain = name:match("^%[(%d+)[^%]]*%]%s+(.+)$")
+    local override = addon.foreverDungeonQuestOverrides[id]
+    level = ReadLevel(level, addon.lastLevelUp) or ReadLevel(entry.level, addon.lastLevelUp)
+        or (override and override.questLevel) or tonumber(prefix)
+    return addon.GetQuestStyleTitle(id, plain or name, true, false, false, addon.displayedQuestFocus == id, level)
+end
+
 function addon.GetQuestStyleLabel(id, detail, forOffer, levelShown)
     local _, color, tag, text, event, frequency = addon.GetQuestDisplayType(id)
     local tint = color or "|cffeac27a"

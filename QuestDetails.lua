@@ -731,14 +731,12 @@ function addon.GetMapQuestPreview(id, waypoint, loadedObjectives)
     local weekly = weeklyQuests[id]
     local zoneName = (type(map) == "table" and map.name) or ZoneName(id, quest) or (weekly and "Booty Bay")
     local override = addon.foreverDungeonQuestOverrides[id]
-    local level = (override and override.questLevel) or addon.GetEffectiveQuestLevel(id)
     local minimum = addon.GetQuestMinimumLevel(id)
     local questType = ReadAPIResult(addon.GetMapQuestTag, id)
     local facts = {}
     if zoneName and zoneName ~= "" then facts[#facts + 1] = zoneName end
     if weekly then facts[#facts + 1] = "Weekly"
     elseif addon.IsRepeatableQuest(id) then facts[#facts + 1] = "Repeatable" end
-    if type(level) == "number" and level > 0 then facts[#facts + 1] = "Quest level " .. level end
     if not (issecretvalue and issecretvalue(questType)) and type(questType) == "string" and questType ~= "" then
         facts[#facts + 1] = questType
     end
@@ -1542,6 +1540,7 @@ function card:CloseEmptyFollowUps()
         self.history[#self.history] = nil
         if self.showQuestText then
             self.textReturn = parent
+            self.questOrder, self.returnToPinActions = parent.questOrder, parent.returnToPinActions
             return
         end
         self:LoadQuest(parent.id, parent.name, parent)
@@ -3263,6 +3262,7 @@ function card:LoadQuest(id, name, previous)
     self.questList = previous and previous.questList
     self.questOrder = previous and previous.questOrder
     self.pinQuest, self.pinQuestActions = previous and previous.pinQuest, previous and previous.pinQuestActions
+    self.returnToPinActions = previous and previous.returnToPinActions
     self.currentChainExpanded = previous and previous.currentChainExpanded
     self.questRoute = previous and previous.questRoute
     self.questChainRoot = previous and previous.questChainRoot
@@ -3424,6 +3424,7 @@ local function CaptureNavigation(self)
         trackShelf = self.trackShelf, questRoute = self.questRoute, questChainRoot = self.questChainRoot,
         currentChainExpanded = self.currentChainExpanded, questList = self.questList,
         pinQuest = self.pinQuest, pinQuestActions = self.pinQuestActions,
+        returnToPinActions = self.returnToPinActions,
     }
 end
 
@@ -3462,7 +3463,7 @@ function card:BrowseQuests(direction)
             HideReward()
             self:LoadQuest(target.id, target.text, {
                 questOrder = order, questRoute = target.route, questChainRoot = target.root,
-                pinQuest = target.pinQuest, scroll = 0,
+                pinQuest = target.pinQuest, returnToPinActions = self.returnToPinActions, scroll = 0,
             })
             if not parent then return target.key end
             return
@@ -3785,6 +3786,7 @@ function card:Activate(openDetails)
             self:LoadQuest(row.quest.id, row.quest.text, {
                 questOrder = QuestOrder(self), questRoute = tracked and tracked.route,
                 questChainRoot = tracked and tracked.root, pinQuest = row.quest.fromPin and row.quest or nil, scroll = 0,
+                returnToPinActions = row.quest.fromPin and openDetails,
             })
         end
     end
@@ -3793,7 +3795,19 @@ end
 function card:Back()
     if self.expandedLootKey then return self:Activate() end
     if self.showQuestText then return self:ToggleQuestText() end
-    if not RestoreNavigation(self, #self.history) then self:Hide() end
+    local pin = self.returnToPinActions and self.pinQuest
+    local restored = RestoreNavigation(self, #self.history)
+    if pin then
+        -- Grouped pins keep their picker underneath Actions. For a single
+        -- pin, release the detail card without closing the map's panel.
+        if not restored then
+            self:Suspend()
+            self:Close()
+        end
+        addon.OpenMapQuestActions(pin, not restored)
+    elseif not restored then
+        self:Hide()
+    end
 end
 
 local function ResetQuestDetails(self)
@@ -3810,6 +3824,7 @@ local function ResetQuestDetails(self)
     self.lootDungeon, self.boss, self.bossIndex, self.expandedLootKey = nil, nil, nil, nil
     self.trackShelf, self.questRoute, self.questChainRoot = nil, nil, nil
     self.questList, self.pinQuest, self.pinQuestActions = nil, nil, nil
+    self.returnToPinActions = nil
     self.questOrder = nil
     self.currentChainExpanded = nil
     HideReward()

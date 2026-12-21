@@ -2331,8 +2331,14 @@ local function CloseQuestActions(keepPanel)
     end
 end
 
+local SetQuestActionRows
+
 local function DismissQuestActions()
-    if questActions.closePanel and panel:IsShown() then
+    if questActions.parentOptions then
+        local options, index = questActions.parentOptions, questActions.parentIndex
+        questActions.parentOptions, questActions.parentIndex = nil, nil
+        SetQuestActionRows(options, index)
+    elseif questActions.closePanel and panel:IsShown() then
         panel:Hide()
     else
         CloseQuestActions()
@@ -2439,13 +2445,13 @@ end
 
 local function GroupChatDestination()
     if IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then return "INSTANCE_CHAT", "Instance Chat" end
-    if IsInRaid() then return "RAID", "Raid" end
-    if IsInGroup() then return "PARTY", "Party" end
+    if IsInRaid() then return "RAID", "Raid Chat" end
+    if IsInGroup() then return "PARTY", "Party Chat" end
 end
 
 local function AddWowheadAction(options, id)
     options[#options + 1] = {
-        text = "Wowhead Link",
+        text = "Wowhead Link", navigation = true,
         description = "Open a window with a copyable Wowhead link for this quest.",
         leaveTracker = true,
         allowOutsideLog = true,
@@ -2493,7 +2499,7 @@ local function AddQuestPinAction(options, id, actions)
         if apply and hidden == nowHidden and not InCombatLockdown() then apply() end
     end
     options[#options + 1] = {
-        text = hidden and "Show Questie Objective Pins" or "Hide Questie Objective Pins",
+        text = hidden and "Show Objective Pins" or "Hide Objective Pins",
         description = hidden and "Allow Questie to show this quest's objective pins again."
             or "Hides this quest's objective pins on the map and minimap. Turn-in pins stay visible.",
         func = function() pcall(Apply) end,
@@ -2523,20 +2529,33 @@ local function AddQuestLinkActions(options, id, quest)
         if ok then link, isHyperlink = addon.GetQuestChatLink(id, name, true) end
     end
     if not link then return end
-    local labelPrefix = isHyperlink and "Post Quest Link in " or "Post Quest Reference in "
     local content = isHyperlink and "quest link" or "quest name and ID"
-    local function Add(channel, label, description)
-        options[#options + 1] = {
-            text = labelPrefix .. label,
-            description = description,
-            func = function()
-                if channel == "SAY" or channel == GroupChatDestination() then C_ChatInfo.SendChatMessage(link, channel) end
-            end,
-        }
+    local function Destinations()
+        local choices = {}
+        local function Add(channel, label, audience)
+            choices[#choices + 1] = {
+                text = label,
+                description = "Post the " .. content .. " immediately " .. audience .. ".",
+                func = function()
+                    -- Never redirect to another channel if the group changed.
+                    if channel ~= "SAY" and channel ~= GroupChatDestination() then return end
+                    if not InCombatLockdown() and addon.IsQuestInLog(id) and C_ChatInfo and C_ChatInfo.SendChatMessage then
+                        C_ChatInfo.SendChatMessage(link, channel)
+                    end
+                end,
+            }
+        end
+        local channel, label = GroupChatDestination()
+        if channel then Add(channel, label, "in your group's chat") end
+        Add("SAY", "Say", "to nearby players in /say")
+        return choices
     end
-    local channel, label = GroupChatDestination()
-    if channel then Add(channel, label, "Post the " .. content .. " immediately in your group's chat.") end
-    Add("SAY", "Say", "Post the " .. content .. " immediately to nearby players in /say.")
+    options[#options + 1] = {
+        text = isHyperlink and "Link in Chat" or "Post Name and ID in Chat",
+        description = "Choose where to post the " .. content .. ".",
+        navigation = true,
+        destinations = Destinations,
+    }
 end
 
 local function ResumeAfterQuestAction(state)
@@ -2560,11 +2579,15 @@ local function ResumeAfterQuestAction(state)
 end
 
 local function ActivateQuestAction(index)
-    if InCombatLockdown() or not (questActions and questActions:IsShown()) then return end
+    if menuKey or InCombatLockdown() or not (questActions and questActions:IsShown()) then return end
     local action = questActions.options[index]
     local id = questActions.questId
     if not (action and (action.allowOutsideLog or addon.IsQuestInLog(id))) then
         CloseQuestActions()
+        return
+    elseif action.destinations then
+        questActions.parentOptions, questActions.parentIndex = questActions.options, index
+        SetQuestActionRows(action.destinations(), 1)
         return
     elseif action.leaveTracker then
         local state = not closeMapDetails and CaptureTrackerNavigation()
@@ -2598,6 +2621,12 @@ local function SelectQuestAction(index)
 end
 
 local function LayoutQuestActions(self)
+    -- Native tags may only become readable when the pin's rewards arrive.
+    local title = addon.GetQuestActionTitle(self.entry)
+    self.nameText:SetText(title)
+    local width = panelWidth - 34
+    local top = 14 + math.ceil(self.nameText:GetStringHeight()) + 8
+    local gap = self.options[#self.options].danger and #self.options > 1 and 9 or 0
     local preview, needsRewardData = {}
     if self.pinEntry then
         preview[1], preview[2], preview[3], needsRewardData =
@@ -2608,12 +2637,31 @@ local function LayoutQuestActions(self)
     for i, line in ipairs(self.preview) do
         local text = preview[i]
         if text and text ~= "" then
-            line:SetText(i == 3 and ("Rewards  ·  " .. text) or text)
+            line:ClearAllPoints()
+            line:SetWidth(width)
+            line:SetText(text)
             line:SetMaxLines(i == 2 and 0 or 2)
             line:SetHeight(0)
             line:Show()
+        else
+            line:Hide()
+        end
+    end
+    -- Recheck after each data load. Localized objectives and coin strings can grow.
+    local objectives, rewards = self.preview[2], self.preview[3]
+    local inline = objectives:IsShown() and rewards:IsShown() and not preview[2]:find("\n", 1, true)
+        and objectives:GetUnboundedStringWidth() + rewards:GetUnboundedStringWidth() + 16 <= width
+    if inline then
+        local right = math.ceil(rewards:GetUnboundedStringWidth()) + 1
+        objectives:SetWidth(width - right - 12)
+        rewards:SetWidth(right)
+    elseif rewards:IsShown() then
+        rewards:SetText("Rewards  ·  " .. preview[3])
+    end
+    for i, line in ipairs(self.preview) do
+        if line:IsShown() then
             local height = math.ceil(line:GetStringHeight())
-            if i ~= 2 then
+            if i ~= 2 and not (i == 3 and inline) then
                 local _, fontSize = line:GetFont()
                 height = math.min(height, 2 * (math.ceil(fontSize) + 2))
                 fixedPreviewHeight = fixedPreviewHeight + height + 6
@@ -2621,35 +2669,39 @@ local function LayoutQuestActions(self)
             heights[i] = height
         end
     end
-    local baseHeight = 100 + #self.options * 31 + self.footerHeight
+    if inline then heights[2] = math.max(heights[2], heights[3]) end
+    local baseHeight = top + 50 + #self.options * 31 + gap + self.footerHeight
     if heights[2] then
         local screenHeight = UIParent:GetHeight() * UIParent:GetEffectiveScale() / self:GetEffectiveScale()
         local available = math.floor(screenHeight - 24 - baseHeight - fixedPreviewHeight - 10)
         if heights[2] > available then
-            local objectives = self.preview[2]
             local _, fontSize = objectives:GetFont()
             local maxLines = math.floor(available / (math.ceil(fontSize) + 2))
             heights[2] = maxLines > 0 and available or nil
             if heights[2] then objectives:SetMaxLines(maxLines) end
         end
     end
-    local offset = 58
+    local offset = top
     for i, line in ipairs(self.preview) do
         local height = heights[i]
-        if height then
+        if i == 3 and inline and heights[2] then
+            line:SetPoint("LEFT", objectives, "RIGHT", 12, 0)
+            line:SetHeight(height)
+        elseif height then
             line:SetPoint("TOPLEFT", 17, -offset)
             line:SetHeight(height)
-            line:Show()
             offset = offset + height + 6
         else
             line:Hide()
         end
     end
-    if offset > 58 then offset = offset + 4 end
+    self.headerRule:SetPoint("TOPLEFT", 17, -offset)
+    offset = offset + 8
     for i = 1, #self.options do
+        if self.options[i].danger then offset = offset + gap end
         self.rows[i]:SetPoint("TOPLEFT", 17, -offset - (i - 1) * 31)
     end
-    self:SetSize(panelWidth, baseHeight + offset - 58)
+    self:SetSize(panelWidth, offset + 42 + #self.options * 31 + self.footerHeight)
     return needsRewardData
 end
 
@@ -2679,69 +2731,17 @@ local function LoadQuestActionObjectives(self, entry)
     self.objectiveLoad = ticker
 end
 
-local function ShowQuestActions(entry, options, fromMap, closePanel)
-    if #options == 0 then return end
-    FinishDrag()
-    if not questActions then
-        questActions = addon.CreateFrame("Frame", "QuestActions", panel, "BackdropTemplate")
-        questActions:SetPoint("TOPLEFT", panel, "TOPLEFT")
-        questActions:SetFrameStrata("DIALOG")
-        questActions:SetClampedToScreen(true)
-        local divider = addon.StyleQuestPanel(questActions, 55, 40)
-        questActions.footer = addon.CreateJournalFooter(questActions, divider)
-        addon.CreateQuestPanelCloseButton(questActions, DismissQuestActions)
-        local heading = questActions:CreateFontString(nil, "ARTWORK", addon.JournalTitleFont)
-        heading:SetPoint("TOP", 0, -9)
-        heading:SetTextColor(unpack(colors.heading))
-        heading:SetText("Quest actions")
-        questActions.nameText = questActions:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-        questActions.nameText:SetPoint("TOP", heading, "BOTTOM", 0, -6)
-        questActions.nameText:SetWidth(panelWidth - 48)
-        questActions.nameText:SetMaxLines(1)
-        questActions.preview = {}
-        for i = 1, 3 do
-            local line = questActions:CreateFontString(nil, "ARTWORK", i == 2 and "GameFontHighlight" or "GameFontHighlightSmall")
-            line:SetWidth(panelWidth - 34)
-            line:SetJustifyH("LEFT")
-            line:SetJustifyV("TOP")
-            line:SetWordWrap(true)
-            if i ~= 2 then line:SetTextColor(unpack(colors.secondary)) end
-            questActions.preview[i] = line
-        end
-        questActions:SetScript("OnEvent", function(self, _, id, success)
-            if self.pinEntry and self.questId == id then
-                self:UnregisterEvent("QUEST_DATA_LOAD_RESULT")
-                if success then LayoutQuestActions(self) end
-            end
-        end)
-        questActions:SetScript("OnHide", function(self)
-            self:UnregisterEvent("QUEST_DATA_LOAD_RESULT")
-            ClearQuestActionObjectives(self)
-            self.pinEntry = nil
-        end)
-        questActions.description = questActions:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-        questActions.description:SetPoint("BOTTOMLEFT", divider, "TOPLEFT", 5, 6)
-        questActions.description:SetPoint("BOTTOMRIGHT", divider, "TOPRIGHT", -5, 6)
-        questActions.description:SetJustifyH("LEFT")
-        questActions.description:SetWordWrap(true)
-        questActions.description:SetMaxLines(2)
-        questActions.description:SetTextColor(unpack(colors.secondary))
-        questActions.rows = {}
-    end
-    local hasDetails = details:IsShown() or details.suspended
-    questActions.questId = entry.id
+-- Keep the same frame and any pending map data while choosing a channel.
+SetQuestActionRows = function(options, selected)
     questActions.pressed = nil
-    questActions:ClearAllPoints()
-    questActions:SetPoint("TOPLEFT", hasDetails and details or panel, "TOPLEFT")
-    questActions.fromMap = fromMap
-    questActions.closePanel = closePanel
     questActions.options = options
-    ClearQuestActionObjectives(questActions)
-    questActions.pinEntry = entry.fromPin and entry or nil
-    questActions.loadingObjectives = entry.fromPin and C_Timer and type(C_Timer.NewTicker) == "function"
-        and C_QuestLog and type(C_QuestLog.GetQuestObjectives) == "function"
-        and type(HaveQuestData or C_QuestLog.HaveQuestData) == "function"
-    questActions.nameText:SetText(entry.text)
+    questActions.page = (questActions.page or 0) + 1
+    if questActions.parentOptions then
+        questActions:RegisterEvent("GROUP_ROSTER_UPDATE")
+    else
+        questActions:UnregisterEvent("GROUP_ROSTER_UPDATE")
+    end
+    addon.RememberJournalPointer()
     questActions.footerHeight = questActions.footer:SetPrompts({
         {"DIRPADVERTICAL", "↑↓", "Select", disabled = #options < 2},
         {"PAD1", "A", "Confirm"},
@@ -2757,20 +2757,111 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
             addon.StyleJournalChoice(row)
             row.label = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
             row.label:SetPoint("LEFT", 10, 0)
-            row:SetScript("OnClick", function() ActivateQuestAction(i) end)
+            row.arrow = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+            row.arrow:SetPoint("RIGHT", -10, 0)
+            row.arrow:SetText("|TInterface\\ChatFrame\\ChatFrameExpandArrow:12:12|t")
+            -- A held mouse click must not activate a recycled row if the
+            -- controller switches between actions and chat before release.
+            row:SetScript("OnMouseDown", function(self, button)
+                if button == "LeftButton" then self.pressPage = questActions.page end
+            end)
+            row:SetScript("OnClick", function(self)
+                local page = self.pressPage
+                self.pressPage = nil
+                if not questActions.pressed and (not page or page == questActions.page) then
+                    ActivateQuestAction(i)
+                end
+            end)
             addon.HookJournalRowHover(row, function()
                 if not questActions.pressed and i ~= questActions.index then SelectQuestAction(i) end
             end)
             questActions.rows[i] = row
         end
         row.label:SetText(action.text)
+        row.label:SetTextColor(unpack(action.danger and colors.locked or colors.questTitle))
+        row.arrow:SetShown(action.navigation == true)
         row:Show()
     end
     for i = #questActions.options + 1, #questActions.rows do
         questActions.rows[i]:Hide()
     end
     local needsRewardData = LayoutQuestActions(questActions)
-    SelectQuestAction(1)
+    SelectQuestAction(selected)
+    return needsRewardData
+end
+
+local function ShowQuestActions(entry, options, fromMap, closePanel)
+    if #options == 0 then return end
+    FinishDrag()
+    if not questActions then
+        questActions = addon.CreateFrame("Frame", "QuestActions", panel, "BackdropTemplate")
+        questActions:SetPoint("TOPLEFT", panel, "TOPLEFT")
+        questActions:SetFrameStrata("DIALOG")
+        questActions:SetClampedToScreen(true)
+        local divider = addon.StyleQuestPanel(questActions, 55, 40)
+        questActions.footer = addon.CreateJournalFooter(questActions, divider)
+        addon.CreateQuestPanelCloseButton(questActions, DismissQuestActions)
+        local heading = questActions:CreateFontString(nil, "ARTWORK", addon.JournalTitleFont)
+        heading:SetPoint("TOPLEFT", 17, -14)
+        heading:SetWidth(panelWidth - 50)
+        heading:SetJustifyH("LEFT")
+        heading:SetWordWrap(true)
+        heading:SetTextColor(unpack(colors.heading))
+        questActions.nameText = heading
+        questActions.headerRule = questActions:CreateTexture(nil, "BORDER")
+        questActions.headerRule:SetSize(panelWidth - 34, 1)
+        questActions.headerRule:SetColorTexture(0.65, 0.48, 0.26, 0.42)
+        questActions.preview = {}
+        for i = 1, 3 do
+            local line = questActions:CreateFontString(nil, "ARTWORK", i == 2 and "GameFontHighlight" or "GameFontHighlightSmall")
+            line:SetWidth(panelWidth - 34)
+            line:SetJustifyH("LEFT")
+            line:SetJustifyV("TOP")
+            line:SetWordWrap(true)
+            if i ~= 2 then line:SetTextColor(unpack(colors.secondary)) end
+            questActions.preview[i] = line
+        end
+        questActions:SetScript("OnEvent", function(self, event, id, success)
+            if event == "GROUP_ROSTER_UPDATE" then
+                -- A replacement group can have the same chat channel.
+                if self.parentOptions then
+                    if InCombatLockdown() then CloseForCombat() else DismissQuestActions() end
+                end
+            elseif self.pinEntry and self.questId == id then
+                self:UnregisterEvent("QUEST_DATA_LOAD_RESULT")
+                if success then LayoutQuestActions(self) end
+            end
+        end)
+        questActions:SetScript("OnHide", function(self)
+            self:UnregisterEvent("QUEST_DATA_LOAD_RESULT")
+            self:UnregisterEvent("GROUP_ROSTER_UPDATE")
+            ClearQuestActionObjectives(self)
+            self.entry, self.pinEntry = nil, nil
+            self.parentOptions, self.parentIndex, self.pressed = nil, nil, nil
+        end)
+        questActions.description = questActions:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        questActions.description:SetPoint("BOTTOMLEFT", divider, "TOPLEFT", 5, 6)
+        questActions.description:SetPoint("BOTTOMRIGHT", divider, "TOPRIGHT", -5, 6)
+        questActions.description:SetJustifyH("LEFT")
+        questActions.description:SetWordWrap(true)
+        questActions.description:SetMaxLines(2)
+        questActions.description:SetTextColor(unpack(colors.secondary))
+        questActions.rows = {}
+    end
+    local hasDetails = details:IsShown() or details.suspended
+    questActions.questId = entry.id
+    questActions:ClearAllPoints()
+    questActions:SetPoint("TOPLEFT", hasDetails and details or panel, "TOPLEFT")
+    questActions.fromMap = fromMap
+    questActions.closePanel = closePanel
+    ClearQuestActionObjectives(questActions)
+    questActions.pinEntry = entry.fromPin and entry or nil
+    questActions.loadingObjectives = entry.fromPin and C_Timer and type(C_Timer.NewTicker) == "function"
+        and C_QuestLog and type(C_QuestLog.GetQuestObjectives) == "function"
+        and type(HaveQuestData or C_QuestLog.HaveQuestData) == "function"
+    questActions.entry = entry
+    questActions.parentOptions, questActions.parentIndex = nil, nil
+    local needsRewardData = SetQuestActionRows(options, 1)
     if details:IsShown() then details:Suspend() end
     chrome:Hide()
     questActions:Show()
@@ -2790,7 +2881,7 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
     local quest, capabilities, accepted = addon.GetQuestActionContext(id)
     if (accepted or entry.fromPin) and not fromDetails then
         options[#options + 1] = {
-            text = "Open Quest Details",
+            text = "Quest Details", navigation = true,
             description = entry.fromPin and "Read the full objectives and rewards in the journal.",
             keepPanel = true,
             allowOutsideLog = entry.fromPin,
@@ -2799,7 +2890,11 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
                     details:Activate(true)
                     return
                 end
-                if fromMap then OpenDetails(entry) else OpenTrackerQuest(entry) end
+                if fromMap then
+                    OpenDetails(entry, entry.fromPin and {pinQuest = entry, returnToPinActions = true, scroll = 0} or nil)
+                else
+                    OpenTrackerQuest(entry)
+                end
                 if closePanel then panel.closeWithDetails = true end
             end,
         }
@@ -2808,7 +2903,7 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
         local route, _, existing = details:GetQuestChain()
         if route then
             options[#options + 1] = {
-                text = existing and "Back to chain" or "Show chain",
+                text = existing and "Back to Chain" or "Quest Chain", navigation = true,
                 allowOutsideLog = true,
                 func = function() details:OpenQuestChain() end,
             }
@@ -2828,13 +2923,13 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
     local showUnloggedQuest = not quest and (entry.step or (fromDetails and details.chain))
     if map and (showTurnIn or showUnloggedQuest) then
         options[#options + 1] = {
-            text = turnIn and "Show Turn-in on Map" or "Show Quest on Map",
+            text = turnIn and "Show Turn-in" or "Show on Map", navigation = true,
             allowOutsideLog = not accepted,
             func = function() ShowTrackerQuestOnMap(entry) end,
         }
     elseif mappedQuest and capabilities and capabilities.canShowFinisher then
         options[#options + 1] = {
-            text = "Show Turn-in on Map",
+            text = "Show Turn-in", navigation = true,
             leaveTracker = true,
             func = function() ShowFallbackTurnIn(id, capabilities.quest) end,
         }
@@ -2854,7 +2949,7 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
     if target then
         local tracked = addon.GetChainTracking(target.key)
         options[#options + 1] = {
-            text = tracked and "Stop Tracking Quest Chain" or "Track Quest Chain",
+            text = tracked and "Untrack Chain" or "Track Chain",
             description = tracked and "Remove this quest chain from your Tracked Chains list."
                 or "Add this quest chain to your Tracked Chains list.",
             allowOutsideLog = true,
@@ -2867,35 +2962,26 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
     if accepted then
         local tracked = addon.IsControllerQuestTracked(id)
         options[#options + 1] = {
-            text = tracked and "Hide Quest from Tracker" or "Show Quest in Tracker",
+            text = tracked and "Hide from Tracker" or "Show in Tracker",
             description = tracked and "The quest stays in your quest log." or nil,
             func = function() ChangeVisibility(id) end,
         }
     end
+    if capabilities and capabilities.quest then AddQuestPinAction(options, id, capabilities) end
     local route = fromDetails and details.chain
     if (accepted or route) and addon.CanShareQuest and addon.CanShareQuest(id) then
         options[#options + 1] = {
-            text = "Share Quest with Party",
+            text = "Share Quest",
             description = "Offer this quest to party members who can accept it.",
             allowOutsideLog = not accepted,
             func = function() addon.ShareQuests({id}) end,
         }
     end
-    local shareable = route and not route.faction and route.area ~= "quest" and addon.GetDungeonShareQuests(route)
-    if shareable and #shareable > 0 then
-        options[#options + 1] = {
-            text = ("Share Dungeon Quests (%d)"):format(#shareable),
-            description = "Offer the shareable quests for this dungeon to your party.",
-            allowOutsideLog = true,
-            func = function() addon.ShareQuests(addon.GetDungeonShareQuests(route)) end,
-        }
-    end
-    if capabilities and capabilities.quest then AddQuestPinAction(options, id, capabilities) end
     if accepted then AddQuestLinkActions(options, id, quest) end
     if accepted or fromDetails or fromMap or entry.step then AddWowheadAction(options, id) end
     if accepted and addon.CanRequestAbandon(id) then
         options[#options + 1] = {
-            text = "Abandon Quest",
+            text = "Abandon Quest", navigation = true, danger = true,
             description = "Ask for confirmation before removing the quest from your log.",
             leaveTracker = true,
             func = function()
@@ -2908,8 +2994,8 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
     return ShowQuestActions(entry, options, fromMap, closePanel)
 end
 
-function addon.OpenMapQuestActions(entry)
-    if not InCombatLockdown() then return OpenQuestActions(entry, details.pinQuest ~= nil) end
+function addon.OpenMapQuestActions(entry, fromMap)
+    if not InCombatLockdown() then return OpenQuestActions(entry, details.pinQuest ~= nil, fromMap) end
 end
 
 local function OpenTrackerQuestActions(entry)
@@ -3190,8 +3276,10 @@ panel:SetScript("OnGamePadButtonDown", function(self, button, fromFooter)
         end
     elseif questActions and questActions:IsShown() then
         if button == "PADDUP" or button == "PADDDOWN" then
-            SelectQuestAction(questActions.index + (button == "PADDUP" and -1 or 1))
-        elseif button == "PAD1" or button == "PAD2" then
+            if not questActions.pressed then
+                SelectQuestAction(questActions.index + (button == "PADDUP" and -1 or 1))
+            end
+        elseif button == "PAD2" or (button == "PAD1" and not questActions.pressed) then
             questActions.pressed = button
         end
     elseif details:IsShown() and (details.dungeonFilterMenu or details.dungeons) then
@@ -3275,6 +3363,7 @@ function addon.ActivateJournalPrompt(button)
         NavigateBack()
         return
     end
+    if questActions and questActions:IsShown() and questActions.pressed then return end
     panel:GetScript("OnGamePadButtonDown")(panel, button, true)
     if panel:IsShown() then panel:GetScript("OnGamePadButtonUp")(panel, button) end
 end

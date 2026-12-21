@@ -133,17 +133,6 @@ function addon.CanShareQuest(id)
     return GetQuestLogPushable and WithSelectedQuest(id, CheckOrShareQuest)
 end
 
-function addon.GetDungeonShareQuests(route)
-    local ids, seen = {}, {}
-    for _, id in ipairs(route or {}) do
-        if not seen[id] and addon.CanShareQuest(id) then
-            seen[id] = true
-            ids[#ids + 1] = id
-        end
-    end
-    return ids
-end
-
 function addon.CancelQuestSharing(reason)
     if not activeBatch then return end
     activeBatch = nil
