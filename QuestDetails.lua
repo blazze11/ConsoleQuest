@@ -786,12 +786,10 @@ local symbols = {
     journal = {x = 0, y = 128}, key = {x = 64, y = 128},
     tools = {x = 128, y = 128}, restore = {x = 192, y = 128},
     focus = {x = 0, y = 192}, watch = {x = 64, y = 192},
-    conceal = {x = 128, y = 192}, skip = {x = 192, y = 192},
+    conceal = {x = 128, y = 192},
     waypoint = {x = 0, y = 256}, turnIn = {x = 64, y = 256},
     note = {x = 128, y = 256}, send = {x = 192, y = 256},
     share = {x = 0, y = 320}, abandon = {x = 64, y = 320},
-    spent = {x = 128, y = 320}, torch = {x = 192, y = 320},
-    empty = {x = 0, y = 384},
     weekly = {x = questBang.x, y = questBang.y, tint = colors.active},
 }
 
@@ -1794,7 +1792,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     if row.showBossBorder then row.showBossBorder(not not boss) end
     local hasArtwork = dungeon and addon.HasDungeonArtwork(dungeon)
     row.dungeonArtwork = hasArtwork and dungeon or nil
-    local showIcon = tile and (not prerequisite or icon ~= nil)
+    local showIcon = tile and not filterRow and (not prerequisite or icon ~= nil)
     if reward and reward.slot then
         DescribeItem(reward)
         description = reward.typeText
@@ -1810,7 +1808,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     -- Detail prose spans the same edges as the header and cards. Tiles keep their internal padding.
     local edgeInset = reading and not tile and 0 or 4
     local inset = hasArtwork and dungeonThumbnailWidth + 17 or prerequisite and (showIcon and 42 or 27)
-        or tile and 35 or edgeInset
+        or filterRow and 10 or tile and 35 or edgeInset
     inset = inset + LayoutStepColumns(row, stepColumns, quest)
     local grouped = quest and quest.grouped
     local questRow = grouped or (style == "quest" and quest and quest.status)
@@ -2038,10 +2036,10 @@ local function BossSummary(boss)
 end
 
 local dungeonFilterOptions = {
-    {"low", "Hide low-level dungeons", "torch"},
-    {"high", "Hide high-level dungeons", "key"},
-    {"completed", "Hide completed dungeons", "spent"},
-    {"empty", "Hide dungeons with no quests", "empty"},
+    {"low", "Hide low-level dungeons"},
+    {"high", "Hide high-level dungeons"},
+    {"completed", "Hide completed dungeons"},
+    {"empty", "Hide dungeons with no quests"},
 }
 
 local function GetDungeonFilters()
@@ -2790,12 +2788,12 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         local filters = GetDungeonFilters()
         for _, option in ipairs(dungeonFilterOptions) do
             local key, label = option[1], option[2]
-            Add(label, "quest", addon.GetJournalIcon(option[3]), "dungeonFilter:" .. key, nil, {
+            Add(label, "quest", nil, "dungeonFilter:" .. key, nil, {
                 dungeonFilter = key, filterState = filters and filters[key] and "On" or "Off",
             })
         end
         if self:GetDungeonFilterCount() > 0 then
-            Add("Clear all filters", "quest", addon.GetJournalIcon("restore"), "dungeonFilter:clear", nil,
+            Add("Clear all filters", "quest", nil, "dungeonFilter:clear", nil,
                 {dungeonFilter = "clear"})
         end
     elseif self.dungeons then
