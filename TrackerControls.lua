@@ -2331,8 +2331,14 @@ local function CloseQuestActions(keepPanel)
     end
 end
 
+local SetQuestActionRows
+
 local function DismissQuestActions()
-    if questActions.closePanel and panel:IsShown() then
+    if questActions.parentOptions then
+        local options, index = questActions.parentOptions, questActions.parentIndex
+        questActions.parentOptions, questActions.parentIndex = nil, nil
+        SetQuestActionRows(options, index)
+    elseif questActions.closePanel and panel:IsShown() then
         panel:Hide()
     else
         CloseQuestActions()
@@ -2439,8 +2445,8 @@ end
 
 local function GroupChatDestination()
     if IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then return "INSTANCE_CHAT", "Instance Chat" end
-    if IsInRaid() then return "RAID", "Raid" end
-    if IsInGroup() then return "PARTY", "Party" end
+    if IsInRaid() then return "RAID", "Raid Chat" end
+    if IsInGroup() then return "PARTY", "Party Chat" end
 end
 
 local function AddWowheadAction(options, id)
@@ -2523,20 +2529,33 @@ local function AddQuestLinkActions(options, id, quest)
         if ok then link, isHyperlink = addon.GetQuestChatLink(id, name, true) end
     end
     if not link then return end
-    local labelPrefix = isHyperlink and "Post Quest Link in " or "Post Quest Reference in "
     local content = isHyperlink and "quest link" or "quest name and ID"
-    local function Add(channel, label, description)
-        options[#options + 1] = {
-            text = labelPrefix .. label,
-            description = description,
-            func = function()
-                if channel == "SAY" or channel == GroupChatDestination() then C_ChatInfo.SendChatMessage(link, channel) end
-            end,
-        }
+    local function Destinations()
+        local choices = {}
+        local function Add(channel, label, audience)
+            choices[#choices + 1] = {
+                text = label,
+                description = "Post the " .. content .. " immediately " .. audience .. ".",
+                func = function()
+                    -- Never redirect to another channel if the group changed.
+                    if channel ~= "SAY" and channel ~= GroupChatDestination() then return end
+                    if not InCombatLockdown() and addon.IsQuestInLog(id) and C_ChatInfo and C_ChatInfo.SendChatMessage then
+                        C_ChatInfo.SendChatMessage(link, channel)
+                    end
+                end,
+            }
+        end
+        local channel, label = GroupChatDestination()
+        if channel then Add(channel, label, "in your group's chat") end
+        Add("SAY", "Say", "to nearby players in /say")
+        return choices
     end
-    local channel, label = GroupChatDestination()
-    if channel then Add(channel, label, "Post the " .. content .. " immediately in your group's chat.") end
-    Add("SAY", "Say", "Post the " .. content .. " immediately to nearby players in /say.")
+    options[#options + 1] = {
+        text = isHyperlink and "Link in Chat" or "Post Name and ID in Chat",
+        description = "Choose where to post the " .. content .. ".",
+        navigation = true,
+        destinations = Destinations,
+    }
 end
 
 local function ResumeAfterQuestAction(state)
@@ -2560,11 +2579,15 @@ local function ResumeAfterQuestAction(state)
 end
 
 local function ActivateQuestAction(index)
-    if InCombatLockdown() or not (questActions and questActions:IsShown()) then return end
+    if menuKey or InCombatLockdown() or not (questActions and questActions:IsShown()) then return end
     local action = questActions.options[index]
     local id = questActions.questId
     if not (action and (action.allowOutsideLog or addon.IsQuestInLog(id))) then
         CloseQuestActions()
+        return
+    elseif action.destinations then
+        questActions.parentOptions, questActions.parentIndex = questActions.options, index
+        SetQuestActionRows(action.destinations(), 1)
         return
     elseif action.leaveTracker then
         local state = not closeMapDetails and CaptureTrackerNavigation()
@@ -2708,6 +2731,65 @@ local function LoadQuestActionObjectives(self, entry)
     self.objectiveLoad = ticker
 end
 
+-- Keep the same frame and any pending map data while choosing a channel.
+SetQuestActionRows = function(options, selected)
+    questActions.pressed = nil
+    questActions.options = options
+    questActions.page = (questActions.page or 0) + 1
+    if questActions.parentOptions then
+        questActions:RegisterEvent("GROUP_ROSTER_UPDATE")
+    else
+        questActions:UnregisterEvent("GROUP_ROSTER_UPDATE")
+    end
+    addon.RememberJournalPointer()
+    questActions.footerHeight = questActions.footer:SetPrompts({
+        {"DIRPADVERTICAL", "↑↓", "Select", disabled = #options < 2},
+        {"PAD1", "A", "Confirm"},
+        {"PAD2", "B", "Back"},
+    }, "menu")
+    for i, action in ipairs(questActions.options) do
+        local row = questActions.rows[i]
+        if not row then
+            row = addon.CreateFrame("Button", "QuestActionRow", questActions)
+            row:SetSize(panelWidth - 34, 27)
+            row:RegisterForClicks("LeftButtonUp")
+            addon.EnableJournalBack(row)
+            addon.StyleJournalChoice(row)
+            row.label = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+            row.label:SetPoint("LEFT", 10, 0)
+            row.arrow = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+            row.arrow:SetPoint("RIGHT", -10, 0)
+            row.arrow:SetText("|TInterface\\ChatFrame\\ChatFrameExpandArrow:12:12|t")
+            -- A held mouse click must not activate a recycled row if the
+            -- controller switches between actions and chat before release.
+            row:SetScript("OnMouseDown", function(self, button)
+                if button == "LeftButton" then self.pressPage = questActions.page end
+            end)
+            row:SetScript("OnClick", function(self)
+                local page = self.pressPage
+                self.pressPage = nil
+                if not questActions.pressed and (not page or page == questActions.page) then
+                    ActivateQuestAction(i)
+                end
+            end)
+            addon.HookJournalRowHover(row, function()
+                if not questActions.pressed and i ~= questActions.index then SelectQuestAction(i) end
+            end)
+            questActions.rows[i] = row
+        end
+        row.label:SetText(action.text)
+        row.label:SetTextColor(unpack(action.danger and colors.locked or colors.questTitle))
+        row.arrow:SetShown(action.navigation == true)
+        row:Show()
+    end
+    for i = #questActions.options + 1, #questActions.rows do
+        questActions.rows[i]:Hide()
+    end
+    local needsRewardData = LayoutQuestActions(questActions)
+    SelectQuestAction(selected)
+    return needsRewardData
+end
+
 local function ShowQuestActions(entry, options, fromMap, closePanel)
     if #options == 0 then return end
     FinishDrag()
@@ -2739,16 +2821,23 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
             if i ~= 2 then line:SetTextColor(unpack(colors.secondary)) end
             questActions.preview[i] = line
         end
-        questActions:SetScript("OnEvent", function(self, _, id, success)
-            if self.pinEntry and self.questId == id then
+        questActions:SetScript("OnEvent", function(self, event, id, success)
+            if event == "GROUP_ROSTER_UPDATE" then
+                -- A replacement group can have the same chat channel.
+                if self.parentOptions then
+                    if InCombatLockdown() then CloseForCombat() else DismissQuestActions() end
+                end
+            elseif self.pinEntry and self.questId == id then
                 self:UnregisterEvent("QUEST_DATA_LOAD_RESULT")
                 if success then LayoutQuestActions(self) end
             end
         end)
         questActions:SetScript("OnHide", function(self)
             self:UnregisterEvent("QUEST_DATA_LOAD_RESULT")
+            self:UnregisterEvent("GROUP_ROSTER_UPDATE")
             ClearQuestActionObjectives(self)
             self.entry, self.pinEntry = nil, nil
+            self.parentOptions, self.parentIndex, self.pressed = nil, nil, nil
         end)
         questActions.description = questActions:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
         questActions.description:SetPoint("BOTTOMLEFT", divider, "TOPLEFT", 5, 6)
@@ -2761,52 +2850,18 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
     end
     local hasDetails = details:IsShown() or details.suspended
     questActions.questId = entry.id
-    questActions.pressed = nil
     questActions:ClearAllPoints()
     questActions:SetPoint("TOPLEFT", hasDetails and details or panel, "TOPLEFT")
     questActions.fromMap = fromMap
     questActions.closePanel = closePanel
-    questActions.options = options
     ClearQuestActionObjectives(questActions)
     questActions.pinEntry = entry.fromPin and entry or nil
     questActions.loadingObjectives = entry.fromPin and C_Timer and type(C_Timer.NewTicker) == "function"
         and C_QuestLog and type(C_QuestLog.GetQuestObjectives) == "function"
         and type(HaveQuestData or C_QuestLog.HaveQuestData) == "function"
     questActions.entry = entry
-    questActions.footerHeight = questActions.footer:SetPrompts({
-        {"DIRPADVERTICAL", "↑↓", "Select", disabled = #options < 2},
-        {"PAD1", "A", "Confirm"},
-        {"PAD2", "B", "Back"},
-    }, "menu")
-    for i, action in ipairs(questActions.options) do
-        local row = questActions.rows[i]
-        if not row then
-            row = addon.CreateFrame("Button", "QuestActionRow", questActions)
-            row:SetSize(panelWidth - 34, 27)
-            row:RegisterForClicks("LeftButtonUp")
-            addon.EnableJournalBack(row)
-            addon.StyleJournalChoice(row)
-            row.label = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-            row.label:SetPoint("LEFT", 10, 0)
-            row.arrow = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-            row.arrow:SetPoint("RIGHT", -10, 0)
-            row.arrow:SetText("|TInterface\\ChatFrame\\ChatFrameExpandArrow:12:12|t")
-            row:SetScript("OnClick", function() ActivateQuestAction(i) end)
-            addon.HookJournalRowHover(row, function()
-                if not questActions.pressed and i ~= questActions.index then SelectQuestAction(i) end
-            end)
-            questActions.rows[i] = row
-        end
-        row.label:SetText(action.text)
-        row.label:SetTextColor(unpack(action.danger and colors.locked or colors.questTitle))
-        row.arrow:SetShown(action.navigation == true)
-        row:Show()
-    end
-    for i = #questActions.options + 1, #questActions.rows do
-        questActions.rows[i]:Hide()
-    end
-    local needsRewardData = LayoutQuestActions(questActions)
-    SelectQuestAction(1)
+    questActions.parentOptions, questActions.parentIndex = nil, nil
+    local needsRewardData = SetQuestActionRows(options, 1)
     if details:IsShown() then details:Suspend() end
     chrome:Hide()
     questActions:Show()
@@ -3217,8 +3272,10 @@ panel:SetScript("OnGamePadButtonDown", function(self, button, fromFooter)
         end
     elseif questActions and questActions:IsShown() then
         if button == "PADDUP" or button == "PADDDOWN" then
-            SelectQuestAction(questActions.index + (button == "PADDUP" and -1 or 1))
-        elseif button == "PAD1" or button == "PAD2" then
+            if not questActions.pressed then
+                SelectQuestAction(questActions.index + (button == "PADDUP" and -1 or 1))
+            end
+        elseif button == "PAD2" or (button == "PAD1" and not questActions.pressed) then
             questActions.pressed = button
         end
     elseif details:IsShown() and (details.dungeonFilterMenu or details.dungeons) then
@@ -3302,6 +3359,7 @@ function addon.ActivateJournalPrompt(button)
         NavigateBack()
         return
     end
+    if questActions and questActions:IsShown() and questActions.pressed then return end
     panel:GetScript("OnGamePadButtonDown")(panel, button, true)
     if panel:IsShown() then panel:GetScript("OnGamePadButtonUp")(panel, button) end
 end
