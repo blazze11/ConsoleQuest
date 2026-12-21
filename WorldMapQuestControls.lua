@@ -2336,6 +2336,41 @@ local cursorState = {db = cursorAPI and cursorAPI.GetData and cursorAPI:GetData(
 local cursorLayers = cursorState.db and cursorState.db.Layers
 local mapCursorBindings
 
+-- Compare the visible icon rectangles in screen pixels. OpenMap can scale each
+-- layer separately, and a grouped quest tooltip may include much farther pins.
+function cursorState.FindEntrance(pin)
+    local stitch = OpenMap and OpenMap.MapStitch
+    local scroll = map.ScrollContainer
+    if not (pin and scroll and OpenMapAPI and stitch and stitch.GetPinSet and addon.IsQuestieReady()) then return end
+    local set = stitch.GetPinSet("dungeons")
+    if not (set and type(set.pins) == "table" and set.frame and set.frame:IsVisible()) then return end
+    local x, y, w, h = ScreenRect(pin)
+    local sx, sy, sw, sh = ScreenRect(scroll)
+    if not (x and sx) then return end
+    local left, right = math.max(x, sx), math.min(x + w, sx + sw)
+    local bottom, top = math.max(y - h, sy - sh), math.min(y, sy)
+    if left >= right or bottom >= top then return end
+    local nearest, best
+    for _, entrance in ipairs(set.pins) do
+        if entrance:IsVisible() and entrance:IsMouseEnabled() and entrance:GetEffectiveAlpha() > 0 then
+            local ex, ey, ew, eh = ScreenRect(entrance)
+            if ex and ex < right and ex + ew > left and ey > bottom and ey - eh < top then
+                local distance = (ex + ew / 2 - x - w / 2)^2 + (ey - eh / 2 - y + h / 2)^2
+                if (not best or distance < best) and GetPinDungeons(entrance) then
+                    nearest, best = entrance, distance
+                end
+            end
+        end
+    end
+    return nearest
+end
+
+function cursorState.ClearEntrance()
+    local node = cursorState.overlapNode
+    if node and node.OnSpecialClick == cursorState.OpenEntrance then node.OnSpecialClick = nil end
+    cursorState.overlapNode, cursorState.entrance = nil, nil
+end
+
 local function BindMapCursorClick(key, button)
     local trigger = button == "MapTrigger"
     if cursorLayers then
@@ -2351,6 +2386,7 @@ local function BindMapCursorClick(key, button)
 end
 
 SetMapCursorBindings = function(mode)
+    if mode ~= "pin" and cursorState.overlapNode then cursorState.ClearEntrance() end
     if not mapCursorBindings or mode == cursorState.mode or InCombatLockdown() then return end
     if cursorState.mode then
         if cursorLayers then
@@ -2417,8 +2453,8 @@ local function GetMapCursorTarget(node)
     if pointer then return pointer end
     if not islandNotice:IsShown() then
         if node.Click and IsQuestRow(node, GetQuestList()) then return "row", node.questID end
-        local id, name = GetPinQuest(node)
-        if id then return "pin", id, name end
+        local id, name, _, pin = GetPinQuest(node)
+        if id then return "pin", id, name, pin end
     end
     if IsWithin(node, map) then return "map" end
 end
@@ -2459,6 +2495,41 @@ local function OpenPinDungeonQuests(node)
             ConsolePort:SetCursorNodeIfActive(node, true)
         end
     end)
+end
+
+function cursorState.OpenEntrance(node)
+    if node ~= cursorState.overlapNode then return end
+    local entrance, questID = cursorState.entrance, GetPinQuest(node)
+    local instances = entrance.instances
+    OpenControllerMapPanel(map, function()
+        -- Both pins can be recycled or move during the deferred panel open.
+        local mode, id, _, pin = GetMapCursorTarget(node)
+        return mode == "pin" and id == questID and node == cursorState.overlapNode
+            and entrance.instances == instances and cursorState.FindEntrance(pin) == entrance
+    end, function(onClose)
+        return addon.OpenWorldMapDungeonQuests(GetPinDungeons(entrance), onClose)
+    end, function(leavingForAction)
+        if not leavingForAction and CanUseCursor() and not GetOpenMenu() and GetPinQuest(node) == questID then
+            ConsolePort:SetCursorNodeIfActive(node, true)
+        end
+    end)
+end
+
+function cursorState.UpdateEntrance(node, pin)
+    local entrance
+    if pin and (not node.OnSpecialClick or node.OnSpecialClick == cursorState.OpenEntrance)
+        and not node:GetAttribute("nodespecialclick") then
+        entrance = cursorState.FindEntrance(pin)
+    end
+    if cursorState.overlapNode and (not entrance or node ~= cursorState.overlapNode) then
+        cursorState.ClearEntrance()
+    end
+    if not entrance then return end
+    if cursorState.overlapNode == node and cursorState.entrance == entrance
+        and node.OnSpecialClick == cursorState.OpenEntrance then return true end
+    cursorState.overlapNode, cursorState.entrance = node, entrance
+    node.OnSpecialClick = cursorState.OpenEntrance
+    return true
 end
 
 local function LayoutIslandNotice()
@@ -2543,7 +2614,7 @@ local function UpdateHint()
 
     local prompts = {}
     local node = CanUseCursor() and not GetOpenMenu() and ConsolePort:GetCursorNode()
-    local mode, id = GetMapCursorTarget(node)
+    local mode, id, _, pin = GetMapCursorTarget(node)
     SetMapCursorBindings(mode)
     if mode == "row" then
         local focused = GetQuestFocusState(id)
@@ -2557,6 +2628,9 @@ local function UpdateHint()
         end
         local focused = GetQuestFocusState(id)
         if focused ~= nil then prompts[#prompts + 1] = {questFocusKey, "X", QuestFocusLabel(focused)} end
+        if cursorState.UpdateEntrance(node, pin) then
+            AddCursorPrompt(prompts, "UICursorSpecial", "PAD4", "Y", journalTitles.dungeons)
+        end
         prompts[#prompts + 1] = {mapBackKey, "B", "Back"}
     elseif node then
         if node == panButton and CanOpenPanSettings() then
@@ -2703,6 +2777,7 @@ mapCursorBindings:Hide()
 mapCursorBindings:RegisterForClicks("AnyUp")
 if cursorLayers then mapCursorBindings:SetFrameRef("layers", cursorLayers) end
 function mapCursorBindings:ForgetBindings()
+    cursorState.ClearEntrance()
     cursorState.mode = nil
 end
 mapCursorBindings:SetAttribute("_onstate-combat", [[
@@ -2785,8 +2860,10 @@ if cursor then
 end
 if cursor and cursor.SetClickButtonsForNode then
     hooksecurefunc(cursor, "SetClickButtonsForNode", function(_, node)
-        SetMapCursorBindings(GetMapCursorTarget(node))
+        local mode, _, _, pin = GetMapCursorTarget(node)
+        SetMapCursorBindings(mode)
         if not CanUseCursor() then return end
+        if mode == "pin" then return cursorState.UpdateEntrance(node, pin) end
         if GetPinDungeons(node) then
             if not (node.OnSpecialClick or node:GetAttribute("nodespecialclick")) then
                 node.OnSpecialClick = OpenPinDungeonQuests

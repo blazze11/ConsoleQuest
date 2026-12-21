@@ -57,6 +57,8 @@ Hold **LB** for one second to fill the gold ring around the **LB** icon. Release
 
 In pan mode, center the reticle on a quest pin. Press **LT (Tooltip)** for a quick look or **RT (Expanded tooltip)** for details such as quest descriptions and rewards. Press the same trigger again to hide the tooltip.
 
+In ConsolePort cursor mode, select an OpenMap dungeon entrance and press **Y (Dungeon Overview)**. If a quest pin overlaps the entrance, **Y** still opens the dungeon while **A (Details)** and **RB (Actions)** open the quest.
+
 ![World map with a quest under the reticle and pan controls along the bottom](docs/screenshots/map_controls.png)
 
 ## Dungeons and attunements
