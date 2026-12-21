@@ -731,14 +731,12 @@ function addon.GetMapQuestPreview(id, waypoint, loadedObjectives)
     local weekly = weeklyQuests[id]
     local zoneName = (type(map) == "table" and map.name) or ZoneName(id, quest) or (weekly and "Booty Bay")
     local override = addon.foreverDungeonQuestOverrides[id]
-    local level = (override and override.questLevel) or addon.GetEffectiveQuestLevel(id)
     local minimum = addon.GetQuestMinimumLevel(id)
     local questType = ReadAPIResult(addon.GetMapQuestTag, id)
     local facts = {}
     if zoneName and zoneName ~= "" then facts[#facts + 1] = zoneName end
     if weekly then facts[#facts + 1] = "Weekly"
     elseif addon.IsRepeatableQuest(id) then facts[#facts + 1] = "Repeatable" end
-    if type(level) == "number" and level > 0 then facts[#facts + 1] = "Quest level " .. level end
     if not (issecretvalue and issecretvalue(questType)) and type(questType) == "string" and questType ~= "" then
         facts[#facts + 1] = questType
     end
