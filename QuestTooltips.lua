@@ -53,9 +53,10 @@ local function GetTooltipQuestTitle(id, profile, state)
     return addon.GetDatabaseQuestTitle(id, profile.enableTooltipsQuestLevel, profile.tooltipQuestIDs, state)
 end
 
--- Some NPCs offer a quest through a dropped item instead of questStarts.
--- Only consult the name index for unmatched offer icons, never for ordinary units.
-local function ItemOfferIDs(title, profile)
+-- Look up a printed quest title, including localized ID brackets. Check the
+-- complete formatted string against each candidate before changing any line.
+local function PrintedQuestIDs(title, profile)
+    if PrintedState(title) ~= 0 then title = title:gsub(" |cFF%x%x%x%x%x%x[^|]+|r|r$", "") end
     local text = title:gsub(colorCode, ""):gsub("|r", "")
     if profile.tooltipQuestIDs then
         local id = text:match(" %D*(%d+)%D*$")
@@ -127,7 +128,7 @@ local function NPCQuestMatcher(npc, data, profile, settings)
             elseif (icon == "tooltip_available.png" or icon == "available_mobdrop.png") and settings.npcOffers ~= false then
                 for _, id in ipairs(addon.QuestData.Npc(npc, "questStarts") or {}) do Consider(id) end
                 if match == nil then
-                    for _, id in ipairs(ItemOfferIDs(title, profile) or {}) do
+                    for _, id in ipairs(PrintedQuestIDs(title, profile) or {}) do
                         if DropsQuestItem(npc, id) then Consider(id) end
                     end
                 end
@@ -137,9 +138,84 @@ local function NPCQuestMatcher(npc, data, profile, settings)
     end
 end
 
+-- A failed read must reject the entire title match. Skipping a malformed
+-- candidate could make a second quest with the same name look unique.
+local function SourceList(value)
+    if not IsSecret(value) and value == nil then return {} end
+    assert(IsPublicTable(value))
+    return value
+end
+
+local function SourceID(value, objective)
+    if objective then
+        assert(IsPublicTable(value))
+        value = value[1]
+    end
+    assert(not IsSecret(value) and type(value) == "number" and value > 0 and value % 1 == 0)
+    return value
+end
+
+-- The provider has already filtered objects by zone and proximity. Never
+-- select another spawn or add quests based on a shared object name.
+local function ObjectSource(name, id, role)
+    local function Matches(object)
+        local caption = addon.QuestData.Object(object, "name")
+        assert(not IsSecret(caption) and type(caption) == "string")
+        return caption == name
+    end
+    local function Drops(item)
+        for _, object in ipairs(SourceList(addon.QuestData.Item(item, "objectDrops"))) do
+            if Matches(SourceID(object)) then return true end
+        end
+    end
+    local groups = SourceList(addon.QuestData.Quest(id, role))
+    local objective = role == "objectives"
+    for _, entry in ipairs(SourceList(groups[2])) do
+        if Matches(SourceID(entry, objective)) then return true end
+    end
+    for _, entry in ipairs(SourceList(groups[3])) do
+        if Drops(SourceID(entry, objective)) then return true end
+    end
+end
+
+local function SourceQuestMatcher(data, profile, settings, source, matches)
+    local native = NativeQuestIDs(data)
+    local function Match(icon, title)
+        if not title:match("^" .. colorCode) then return end
+        local role
+        if not icon then
+            if settings.npcObjectives == false then return end
+            role = "objectives"
+        elseif profile.showQuestsInNpcTooltip then
+            if icon == "tooltip_complete.png" and settings.npcTurnIns ~= false then role = "finishedBy"
+            elseif icon == "tooltip_available.png" and settings.npcOffers ~= false then role = "startedBy" end
+        end
+        if not role then return end
+        local state, match = PrintedState(title)
+        local function Consider(id)
+            if GetTooltipQuestTitle(id, profile, state) ~= title then return end
+            if match == nil then match = id elseif match ~= id then match = false end
+        end
+        if not icon and native then
+            -- WoW may identify objectives that have no static source record.
+            for id in pairs(native) do Consider(id) end
+        else
+            for _, candidate in ipairs(SourceList(PrintedQuestIDs(title, profile))) do
+                local id = SourceID(candidate)
+                if matches(source, id, role) then Consider(id) end
+            end
+        end
+        if match and (role == "startedBy" or addon.IsQuestInLog(match)) then return match end
+    end
+    return function(icon, title)
+        local ok, id = pcall(Match, icon, title)
+        if ok then return id end
+    end
+end
+
 -- Match Questie's original markers before styling the lines we annotate.
 -- Leave special markers such as quest-starting item drops intact.
-local npcIcons = {
+local questIcons = {
     ["tooltip_available.png"] = "available",
     ["tooltip_complete.png"] = "ready",
 }
@@ -155,38 +231,41 @@ end
 
 -- Match the 16px state icon and the space before the level above it.
 local objectiveInset = TooltipIndent(16) .. " "
-local function NPCDropLine(text)
+local function ObjectiveLine(text)
     -- Keep the displayed precision, player names and progress colors. Leave
     -- unknown formats (including extra debug textures) to the original owner.
     local body, rate = text:match("^   (.-) +|c[fF][fF]999999%[(%d+[.,]?%d*%%)%]|r$")
+    if not body and not text:find("|T", 1, true) then
+        body = text:match("^   (" .. colorCode .. ".*%d+/%d+.*)$")
+    end
     if not body or body == "" then return end
     local tint = body:sub(1, 10):lower()
     if tint == "|cffededed" or tint == "|cffeeeeee" or tint == "|cffefefef" then
         body = colorCodes.questTitle .. body:sub(11)
     end
-    return objectiveInset .. WithReward(body .. "|r", rate)
+    return objectiveInset .. (rate and WithReward(body .. "|r", rate) or body)
 end
 
-local function FindQuestTitleRows(tooltip, byTitle, matchNPC)
+local function FindQuestTitleRows(tooltip, byTitle, matchQuest)
     local rows, ids, seen = {}, {}, {}
-    if not (tooltip.GetLeftLine and (matchNPC or next(byTitle))) then return rows, ids end
+    if not (tooltip.GetLeftLine and (matchQuest or next(byTitle))) then return rows, ids end
     local inObjectives
-    for i = matchNPC and 2 or 1, tooltip:NumLines() do
+    for i = matchQuest and 2 or 1, tooltip:NumLines() do
         local row = tooltip:GetLeftLine(i)
         local text = row and row:GetText()
         if IsSecret(text) or type(text) ~= "string" then
             inObjectives = false
         elseif inObjectives and text:sub(1, 3) == "   " then
-            local styled = NPCDropLine(text)
+            local styled = ObjectiveLine(text)
             if styled then row:SetText(styled) end
         else
             local prefix, title, id, marker
-            if matchNPC then
+            if matchQuest then
                 -- Questie uses different icons on offers, turn-ins and item drops.
                 local icon
                 prefix, icon, title = text:match("^(|TInterface\\Addons\\Questie\\Icons\\([^:]+):[^|]*|t)(.*)$")
-                id = matchNPC(icon, title or text)
-                marker = id and npcIcons[icon]
+                id = matchQuest(icon, title or text)
+                marker = id and questIcons[icon]
                 inObjectives = id and not icon
                 if inObjectives then
                     -- Objective titles have no leading texture. Keep the
@@ -211,7 +290,7 @@ local function FindQuestTitleRows(tooltip, byTitle, matchNPC)
                 end
             end
             if id then
-                rows[#rows + 1] = {font = row, prefix = prefix or "", title = title or text, id = id, map = not matchNPC}
+                rows[#rows + 1] = {font = row, prefix = prefix or "", title = title or text, id = id, map = not matchQuest}
                 if not seen[id] then
                     ids[#ids + 1], seen[id] = id, true
                 end
@@ -909,6 +988,7 @@ local samples = {
     [784] = {"|cffff8040[7]", "Vanquish the Betrayers", "QC 1/2"},
     [825] = {"|cffff4040[8]", "From The Wreckage....", "QC 2/2"},
     [443] = {"|cffffff00[17]", "Rot Hide Ichor", "QC 4/8"},
+    [4402] = {"|cffffff00[3]", "Galgar's Cactus Apple Surprise"},
     [805] = {"|cffffff00[5]", "Report to Sen'jin Village"},
     [792] = {"|cffffff00[4]", "Vile Familiars"},
 }
@@ -938,21 +1018,29 @@ function addon.PreviewNPCTooltip(tooltip, key, settings)
         local xp = settings.npcQuestXP ~= false and (done and "700 XP" or "625 XP")
         return addon.JournalIconMarkup(marker, 16) .. " " .. AnnotatedTitle(title, xp)
     end
-    PreviewHeading(tooltip, combat and "In combat" or instance and "In an instance" or "World NPC")
+    PreviewHeading(tooltip, combat and "In combat" or instance and "In an instance" or
+        key == "npcObjectives" and "NPC and object" or "World NPC")
     local noGiverDetails = settings.npcOffers == false and settings.npcTurnIns == false
     local useObjective = key == "npcObjectives" or (key ~= "npcOffers" and key ~= "npcTurnIns"
         and (noGiverDetails or ((combat or instance) and settings.npcObjectives ~= false)))
     if useObjective then
-        tooltip:AddLine("Rot Hide Plague Weaver", 1, 0.35, 0.3)
-        local title = PreviewOriginalTitle(443)
-        local progress = "   |cFFEEEEEE7/8 Rot Hide Ichor  |cFF999999[30%]|r"
-        if enabled and settings.npcObjectives ~= false then
-            title = PreviewCompactTitle(443, settings.npcQuestTags)
-            title = addon.JournalIconMarkup("active", 16) .. " " .. AnnotatedTitle(title, settings.npcQuestXP ~= false and "1,250 XP")
-            progress = NPCDropLine(progress)
+        local function Objective(id, reward, progress)
+            local title = PreviewOriginalTitle(id)
+            if enabled and settings.npcObjectives ~= false then
+                title = PreviewCompactTitle(id, settings.npcQuestTags)
+                title = addon.JournalIconMarkup("active", 16) .. " " .. AnnotatedTitle(title, settings.npcQuestXP ~= false and reward)
+                progress = ObjectiveLine(progress)
+            end
+            tooltip:AddLine(title)
+            tooltip:AddLine(progress)
         end
-        tooltip:AddLine(title)
-        tooltip:AddLine(progress)
+        tooltip:AddLine("Rot Hide Plague Weaver", 1, 0.35, 0.3)
+        Objective(443, "1,250 XP", "   |cFFEEEEEE7/8 Rot Hide Ichor  |cFF999999[30%]|r")
+        if key == "npcObjectives" then
+            tooltip:AddLine(" ")
+            tooltip:AddLine("Cactus Apple", 1, 1, 1)
+            Objective(4402, "380 XP", "   |cFFEEEEEE4/10 Cactus Apple")
+        end
     else
         tooltip:AddLine("Gar'Thok", 0.2, 1, 0.2)
         tooltip:AddLine(QuestLine("available", settings.npcOffers))
@@ -1068,7 +1156,7 @@ local function RegisterWorldTooltipRefresh()
     addon.RefreshNPCTooltip = QueueRefresh
 end
 
-local function RegisterNPCQuestTooltips()
+local function RegisterWorldQuestTooltips()
     local unitType = Enum and Enum.TooltipDataType and Enum.TooltipDataType.Unit
     if not (unitType and TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall
         and GameTooltip and GameTooltip.GetPrimaryTooltipData and GameTooltip.GetLeftLine
@@ -1076,7 +1164,7 @@ local function RegisterNPCQuestTooltips()
     RegisterWorldTooltipRefresh()
     local added
     GameTooltip:HookScript("OnTooltipCleared", function() added = nil end)
-    TooltipDataProcessor.AddTooltipPostCall(unitType, function(tooltip, data)
+    local function StyleWorldQuestLines(tooltip, data, object)
         if tooltip ~= GameTooltip or added or tooltip:IsForbidden() or tooltip.ShownAsMapIcon
             or not addon.QuestData.IsReady() or not IsPublicTable(data) then return end
         local settings = QuestieControllerDetailsSettings or {}
@@ -1086,13 +1174,32 @@ local function RegisterNPCQuestTooltips()
         if not (profile and profile.enableTooltips) or GetNumGroupMembers() > 6 then return end
         local primary = tooltip:GetPrimaryTooltipData()
         if not IsPublicTable(primary) or data ~= primary then return end
-        local npc = GetNPCId(tooltip, data)
-        if not npc and not IsSecret(data.guid) and data.guid then return end
-        local rows, ids = FindQuestTitleRows(tooltip, nil, NPCQuestMatcher(npc, data, profile, settings))
+        local match
+        if object then
+            local first = IsPublicTable(data.lines) and data.lines[1]
+            if not IsPublicTable(first) then return end
+            local name = PublicText(first.leftText)
+            if not name then return end
+            match = SourceQuestMatcher(data, profile, settings, name, ObjectSource)
+        else
+            local npc = GetNPCId(tooltip, data)
+            if not npc and not IsSecret(data.guid) and data.guid then return end
+            match = NPCQuestMatcher(npc, data, profile, settings)
+        end
+        local rows, ids = FindQuestTitleRows(tooltip, nil, match)
         if #ids == 0 then return end
         -- The native tooltip resizes after this pass.
         added = UpdateQuestTitles(rows, tags and addon.GetQuestTooltipDetails(ids) or {}, xp)
+    end
+    TooltipDataProcessor.AddTooltipPostCall(unitType, function(tooltip, data)
+        StyleWorldQuestLines(tooltip, data, false)
     end)
+    local objectType = Enum.TooltipDataType.Object
+    if objectType then
+        TooltipDataProcessor.AddTooltipPostCall(objectType, function(tooltip, data)
+            StyleWorldQuestLines(tooltip, data, true)
+        end)
+    end
 end
 
 local function RegisterImmersionQuestTitles()
@@ -1114,5 +1221,5 @@ local function RegisterImmersionQuestTitles()
 end
 
 local questieAPI = Questie.API
-if questieAPI and questieAPI.RegisterOnReady then questieAPI.RegisterOnReady(RegisterNPCQuestTooltips) end
+if questieAPI and questieAPI.RegisterOnReady then questieAPI.RegisterOnReady(RegisterWorldQuestTooltips) end
 RegisterImmersionQuestTitles()
