@@ -161,7 +161,7 @@ local function NPCDropLine(text)
     local body, rate = text:match("^   (.-) +|c[fF][fF]999999%[(%d+[.,]?%d*%%)%]|r$")
     if not body or body == "" then return end
     local tint = body:sub(1, 10):lower()
-    if tint == "|cffeeeeee" or tint == "|cffefefef" then
+    if tint == "|cffededed" or tint == "|cffeeeeee" or tint == "|cffefefef" then
         body = colorCodes.questTitle .. body:sub(11)
     end
     return objectiveInset .. WithReward(body .. "|r", rate)
