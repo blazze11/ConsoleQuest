@@ -689,7 +689,7 @@ do
                     if row.value then
                         row.value:SetText(value or "")
                         if choice.value then
-                            local labelSpace = row:GetWidth() - row.labelInset - 14
+                            local labelSpace = row:GetWidth() - row.labelInset - row.rightInset
                             local valueWidth = value and value ~= "" and math.floor(math.min(
                                 math.ceil(row.value:GetUnboundedStringWidth()),
                                 (panelWidth - 62) * 0.50,
@@ -701,7 +701,7 @@ do
                                 row.value:SetWidth(valueWidth)
                                 row.label:SetPoint("RIGHT", row.value, "LEFT", -8, 0)
                             else
-                                row.label:SetPoint("RIGHT", -14, 0)
+                                row.label:SetPoint("RIGHT", -row.rightInset, 0)
                             end
                         end
                     end
@@ -738,9 +738,17 @@ do
             if singleLineLabels then label:SetWordWrap(false) end
             label:SetText(choice[1])
             row.label = label
+            row.rightInset = 14
+            if choice.opensPage then
+                -- Keep the arrow in its own column even when a dungeon name is truncated.
+                row.arrow = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+                row.arrow:SetPoint("RIGHT", -row.rightInset, 0)
+                row.arrow:SetText("|TInterface\\ChatFrame\\ChatFrameExpandArrow:12:12|t")
+                row.rightInset = row.rightInset + 12 + 8
+            end
             if choice[3] or choice.value then
                 row.value = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-                row.value:SetPoint("RIGHT", -14, 0)
+                row.value:SetPoint("RIGHT", -row.rightInset, 0)
                 row.value:SetJustifyH("RIGHT")
                 row.value:SetMaxLines(1)
                 row.value:SetWordWrap(false)
@@ -750,7 +758,7 @@ do
                     row.value:SetTextColor(unpack(colors.secondary))
                 end
             else
-                label:SetPoint("RIGHT", -14, 0)
+                label:SetPoint("RIGHT", -row.rightInset, 0)
             end
             row:SetScript("OnClick", function()
                 if not row:IsShown() then return end
@@ -814,15 +822,15 @@ do
     mainMenu = CreatePanelMenu("Field Journal", {
         {"Restore quest tracker", "restore", value = addon.GetDungeonTrackingScope,
             hideWhenEmpty = true, action = "Confirm"},
-        {BINDING_NAME_QUESTIE_CONTROLLER_TRACKER, xpForecastAbove = true},
-        {journalTitles.questLog, "quests"},
-        {journalTitles.dungeons, "dungeon", value = GetCurrentDungeonName},
-        {"Dungeon Run", "run", value = function()
+        {BINDING_NAME_QUESTIE_CONTROLLER_TRACKER, opensPage = true, xpForecastAbove = true},
+        {journalTitles.questLog, "quests", opensPage = true},
+        {journalTitles.dungeons, "dungeon", opensPage = true, value = GetCurrentDungeonName},
+        {"Dungeon Run", "run", opensPage = true, value = function()
             return addon.GetDungeonRunStatus() or "No tracked run"
         end},
-        {journalTitles.questChains, "chains"},
-        {"Keys & Attunements", "attunements"},
-        {journalTitles.settings, "settings"},
+        {journalTitles.questChains, "chains", opensPage = true},
+        {"Keys & Attunements", "attunements", opensPage = true},
+        {journalTitles.settings, "settings", opensPage = true},
     }, function(choice)
         if choice == "restore" then
             RestoreDungeonTracker()
@@ -852,8 +860,7 @@ do
     end
 
     local function SettingsPageChoice(page)
-        return {page.title, page,
-            value = function() return "|TInterface\\ChatFrame\\ChatFrameExpandArrow:12:12|t" end}
+        return {page.title, page, opensPage = true}
     end
 
     local trackerCategory, mouseCategory = categories[1], categories[2]
