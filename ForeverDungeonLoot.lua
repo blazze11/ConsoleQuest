@@ -1395,7 +1395,7 @@ addon.ForeverDungeonLoot = {
         {
             name = "Mor Grayhoof", tag = "Rare", summoned = true, displayID = 15997, trackInRun = false,
             loot = {
-                22306, 22319, 22322, 22325, 22398,
+                22306, 22319, 22322, 22325, 22398, 249519,
             },
         },
         {
