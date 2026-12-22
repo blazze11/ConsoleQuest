@@ -22,6 +22,7 @@ ForeverDungeonBossNames.lua
 ForeverDungeonBossDrops.lua
 DungeonChains.lua
 DungeonWeekly.lua
+DungeonBosses.lua
 CurrentDungeon.lua
 ControllerPrompts.lua
 DungeonArtwork.lua

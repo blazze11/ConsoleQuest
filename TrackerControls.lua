@@ -1391,18 +1391,19 @@ local function DetailsHint(action, destination, canScroll, canSelect)
         local binding = DetailsLeftShoulder()
         local label = binding == "share" and "Share quest" or details.compareKey and "Hide comparison" or "Compare stats"
         Add("PADLSHOULDER", "LB", label, not binding, {"Compare stats", "Hide comparison", "Share quest"})
-        if not details.boss then
+        if not (details.boss or details.allLoot) then
             local actions = not details.followUpList and (details.pinQuest or details:GetQuestChain())
                 or CanOpenDetailsActions(id)
             Add("PADRSHOULDER", "RB", "Actions", not actions)
         end
-        Add("PAD1", "A", action or (details.boss and "Expand item" or "Details"), not action,
+        Add("PAD1", "A", action or ((details.boss or details.allLoot) and "Expand item" or "Details"), not action,
             {"Expand item", "Collapse item", "Details"})
     end
-    if details.boss then
+    if details.boss or details.allLoot then
         layout = "shoulderMenu"
         Add("DIRPADVERTICAL", "↑↓", details.expandedLootKey and "Change item" or "Select", not canSelect, "Change item")
-        Add("DIRPADHORIZONTAL", "←→", "Change boss")
+        Add("DIRPADHORIZONTAL", "←→", "Change boss",
+            details.allLoot and (details.expandedLootKey or not details.focused or #details.allLoot.groups < 2))
         AddItemControls()
     elseif details.lootDungeon then
         layout = "extended"
@@ -1412,6 +1413,8 @@ local function DetailsHint(action, destination, canScroll, canSelect)
         AddDungeonTracking()
         Add("PAD1", "A", action or "Loot", not action)
         AddDungeonShortcuts()
+        Add("PADRSHOULDER", "RB", "All dungeon loot", not details.hasDungeonLoot)
+        Add("PAD4", "Y", "Sort · " .. addon.GetBossSortMode(), false, "Sort · Quest priority")
     elseif details.questList then
         local id = DetailsActionQuestID()
         local pinList = type(details.questList) == "table"
@@ -2030,7 +2033,7 @@ local function OpenDungeonRunDetails(entry)
             view = addon.GetDungeonBossLootView(dungeon, entry.bossIndex)
         else
             view = {name = dungeon.name .. " · Bosses", lootDungeon = dungeon,
-                focus = "boss:" .. (entry.firstBossIndex or 1), scroll = 0}
+                focus = entry.firstBossIndex and "boss:" .. entry.firstBossIndex, scroll = 0}
         end
     else
         local areas = entry.runAreas
@@ -3258,12 +3261,16 @@ local function HandleDetailsButton(button)
         elseif binding == "share" then
             addon.ShareQuests({id})
         end
+    elseif button == "PADRSHOULDER" and details.lootDungeon then
+        details:OpenAllDungeonLoot()
     elseif button == "PADRSHOULDER" then
         OpenDetailsActions()
     elseif button == "PAD3" and (details.trackShelf or details.questList == true) then
         ChangeFocus(DetailsActionQuestID())
     elseif button == "PAD4" then
-        if details.questList then
+        if details.lootDungeon then
+            details:CycleBossSort()
+        elseif details.questList then
             if details.questList == true then ChangeVisibility(DetailsActionQuestID()) end
         elseif details.trackShelf then
             details:ChangeTrackedChain("tracking")
@@ -3420,7 +3427,7 @@ panel:SetScript("OnGamePadButtonDown", function(self, button, fromFooter)
             questActions.pressed = button
         end
     elseif details:IsShown() and (button == "PAD3" or button == "PADLSHOULDER")
-        and (details.filterDungeonList or (details.lootDungeon and not details.boss)) then
+        and (details.filterDungeonList or (details.lootDungeon and not details.boss and not details.allLoot)) then
         local dungeon = details:GetEntranceDungeon()
         if dungeon and button == "PAD3" then
             pendingMapAction = {key = button, entrance = dungeon}

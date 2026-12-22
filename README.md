@@ -75,6 +75,10 @@ Open **Dungeon Overview** from the journal, or type `/cq dungeon`. Each dungeon 
 
 Select a dungeon and press **A (Open)** for quests or **RB (Bosses)** for bosses and loot. Press **LT** to switch between the quest and boss lists.
 
+On **Bosses**, press **Y** to cycle through **Default** (encounter order), **Quest priority**, **Name** and **Level**. The journal remembers your choice across dungeons and reloads. Quest priority puts unfinished objectives **…** first, then available quests **!**. It uses direct boss objectives and quest items with one known drop source. A missing marker can mean the source is uncertain.
+
+Press **A (Loot)** for the selected boss or **RB (All dungeon loot)** for drops grouped by boss in the current order. In the full list, use D-pad left/right to jump between bosses and up/down to select an item. Press **A** to expand it and **LB** to compare eligible gear. Press **B** to collapse the item, then **B** again to return to the boss list.
+
 In Dungeon Overview or the boss list, press **X (Show entrance)** to open the map. Press **LB (Looking for Group)** to search in WoW’s Group Browser. When WoW offers a matching activity, the browser keeps that dungeon or wing selected for **Refresh**. You still decide which group to contact or join.
 
 Press **RT (Filter tracker)** to show only accepted quests with objectives in that dungeon. Press **RT (Clear filter)** to restore your tracker.

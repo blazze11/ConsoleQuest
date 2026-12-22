@@ -1288,9 +1288,10 @@ end
 
 function card:UpdateVisibleArtwork()
     UpdateVisibleDungeons(self)
+    if self.allLoot and self:IsShown() then self:RenderDungeonLoot() end
     if not SetPortraitTextureFromCreatureDisplayID or not (self.lootDungeon or next(activePortraits)) then return end
     local visible = {}
-    if self:IsShown() and self.lootDungeon then
+    if self:IsShown() and self.lootDungeon and not self.allLoot then
         if self.boss then
             visible[bossHeaderPortrait] = self.boss.displayID
         else
@@ -1753,7 +1754,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         addon.EnableJournalBack(row)
         row:SetScript("OnClick", function(self)
             if not InCombatLockdown() and (self.reward or self.quest) then
-                if self.key == card.expandedLootKey and self.canCompare and IsShiftKeyDown() then
+                if self.key == card.expandedLootKey and (self.lootEntry or self).canCompare and IsShiftKeyDown() then
                     card:ToggleRewardComparison()
                 else
                     card:SelectRow(self)
@@ -1770,8 +1771,8 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         addon.HookJournalRowHover(row, function(self)
             if card.refreshing or card.expandedLootKey or not (self.reward or self.quest) then return end
             local key = self.key
-            if self ~= card.focused then card:SelectRow(self) end
-            if card.boss then return end
+            if (self.lootEntry or self) ~= card.focused then card:SelectRow(self) end
+            if card.boss or card.allLoot then return end
             local selected = card.focused
             if selected and selected.key == key and selected.reward and key ~= card.hoveredReward then
                 card.hoveredReward = key
@@ -1786,6 +1787,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     local scale = row:GetEffectiveScale()
     rowOffset = SnapRowSize(rowOffset, scale)
     row.key, row.y, row.style, row.reward, row.quest = key, rowOffset, style, reward, quest
+    row.lootEntry = nil
     row:EnableMouse(reward ~= nil or quest ~= nil)
     row.text:Show()
     local prerequisite = style == "prerequisite"
@@ -1866,7 +1868,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     local factLabelWidth = 96
     local columnWidth = math.floor((width - 16) / 2)
     row.text:SetWidth(paired and columnWidth or fact and factLabelWidth or width - reserve)
-    row.text:SetMaxLines(boss and 1 or 0)
+    row.text:SetMaxLines(boss and 1 or card.allLoot and 2 or 0)
     row.text:SetFontObject(section and GameFontNormalLarge or subheading and GameFontNormal or GameFontHighlight)
     row.text:SetSpacing(reading and 3 or 0)
     local state
@@ -1957,7 +1959,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.progress:SetJustifyH("RIGHT")
     end
     row.description:SetShown(not not (fact or dungeon or bossDescription or (questRow and not prerequisite) or description and reward))
-    row.description:SetMaxLines(boss and 1 or 0)
+    row.description:SetMaxLines((boss or card.allLoot) and 1 or 0)
     row.canCompare = nil
     if fact then
         local columnGap = 8
@@ -2033,7 +2035,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
             row.icon:SetPoint("LEFT", row, "LEFT", iconLeft, 0)
         end
     end
-    if reward or quest then focusRows[#focusRows + 1] = row end
+    if not card.allLoot and (reward or quest) then focusRows[#focusRows + 1] = row end
     -- Round height and spacing separately so consecutive cards have the same edges at fractional UI scales.
     local gap = section and (reading and 5 or 7) or prerequisite and 1 or reading and 4 or 5
     local bottom = rowOffset + rowHeight
@@ -2086,7 +2088,7 @@ local function DungeonListEntry(dungeon, filters, level)
 end
 
 function card:GetSummaryDungeon()
-    return self.dungeon or (not self.boss and self.lootDungeon)
+    return self.dungeon or (not self.boss and not self.allLoot and self.lootDungeon)
 end
 
 local function AddBossLootRows(boss, dungeon, addRow)
@@ -2112,6 +2114,79 @@ local function AddBossLootRows(boss, dungeon, addRow)
     if dropCount == 0 and not boss.lootUnavailable then
         addRow("No drops listed for this boss.")
     end
+end
+
+-- The full catalogue can contain over 250 drops. Only bind frames and
+-- request item data around the viewport. Focus belongs to the entry, not
+-- the recycled button. Reserve room for two lines even before names load.
+local function LootEntryHeight(entry)
+    return entry.height
+end
+
+local function DungeonLootEntries(roster)
+    local entries = {groups = {}}
+    for _, encounter in ipairs(roster) do
+        local boss = encounter.boss
+        local group
+        local function Drops(items, shared)
+            for _, id in ipairs(items or {}) do
+                if not group then
+                    entries[#entries + 1] = {boss = boss}
+                    group = #entries.groups + 1
+                    entries.groups[group] = #entries
+                end
+                entries[#entries + 1] = {boss = boss, group = group, shared = shared, reward = {itemId = id},
+                    key = "loot:" .. encounter.index .. ":" .. id, GetHeight = LootEntryHeight}
+            end
+        end
+        Drops(boss.loot)
+        Drops(boss.shared, true)
+    end
+    return entries
+end
+
+local function BindDungeonLoot(index, entry)
+    if entry.reward then
+        local item, text = addon.GetBossLootItem(entry.reward.itemId)
+        entry.reward = item
+        local kind = item.typeText
+        if entry.shared then kind = kind and ("Shared · " .. kind) or "Shared drop" end
+        AddRow(index, entry.y, text, "item", item.icon, entry.key, item, nil, kind)
+    else
+        AddRow(index, entry.y, entry.boss.name, "heading")
+    end
+    local row = rows[index]
+    row.lootEntry = entry
+    row:SetHeight(entry.height)
+    addon.SetJournalSelected(row, entry == card.focused)
+    return row
+end
+
+function card:RenderDungeonLoot()
+    local top = scroll:GetVerticalScroll()
+    local bottom = top + scroll:GetHeight()
+    -- Keep the expanded item in slot one. Only bind newly visible rows.
+    local index = self.itemExtra and 2 or 1
+    local refreshing = self.refreshing
+    self.refreshing = true
+    for i = index, #rows do
+        local row = rows[i]
+        local entry = row.lootEntry
+        if entry and (entry.y + entry.height <= top or entry.y > bottom) then
+            entry.bound = nil
+            row.lootEntry = nil
+            row:Hide()
+        end
+    end
+    for _, entry in ipairs(self.allLoot) do
+        if entry.y > bottom then break end
+        if entry.y + entry.height > top and not entry.bound and (not self.itemExtra or entry ~= self.focused) then
+            while rows[index] and rows[index].lootEntry do index = index + 1 end
+            BindDungeonLoot(index, entry)
+            entry.bound = true
+        end
+    end
+    self.refreshing = refreshing
 end
 
 local function AddQuestLogRows(addRow)
@@ -2757,15 +2832,35 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         local badgeText = #badges > 0 and table.concat(badges, "  ") or nil
         Add(text, style, icon, key, nil, rowQuest, summary, badgeText, style == "prerequisite" and stepColumns or nil)
     end
-    if self.boss then
+    if self.allLoot then
+        zone:SetText(self.lootDungeon.name)
+        local scale = content:GetEffectiveScale()
+        for _, entry in ipairs(self.allLoot) do
+            entry.y = rowOffset
+            entry.bound = nil
+            entry.height = SnapRowSize(entry.reward and 60 or 42, scale)
+            rowOffset = rowOffset + entry.height + SnapRowSize(5, scale, 1)
+            if entry.reward then
+                focusRows[#focusRows + 1] = entry
+                entry.canCompare = nil
+            end
+        end
+        self.itemCount = #focusRows
+    elseif self.boss then
         AddBossLootRows(self.boss, self.lootDungeon, Add)
     elseif self.lootDungeon then
-        local roster = addon.ForeverDungeonLoot[self.lootDungeon.id]
         self.dungeonProgress = addon.GetDungeonQuestSummary(summaryDungeon)
+        local roster = addon.GetDungeonBossRows(self.lootDungeon, self.dungeonProgress)
+        self.bossRows, self.hasDungeonLoot = roster, false
         if #roster == 0 then Add("No bosses listed.") end
-        for index, boss in ipairs(roster) do
-            Add(boss.name, "quest", symbols.boss, "boss:" .. index, nil, {boss = boss, bossIndex = index}, BossSummary(boss))
+        for _, encounter in ipairs(roster) do
+            local boss, index = encounter.boss, encounter.index
+            if #(boss.loot or {}) + #(boss.shared or {}) > 0 then self.hasDungeonLoot = true end
+            local facts = BossSummary(boss)
+            if encounter.priority then facts = SymbolMarkup(symbols[encounter.priority], 14) .. " " .. facts end
+            Add(boss.name, "quest", symbols.boss, "boss:" .. index, nil, {boss = boss, bossIndex = index}, facts)
         end
+        revealSelection = true
     elseif type(self.questList) == "table" then
         for _, quest in ipairs(self.questList) do
             Add(quest.label, "quest", symbols.available, quest.id, nil, quest)
@@ -2906,7 +3001,10 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             rowOffset, lastBottom = AddReputationProgress(rowOffset, reputation)
         end)
     end
-    for i = index + 1, #rows do rows[i]:Hide() end
+    for i = index + 1, #rows do
+        rows[i].lootEntry = nil
+        rows[i]:Hide()
+    end
     -- Keep the final gap when sizing the panel, but stop scrolling at the last quest row.
     local contentHeight = reading and lastBottom or rowOffset
     self.bottomPadding = rowOffset - contentHeight
@@ -2916,6 +3014,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         if row.key == self.focusKey then
             selected = row
             if row.reward and row.key == self.expandedLootKey then
+                local tile = self.allLoot and BindDungeonLoot(1, row) or row
                 local text, canCompare = ItemStats(row.reward, self.questId, self.compareKey == row.key)
                 row.canCompare = not not canCompare
                 if not canCompare then self.compareKey = nil end
@@ -2924,14 +3023,16 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
                 self:FitToContent()
                 local room = self:GetAvailableHeight() - self.contentTop - detailBottom - 6
                 self.itemBody = self.itemBody or CreateItemBody()
-                local height = SnapRowSize(self.itemBody:Display(row, i, text, room), row:GetEffectiveScale())
+                local height = SnapRowSize(self.itemBody:Display(tile, i, text, room), tile:GetEffectiveScale())
                 self.itemExtra = height - row:GetHeight()
-                row:SetHeight(height)
-                for j = 1, index do
-                    local following = rows[j]
+                tile:SetHeight(height)
+                if self.allLoot then row.height = height end
+                local list = self.allLoot or rows
+                for j = 1, self.allLoot and #list or index do
+                    local following = list[j]
                     if following.y > row.y then
                         following.y = following.y + self.itemExtra
-                        following:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -following.y)
+                        if not self.allLoot then following:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -following.y) end
                     end
                 end
                 content:SetHeight(contentHeight + self.itemExtra)
@@ -2954,7 +3055,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         end
     end
     if not selected then
-        if self.dungeonFilterMenu
+        if self.lootDungeon or self.dungeonFilterMenu
             or (self.filterDungeonList and (self.focusKey or resetScroll)) then
             selected = focusRows[1]
             revealSelection = true
@@ -2994,8 +3095,8 @@ function card:UpdateKeyHint()
     end
     zone:SetWidth(self.boss and 270 or (reading or self.lootDungeon) and detailContentWidth or 238)
     local showBoss = self.boss ~= nil
-    bossMeta:SetShown(showBoss)
-    bossRule:SetShown(showBoss)
+    bossMeta:SetShown(showBoss or self.allLoot ~= nil)
+    bossRule:SetShown(showBoss or self.allLoot ~= nil)
     dragHeader:SetShown(not self.anchorToPreview)
     bossHeaderPortrait:SetShown(showBoss)
     showBossHeaderBorder(showBoss)
@@ -3048,6 +3149,10 @@ local function PrefetchRewards(self, row)
 end
 
 function card:SelectRow(row, revealSelection)
+    if self.allLoot then
+        row = row and (row.lootEntry or row)
+        bossMeta:SetText(row and row.boss.name or "")
+    end
     if self.focusKey ~= (row and row.key) then HideReward() end
     self.focused, self.focusKey = row, row and row.key
     if self.followUpList then
@@ -3056,7 +3161,7 @@ function card:SelectRow(row, revealSelection)
     end
     PrefetchRewards(self, row)
     for _, tile in ipairs(rows) do
-        addon.SetJournalSelected(tile, tile == row)
+        addon.SetJournalSelected(tile, (tile.lootEntry or tile) == row)
     end
     self:UpdateKeyHint()
     if revealSelection and row then self:ScrollToRow(row, nil, self.boss ~= nil) end
@@ -3241,6 +3346,8 @@ function card:LoadQuest(id, name, previous)
     self.dungeon = previous and previous.dungeon
     self.otherDungeonTab = previous and previous.otherDungeonTab
     self.lootDungeon = previous and previous.lootDungeon
+    self.allLoot = previous and previous.allLoot
+    self.bossRows, self.hasDungeonLoot = nil, nil
     self.boss = previous and previous.boss
     self.bossIndex = previous and previous.bossIndex
     self.expandedLootKey = previous and previous.expandedLootKey
@@ -3346,8 +3453,9 @@ function card:FitToContent()
     end
     local top = self.dungeons and dungeonListTop or dungeon and (summaryTop + dungeonSummary:GetHeight() + 10)
         or self.lootDungeon and 108 or self:UsesCompactHeader() and 48 or detailTop
-    if self.boss then
-        local ruleTop = math.max(98, 64 + math.ceil(bossMeta:GetStringHeight()) + 8)
+    if self.boss or self.allLoot then
+        bossMeta:SetPoint("TOPRIGHT", self.boss and -103 or -33, -64)
+        local ruleTop = self.allLoot and 103 or math.max(98, 64 + math.ceil(bossMeta:GetStringHeight()) + 8)
         bossRule:SetPoint("TOPLEFT", 20, -ruleTop)
         bossRule:SetPoint("TOPRIGHT", -33, -ruleTop)
         top = ruleTop + 10
@@ -3402,7 +3510,7 @@ local function CaptureNavigation(self)
         expandedQuest = self.expandedQuest, dungeon = self.dungeon, chainRoot = RowChainRoot(self, self.focused),
         otherDungeonTab = self.otherDungeonTab,
         questOrder = self.questOrder,
-        lootDungeon = self.lootDungeon, boss = self.boss, bossIndex = self.bossIndex,
+        lootDungeon = self.lootDungeon, allLoot = self.allLoot, boss = self.boss, bossIndex = self.bossIndex,
         expandedLootKey = self.expandedLootKey, compareKey = self.compareKey,
         trackShelf = self.trackShelf, questRoute = self.questRoute, questChainRoot = self.questChainRoot,
         currentChainExpanded = self.currentChainExpanded, questList = self.questList,
@@ -3527,7 +3635,7 @@ function card:GetEntranceDungeon()
         local row = self.focused
         return row and row.quest and row.quest.dungeon
     end
-    if not self.boss then return self.lootDungeon end
+    if not (self.boss or self.allLoot) then return self.lootDungeon end
 end
 
 function card:GetBossDungeon()
@@ -3544,7 +3652,7 @@ function card:SwitchDungeonTab()
     if self.lootDungeon then
         view = addon.GetDungeonQuestView(dungeon)
     elseif self:GetBossDungeon() then
-        view = {name = dungeon.name .. " · Bosses", lootDungeon = dungeon, focus = "boss:1", scroll = 0}
+        view = {name = dungeon.name .. " · Bosses", lootDungeon = dungeon, scroll = 0}
     else
         return
     end
@@ -3558,7 +3666,20 @@ function card:OpenDungeonBosses()
     local dungeon = self:GetBossDungeon()
     if not self.filterDungeonList or not dungeon or InCombatLockdown() then return end
     self.history[#self.history + 1] = CaptureNavigation(self)
-    self:LoadQuest(nil, dungeon.name .. " · Bosses", {lootDungeon = dungeon, focus = "boss:1", scroll = 0})
+    self:LoadQuest(nil, dungeon.name .. " · Bosses", {lootDungeon = dungeon, scroll = 0})
+end
+
+function card:CycleBossSort()
+    if not self.bossRows or InCombatLockdown() then return end
+    addon.CycleBossSort()
+    self:Refresh(false, nil, true)
+end
+
+function card:OpenAllDungeonLoot()
+    if not self.hasDungeonLoot or InCombatLockdown() then return end
+    self.history[#self.history + 1] = CaptureNavigation(self)
+    self:LoadQuest(nil, "All dungeon loot", {lootDungeon = self.lootDungeon,
+        allLoot = DungeonLootEntries(self.bossRows), scroll = 0})
 end
 
 local function AccessQuestID(item)
@@ -3632,7 +3753,7 @@ function addon.GetDungeonBossLootView(dungeon, index)
     local roster = addon.ForeverDungeonLoot[dungeon.id]
     local boss = roster and roster[index]
     if not boss then return end
-    local first = (boss.loot or boss.shared or {})[1]
+    local first = boss.loot and boss.loot[1] or boss.shared and boss.shared[1]
     return {name = boss.name, lootDungeon = dungeon, boss = boss, bossIndex = index,
         focus = first and "loot:" .. first, scroll = 0}
 end
@@ -3659,13 +3780,29 @@ end
 function card:BrowseBossPages(direction)
     local dungeon = self.lootDungeon
     if not dungeon then return end
+    if self.allLoot then
+        if self.expandedLootKey or not self.focused then return end
+        local heading = self.allLoot.groups[self.focused.group + direction]
+        if heading then
+            local target = self.allLoot[heading + 1]
+            self:SelectRow(target)
+            self:SetScroll(math.max(self.allLoot[heading].y, target.y + target.height - scroll:GetHeight()))
+        end
+        return
+    end
     local parent = self.history[#self.history]
     if self.boss then
-        local index = self.bossIndex + direction
-        if addon.ForeverDungeonLoot[dungeon.id][index] then
-            if parent then parent.focus = "boss:" .. index end
-            HideReward()
-            LoadBossLoot(self, index)
+        local roster = addon.GetDungeonBossRows(dungeon)
+        for i, encounter in ipairs(roster) do
+            if encounter.index == self.bossIndex then
+                local nextBoss = roster[i + direction]
+                if nextBoss then
+                    if parent then parent.focus = "boss:" .. nextBoss.index end
+                    HideReward()
+                    LoadBossLoot(self, nextBoss.index)
+                end
+                break
+            end
         end
         return
     end
@@ -3673,7 +3810,7 @@ function card:BrowseBossPages(direction)
     local nextDungeon = AdjacentDungeon(dungeons, dungeon, direction, parent and parent.filterDungeonList)
     if nextDungeon and addon.ForeverDungeonLoot[nextDungeon.id] then
         if parent and parent.dungeons then parent.focus = "dungeon:" .. nextDungeon.id end
-        self:LoadQuest(nil, nextDungeon.name .. " · Bosses", {lootDungeon = nextDungeon, focus = "boss:1", scroll = 0})
+        self:LoadQuest(nil, nextDungeon.name .. " · Bosses", {lootDungeon = nextDungeon, scroll = 0})
     end
 end
 
@@ -3860,6 +3997,7 @@ local function ResetQuestDetails(self)
     self.otherDungeonTab = nil
     self.movePreview, self.anchorToPreview = nil, nil
     self.lootDungeon, self.boss, self.bossIndex, self.expandedLootKey = nil, nil, nil, nil
+    self.allLoot, self.bossRows, self.hasDungeonLoot = nil, nil, nil
     self.trackShelf, self.questRoute, self.questChainRoot = nil, nil, nil
     self.questList, self.pinQuest, self.pinQuestActions = nil, nil, nil
     self.returnToPinActions = nil
@@ -3927,14 +4065,14 @@ card:SetScript("OnEvent", function(self, event, id, success)
     elseif event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then
         self:Refresh()
     elseif event == "UPDATE_FACTION" then
-        if self.dungeons or self.trackShelf or self.chain or (self.lootDungeon and not self.boss) or self:IsQuestPage() then
+        if self.dungeons or self.trackShelf or self.chain or self.bossRows or self:IsQuestPage() then
             self:Refresh()
         end
     elseif event == "QUEST_LOG_UPDATE" or event == "QUEST_TURNED_IN" or event == "PLAYER_LEVEL_UP" then
         if event == "QUEST_TURNED_IN" and not (issecretvalue and issecretvalue(id))
             and type(id) == "number" and id > 0 and self.OnQuestTurnedIn and self:OnQuestTurnedIn(id) then return end
         if self:IsShown() and not self.questList and (self.dungeons or self.trackShelf or self.chain
-            or (self.lootDungeon and not self.boss) or self:IsQuestPage()) then
+            or self.bossRows or self:IsQuestPage()) then
             self:Refresh()
         end
     elseif event == "BAG_UPDATE_DELAYED" then
@@ -3955,8 +4093,8 @@ card:SetScript("OnEvent", function(self, event, id, success)
         if event == "QUEST_ITEM_UPDATE" and not relevant then return end
         relevant = relevant or self.boss and requestedItems[id]
         if not relevant then
-            for _, row in ipairs(focusRows) do
-                if row.reward and row.reward.itemId == id then
+            for _, row in ipairs(self.allLoot and rows or focusRows) do
+                if row.reward and row.reward.itemId == id and (not self.allLoot or row.lootEntry and not row.reward.cached) then
                     relevant = true
                     break
                 end

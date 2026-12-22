@@ -69,5 +69,7 @@ events:SetScript("OnEvent", function(_, event, id, questId)
     end
 
     local card = addon.QuestDetails
-    if card and card.dungeon and card:IsShown() then card:Refresh() end
+    if card and card:IsShown() and (card.dungeon or (card.bossRows and addon.GetBossSortMode() == "Quest priority")) then
+        card:Refresh()
+    end
 end)
