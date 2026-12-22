@@ -1209,6 +1209,7 @@ local function AnchorTrackerPanel()
     if type(position) == "table" and type(position.x) == "number" and type(position.y) == "number"
         and position.x >= 0 and position.x <= 1 and position.y >= 0 and position.y <= 1 then
         x, topInset = position.x * screenWidth, position.y * screenHeight
+        panel.trackerAnchorX, panel.trackerTopInset = nil, nil
     else
         local frame = field:GetAnchor()
         if frame then
@@ -1234,7 +1235,11 @@ local function AnchorTrackerPanel()
                     end
                     topInset = math.min(screenTop - top * scale, screenHeight / 4)
                 end
+                panel.trackerAnchorX, panel.trackerTopInset = x, topInset
             end
+        elseif panel.trackerAnchorX then
+            -- Hiding the last row should not move an open journal or its details.
+            x, topInset = panel.trackerAnchorX, panel.trackerTopInset
         end
         x = math.max(12, math.min(x, screenWidth - panelWidth - 12))
         topInset = addon.GetJournalTopInset(panel, topInset)
@@ -3479,6 +3484,7 @@ panel:SetScript("OnHide", function(self)
     restoreOnRelease = nil
     dungeonGroupSearch = nil
     self.directJournal, self.returnToMenu, self.fieldTracking = nil, nil, nil
+    self.trackerAnchorX, self.trackerTopInset = nil, nil
     self.revealQuestKey = nil
     self.closeWithDetails = nil
     if closeMapDetails then
