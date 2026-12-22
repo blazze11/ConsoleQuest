@@ -1002,9 +1002,6 @@ local dungeonFilterCount = CreateDungeonFact(220, -30, 131, "RIGHT", colors.acti
 addon.CreateQuestSectionDivider(dungeonSummary, detailContentWidth):SetPoint("TOPLEFT", 0, -21)
 addon.CreateQuestSectionDivider(dungeonSummary, detailContentWidth):SetPoint("TOPLEFT", 0, -dungeonFactsHeight)
 
-local dungeonBanner = addon.CreateDungeonArtwork(dungeonSummary, detailContentWidth, dungeonBannerHeight)
-dungeonBanner:SetPoint("TOPLEFT", 0, -dungeonFactsHeight - dungeonBannerGap)
-
 addon.CreateQuestPanelCloseButton(card, function() card:Close() end)
 local dragHeader = addon.CreateFrame("Frame", "QuestDetailsDragHeader", card)
 dragHeader:SetPoint("TOPLEFT", 4, -4)
@@ -1140,6 +1137,8 @@ lootScroll:Hide()
 local content = addon.CreateFrame("Frame", "QuestDetailsContent", scroll)
 content:SetSize(detailContentWidth, 1)
 scroll:SetScrollChild(content)
+local dungeonBanner = addon.CreateDungeonArtwork(content, detailContentWidth, dungeonBannerHeight)
+dungeonBanner:SetPoint("TOPLEFT", 0, 0)
 
 local reputationBlock
 local function ReputationStandingText(progress)
@@ -3006,8 +3005,10 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         rows[i]:Hide()
     end
     -- Keep the final gap when sizing the panel, but stop scrolling at the last quest row.
-    local contentHeight = reading and lastBottom or rowOffset
+    local contentHeight = (reading or summaryDungeon) and lastBottom or rowOffset
     self.bottomPadding = rowOffset - contentHeight
+    if not summaryDungeon and self.dungeonRowCount then addon.SetDungeonArtwork(dungeonBanner, nil) end
+    self.dungeonRowCount, self.dungeonRowInset = summaryDungeon and index or nil, 0
     content:SetHeight(math.max(1, contentHeight))
     local selected
     for i, row in ipairs(focusRows) do
@@ -3201,7 +3202,7 @@ function card:ClearFocusOutsideView(top)
     local bottom = top + scroll:GetHeight()
     if self.boss or self.expandedLootKey then return end
     if row and row.y < bottom and row.y + row:GetHeight() > top then return end
-    if self.dungeons or self.lootDungeon or self.trackShelf or self.questList or self.dungeonFilterMenu
+    if self.dungeons or self.dungeon or self.lootDungeon or self.trackShelf or self.questList or self.dungeonFilterMenu
         or (self.chain and self.chain.accessIndex) then
         local step = row and row.y >= bottom and -1 or 1
         local first, last = 1, #focusRows
@@ -3272,7 +3273,14 @@ end
 
 function card:MoveSelection(step)
     local target = SelectionTarget(self.focused, step)
-    if target then
+    -- Up can reveal the banner even after a wheel scroll within the first
+    -- row. Refreshes and Back should keep the saved scroll position.
+    local first = focusRows[1]
+    if self.dungeonRowCount and step < 0 and first and (target == first or self.focused == first)
+        and first.y + first:GetHeight() <= scroll:GetHeight() then
+        self:SelectRow(first)
+        self:SetScroll(0)
+    elseif target then
         self:SelectRow(target, true)
     end
 end
@@ -3413,14 +3421,58 @@ function card:FitToHeight(desired, top)
     self:UpdatePosition()
 end
 
+local function FitDungeonRows(self, dungeon, room)
+    -- The footer can trigger a second fit. Measure from the start of the list
+    -- each time, including the actual gaps after wrapped rows and chain steps.
+    local previous = self.dungeonRowInset
+    local total = content:GetHeight() - previous
+    local padded = total + self.bottomPadding
+    local function FitRows(space, trim)
+        if total <= space then return math.min(space, padded + 4) end
+        for i = self.dungeonRowCount, 1, -1 do
+            local edge = i == self.dungeonRowCount and padded or rows[i + 1].y - previous
+            if i == 1 or (edge <= space + trim and rows[i].style ~= "heading") then
+                -- A row that already fits does not need a shorter banner for its gap.
+                if rows[i].y - previous + rows[i]:GetHeight() <= space then return math.min(space, edge) end
+                return edge
+            end
+        end
+    end
+
+    -- Trim the artwork only to gain a complete row. On very short screens
+    -- prioritize the first row, dropping the banner if it would be a sliver.
+    local scale = content:GetEffectiveScale()
+    local full = SnapRowSize(dungeonBannerHeight + dungeonBannerGap + 10, scale)
+    local need = FitRows(room - full, 32)
+    local trim = math.max(0, need - (room - full))
+    local height = dungeonBannerHeight - trim
+    local inset = 0
+    if height >= 24 then dungeonBanner:SetHeight(height) end
+    if height >= 24 and addon.SetDungeonArtwork(dungeonBanner, dungeon) then
+        inset = SnapRowSize(full - trim, scale)
+    else
+        dungeonBanner:Hide()
+        need = FitRows(room, 0)
+    end
+    if inset ~= previous then
+        self.dungeonRowInset = inset
+        for i = 1, self.dungeonRowCount do
+            local row = rows[i]
+            row.y = row.y - previous + inset
+            row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -row.y)
+        end
+        content:SetHeight(total + inset)
+    end
+    return math.min(room, need + inset)
+end
+
 function card:FitToContent()
     local dungeon = self:GetSummaryDungeon()
     local cap = (self.dungeons or (self.chain and self.chain.accessIndex)) and dungeonListHeight
-        or self.dungeon and dungeonOverviewHeight
+        or dungeon and math.min(dungeonOverviewHeight, GetJournalScreenHeight(self) * 0.89, self:GetAvailableHeight())
         or dungeonQuestHeight
     local summaryTop = dungeonSummaryTop
     if dungeon then
-        local bannerSpace = 0
         dungeonLevels:SetText(dungeon.levels)
         dungeonLevels:SetTextColor(DungeonLevelColor(dungeon))
         local side = dungeon.faction
@@ -3433,25 +3485,8 @@ function card:FitToContent()
         local titleHeight = math.max(self.bossTitleHeight or 0, nameText:GetStringHeight())
         summaryTop = math.max(summaryTop, 24 + math.ceil(titleHeight))
         dungeonSummary:SetPoint("TOPLEFT", 20, -summaryTop)
-        -- Both tabs budget for the taller quest footer. Give any extra space
-        -- on the Bosses tab to its list so the artwork stays in place.
-        local footer = math.max(detailBottom, addon.ExtendedJournalFooterHeight + 10)
-        local available = math.min(self:GetAvailableHeight(), cap) - summaryTop - dungeonFactsHeight
-            - footer - 10 - 2 * dungeonBannerGap
-        local bannerHeight = math.min(dungeonBannerHeight, available - 100)
-        bannerHeight = math.floor(math.max(bannerHeight, math.min(48, available - 42)))
-        if bannerHeight >= 24 then
-            dungeonBanner:SetPoint("TOPLEFT", 0, -dungeonFactsHeight - dungeonBannerGap)
-            dungeonBanner:SetHeight(bannerHeight)
-            if addon.SetDungeonArtwork(dungeonBanner, dungeon) then
-                bannerSpace = bannerHeight + 2 * dungeonBannerGap
-            end
-        else
-            dungeonBanner:Hide()
-        end
-        dungeonSummary:SetHeight(dungeonFactsHeight + bannerSpace)
     end
-    local top = self.dungeons and dungeonListTop or dungeon and (summaryTop + dungeonSummary:GetHeight() + 10)
+    local top = self.dungeons and dungeonListTop or dungeon and (summaryTop + dungeonFactsHeight + dungeonBannerGap)
         or self.lootDungeon and 108 or self:UsesCompactHeader() and 48 or detailTop
     if self.boss or self.allLoot then
         bossMeta:SetPoint("TOPRIGHT", self.boss and -103 or -33, -64)
@@ -3466,11 +3501,13 @@ function card:FitToContent()
     scroll:SetPoint("TOPLEFT", 20, -top)
     local required = content:GetHeight() + top + detailBottom
     local desired = required + (self.bottomPadding or 0) + 4
-    if self.itemExtra then
+    if dungeon then
+        desired = top + detailBottom + FitDungeonRows(self, dungeon, cap - top - detailBottom)
+    elseif self.itemExtra then
         -- A long list can still scroll, but the selected item always fits as a unit.
         cap = math.max(dungeonOverviewHeight, self.focused:GetHeight() + top + detailBottom + 6)
     elseif not self.boss and not self:IsQuestPage() and not self.dungeons
-        and (not (self.dungeon or self.trackShelf) or #focusRows > 0) then
+        and (not self.trackShelf or #focusRows > 0) then
         desired = math.max(journalMinHeight, desired)
     end
     self:FitToHeight(math.min(cap, desired), top)
