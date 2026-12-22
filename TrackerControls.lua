@@ -323,8 +323,8 @@ minimizeChoice.hideWhenEmpty = true
 local nameplateChoices = {
     {"Show nameplates", "objectplates", "showQuestObjectNameplates"},
 }
-local nameplateText = addon.QuestObjectNameplateText
-if nameplateText then
+if addon.QuestObjectNameplateText then
+    local nameplateText = addon.QuestObjectNameplateText
     local function AddTextChoice(title, key, action, group)
         nameplateChoices[#nameplateChoices + 1] = {title, action = action, group = group,
             value = function() return nameplateText:GetSetting(key) end,
@@ -345,10 +345,31 @@ local function ToggleTrackerPartyTooltips(settings)
     if not settings.showTrackerPartyTooltips then field:HidePartyTooltip() end
 end
 
+local function QuestStatusChoice()
+    local modes = {"Off", "Completion only", "Compact", "All"}
+    local keys = {"off", "completion", "compact", "all"}
+    local function Index()
+        local mode = GetJournalSettings().questStatusText
+        for i, key in ipairs(keys) do
+            if mode == key then return i end
+        end
+        return 3 -- Compact
+    end
+    local function Select(index)
+        if InCombatLockdown() or not keys[index] then return end
+        GetJournalSettings().questStatusText = keys[index]
+        field:Refresh()
+    end
+    return {"Quest status text", action = "Next mode", modes = modes, selectMode = Select,
+        value = function() return modes[Index()] end,
+        adjust = function(direction) Select((Index() - 1 + direction) % #modes + 1) end}
+end
+
 local categories = {
     {title = "Tracker", reset = "resettracker", choices = {
         {"Sort quests by", action = "Next sort", value = function() return TrackerSort() end,
             adjust = function(direction) TrackerSort(direction) end},
+        QuestStatusChoice(),
         {"Auto-focus on quest progress", "autofocus", "autoFocusOnProgress"},
         {"Auto-collapse completed quests", "autocollapse", "autoCollapseCompletedQuests"},
         {"Show party progress tooltips", ToggleTrackerPartyTooltips, "showTrackerPartyTooltips"},
@@ -3729,7 +3750,7 @@ local categoryResets = {
     resettrackerposition = function() field:ResetAppearance("position") end,
     resettracker = function(settings)
         settings.autoFocusOnProgress, settings.autoCollapseCompletedQuests = nil, nil
-        settings.showTrackerPartyTooltips = nil
+        settings.showTrackerPartyTooltips, settings.questStatusText = nil, nil
         ResetQuestProgress()
         field:ResetTrackerSettings()
     end,

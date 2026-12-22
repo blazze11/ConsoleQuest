@@ -33,6 +33,8 @@ Under **Key Bindings → Console Quest**, bind **Open Field Journal** to open th
 | RB | Open actions for the selected quest. |
 | B | Go back. |
 
+In **Field Journal → Addon Settings → Tracker → Quest status text**, press **A** to cycle modes. The default **Compact** shows **Complete** or **Failed** when applicable. Otherwise it shows **Weekly**, **Repeatable** or **Event** for those quests. Choose **Completion only** for just **Complete** and **Failed**, **Off** for icons alone, or **All** for every applicable label, including **In Progress** and **Timed**.
+
 Expand a timed quest in the tracker to see the countdown below its title. A delivery can show **Complete** while the clock is still running. Hand it in before time runs out.
 
 Open **Quest Chains** to see chains **In Progress**. Press Y to track or untrack the selected chain. D-pad left or right switches between **In Progress** and **Tracked**. In **Tracked**, Y removes the selected chain from the tracker. Expand a chain to see its steps. From **Addon Settings**, you can change the tracker’s size, text, mouse bindings, and behavior in combat.

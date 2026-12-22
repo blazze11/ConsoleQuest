@@ -1096,7 +1096,6 @@ local function NewRow(parent)
     addon.CreateJournalSelection(row)
     row.title = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
     row.title:SetJustifyH("LEFT")
-    row.title:SetMaxLines(2)
     HookTextHover(row, row.title)
     row.body = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     row.body:SetJustifyH("LEFT")
@@ -1209,6 +1208,7 @@ end
 local function BuildQuests(sort)
     local watched = {}
     local autoCollapse = QuestieControllerDetailsSettings.autoCollapseCompletedQuests ~= false
+    local statusMode = QuestieControllerDetailsSettings.questStatusText
     local timedQuests = ReadQuestTimers()
     local showLevel = addon.QuestieDisplayOptions.trackerShowQuestLevel
     local colorMode = addon.QuestieDisplayOptions.trackerColorObjectives or "white"
@@ -1223,6 +1223,7 @@ local function BuildQuests(sort)
             local timed = timedQuests and timedQuests[id] or (not timedQuests and label.trackTimedQuest)
             local autoCollapsible = autoCollapse and ready and not timed
             local text, titleColor = addon.GetQuestLogTitle(label, showLevel, nil, true)
+            local kind, _, _, _, event, frequency = addon.GetQuestDisplayType(id)
             local entry = {
                 id = id, key = id, name = label.name,
                 text = text, titleColor = titleColor,
@@ -1230,7 +1231,8 @@ local function BuildQuests(sort)
                 isCollapsed = collapsed[id] == true or (autoCollapsible and not expandedCompletedQuests[id]) or false,
                 autoCollapsible = autoCollapsible, expandable = true,
                 state = completion == -1 and "locked" or ready and "ready" or "active",
-                markerType = addon.GetQuestDisplayType(id),
+                markerType = kind,
+                statusText = addon.GetTrackerQuestStatusText(statusMode, completion, timed, frequency, event),
             }
             if completion ~= -1 then
                 if not entry.isCollapsed and type(timed) == "number" then entry.timerEnd = timed end
@@ -1830,10 +1832,12 @@ local function DrawRow(row, entry, width, size, bodySize, focusId)
     local itemReserve, itemHeight = questItems:LayoutIcon(row, entry, titleTop, reserve)
     local itemBottom = titleTop + itemHeight
     local title = entry.text
+    if entry.statusText then title = title .. " " .. entry.statusText end
     if entry.expandable and not entry.state then
         title = (entry.isCollapsed and expandIcon or collapseIcon) .. title
     end
     row.title:SetFont(font, size, flags)
+    row.title:SetMaxLines(entry.statusText and 0 or 2)
     row.title:SetWidth(math.max(20, textWidth - itemReserve))
     row.title:SetPoint("TOPLEFT", inset, -titleTop)
     local titleColor = entry.heading and colors.heading or (entry.id or entry.chain) and colors.questTitle or whiteText
@@ -2058,7 +2062,7 @@ local function SuppressOtherTrackers()
 end
 
 local visibleFields = {"key", "text", "titleColor", "depth", "count", "heading", "expandable", "isCollapsed", "state", "markerType",
-    "chain", "stepProgress", "hasCompleted", "showCompleted", "combatCollapsed",
+    "statusText", "chain", "stepProgress", "hasCompleted", "showCompleted", "combatCollapsed",
     "itemID", "itemLink", "itemTexture", "itemCharges", "displayID", "rare", "optional", "summoned", "spotted", "possible"}
 local function SameObjectives(currentObjectives, previousObjectives)
     if currentObjectives == previousObjectives then return true end

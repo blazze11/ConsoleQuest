@@ -545,6 +545,27 @@ function addon.FormatCompactQuestLabel(text, tint)
     if text then return (tint or "|cffeac27a") .. Parentheses(text) .. "|r" end
 end
 
+-- Tracker labels are separate from the title used for actions and navigation.
+function addon.GetTrackerQuestStatusText(mode, completion, timed, frequency, event)
+    if mode == "off" then return end
+    local status
+    if completion == -1 then
+        status = addon.FormatCompactQuestLabel(LabelText("Failed"), "|cFFff0000")
+    elseif completion == 1 then
+        status = addon.FormatCompactQuestLabel(LabelText("Complete"), "|cFF00ff00")
+    end
+    if mode == "completion" then return status end
+    if mode ~= "all" then
+        local kind = frequency or event
+        return status or addon.FormatCompactQuestLabel(kind, styleColors[kind])
+    end
+    status = status or addon.FormatCompactQuestLabel("In Progress", "|cff8adeff")
+    if timed and completion ~= -1 then status = status .. " " .. addon.FormatCompactQuestLabel("Timed") end
+    if frequency then status = status .. " " .. addon.FormatCompactQuestLabel(frequency, styleColors[frequency]) end
+    if event then status = status .. " " .. addon.FormatCompactQuestLabel(event, styleColors[event]) end
+    return status
+end
+
 function addon.GetQuestStyleTitle(id, name, showLevel, showId, details, focused, level)
     if details then
         -- The tracker, chain list and map may pass a prefixed or bare title.

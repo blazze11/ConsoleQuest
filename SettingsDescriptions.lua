@@ -20,6 +20,12 @@ local descriptions = {
         Progress = "List quests closest to completion first.",
         Nearest = "List quests with the nearest known objective or turn-in first.",
     },
+    ["Quest status text"] = {
+        Off = "Keep the quest icons and hide status text.",
+        ["Completion only"] = "Show Complete or Failed after the quest name.",
+        Compact = "Show Complete or Failed first. Otherwise show Weekly, Repeatable or Event when applicable.",
+        All = "Show every applicable label, including In Progress and Timed.",
+    },
     ["Auto-focus on quest progress"] = "Focus a tracked quest when you make progress on it.",
     ["Auto-collapse completed quests"] = "Fold a quest’s objectives when it’s ready to turn in. Timed quests stay open.",
     ["Show party progress tooltips"] = "Show Questie party progress on mouse hover. Tracker Controls and Details are unaffected.",
