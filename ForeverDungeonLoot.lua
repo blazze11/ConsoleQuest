@@ -824,7 +824,7 @@ addon.ForeverDungeonLoot = {
             },
         },
         {
-            name = "Ragglesnout", level = "37", tag = "Rare", displayID = 11382,
+            name = "Ragglesnout", level = "40", tag = "Rare", displayID = 11382,
             loot = {
                 10758, 10767, 10768, 251399, 252897, 254038, 252899, 252843, 252898, 252845,
             },

@@ -159,7 +159,7 @@ addon.ForeverDungeonBossIDs = {
         ["Snowtalon"] = {encounters = {3597}, npcs = {262297}},
         ["King Op"] = {npcs = {261993}},
         ["Vitrix"] = {encounters = {3600}, npcs = {272561}},
-        ["Izha'Rel and Tor'Rel"] = {members = {
+        ["Izha'Rel and Tor'Rel"] = {encounters = {3499}, members = {
             {name = "Izha'Rel", npcs = {253218}},
             {name = "Tor'Rel", npcs = {261811}},
         }},
@@ -313,9 +313,9 @@ addon.ForeverDungeonBossIDs = {
         ["Zul'Alai"] = {encounters = {3474}, npcs = {258905}},
         ["Var'Taka"] = {encounters = {3475}, npcs = {258924}, aliases = {"Zin'aka"}},
         ["Captain Dreadrise"] = {encounters = {3476}, npcs = {260042}},
-        ["Deathless Marrow"] = {encounters = {3478}, aliases = {"Deathless Guardians"}},
+        ["Deathless Marrow"] = {encounters = {3478}, npcs = {260202}, aliases = {"Deathless Guardians"}},
         ["Primeval Elemental"] = {encounters = {3511}, npcs = {263886}},
-        ["Min'loth the Serpent"] = {encounters = {3479}, npcs = {260274}, aliases = {"Min'loth"}},
+        ["Min'loth the Serpent"] = {encounters = {3479}, npcs = {260274, 260243}, aliases = {"Min'loth"}},
         ["Gill"] = {npcs = {264177}},
         ["Umbra"] = {npcs = {264172}},
         ["\"Pyromancer\" Braxton"] = {npcs = {260468}},
