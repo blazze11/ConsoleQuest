@@ -33,6 +33,8 @@ Under **Key Bindings → Console Quest**, bind **Open Field Journal** to open th
 | RB | Open actions for the selected quest. |
 | B | Go back. |
 
+In Quest Details, select **Follow-up quests** and press **A (Open)**. Highlight a quest and press **X** for its map location, **RB** for its actions or **Y** for its text when WoW provides it. Press **B** from actions or quest text to return to the same row.
+
 In **Field Journal → Addon Settings → Tracker → Quest status text**, press **A** to cycle modes. The default **Compact** shows **Complete** or **Failed** when applicable. Otherwise it shows **Weekly**, **Repeatable** or **Event** for those quests. Choose **Completion only** for just **Complete** and **Failed**, **Off** for icons alone, or **All** for every applicable label, including **In Progress** and **Timed**.
 
 By default the tracker shows category headings and disappears when nothing is tracked. Dungeon Run can stay visible on its own. In **Field Journal → Addon Settings → Tracker → Appearance & Layout → Headers**, turn off **Show header artwork** for plain headings. You can also toggle **All objectives**, the empty header, category headings, counts and expand/collapse icons separately.

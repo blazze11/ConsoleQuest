@@ -1555,11 +1555,6 @@ function card:CloseEmptyFollowUps()
     local parent = self.history and self.history[#self.history]
     if parent and parent.id == self.questId and not parent.followUpList then
         self.history[#self.history] = nil
-        if self.showQuestText then
-            self.textReturn = parent
-            self.questOrder, self.returnToPinActions = parent.questOrder, parent.returnToPinActions
-            return
-        end
         self:LoadQuest(parent.id, parent.name, parent)
         return true
     end
@@ -2461,20 +2456,22 @@ local function AddQuestDetailRows(self, id, addRow, addReputationBar)
         zone:SetText(zoneName or levelRequirement or "Zone unavailable")
     end
     self.loaded = self.loaded or ReadAPIResult(rewardDataAvailable, id) == true
-    local description, objectives = BlizzardQuestText(id)
-    self.hasQuestText = description ~= nil
-    if not self.hasQuestText then self.showQuestText = false end
-    WatchQuestParty(self, accepted and not self.showQuestText and not self.followUpList and id)
-    if self.showQuestText then
-        addRow("Quest text", "heading")
-        addRow(description)
-        return
-    elseif self.followUpList then
+    if self.followUpList then
+        WatchQuestParty(self, nil)
         addRow("Follow-up quests", "heading")
         for _, nextQuest in ipairs(self.followUps) do
             addRow(nextQuest.text, "quest", QuestStatusIcon(addon.GetQuestListState(nextQuest.id)),
                 "quest:" .. nextQuest.id, nil, nextQuest)
         end
+        return
+    end
+    local description, objectives = BlizzardQuestText(id)
+    self.hasQuestText = description ~= nil
+    if not self.hasQuestText then self.showQuestText = false end
+    WatchQuestParty(self, accepted and not self.showQuestText and id)
+    if self.showQuestText then
+        addRow("Quest text", "heading")
+        addRow(description)
         return
     end
 
@@ -3031,24 +3028,6 @@ function card:UpdateKeyHint()
     end
 end
 
-function card:ToggleQuestText()
-    if not self:IsQuestPage() or not self.hasQuestText then return end
-    HideReward()
-    if self.showQuestText then
-        local saved = self.textReturn
-        self.showQuestText, self.textReturn = false, nil
-        self.focusKey = saved.focus
-        self.expandedLootKey, self.compareKey = saved.expanded, saved.compare
-        self:Refresh(true, saved.scroll)
-    else
-        self.textReturn = {focus = self.focusKey, scroll = scroll:GetVerticalScroll(),
-            expanded = self.expandedLootKey, compare = self.compareKey}
-        self.showQuestText = true
-        self.focusKey, self.expandedLootKey, self.compareKey = nil, nil, nil
-        self:Refresh(true)
-    end
-end
-
 -- Give WoW a head start on the highlighted quest without requesting every
 -- row passed during a scroll. Rebuilding the same list keeps its request.
 local function PrefetchRewards(self, row)
@@ -3071,6 +3050,10 @@ end
 function card:SelectRow(row, revealSelection)
     if self.focusKey ~= (row and row.key) then HideReward() end
     self.focused, self.focusKey = row, row and row.key
+    if self.followUpList then
+        local id = row and row.quest and row.quest.id
+        self.hasQuestText = id ~= nil and BlizzardQuestText(id) ~= nil
+    end
     PrefetchRewards(self, row)
     for _, tile in ipairs(rows) do
         addon.SetJournalSelected(tile, tile == row)
@@ -3485,6 +3468,31 @@ local function RestoreNavigation(self, index)
     return true
 end
 
+function card:ToggleQuestText()
+    if not self:IsQuestPage() or not self.hasQuestText then return end
+    HideReward()
+    if self.followUpList then
+        local quest = self.focused and self.focused.quest
+        if not (quest and quest.id and BlizzardQuestText(quest.id)) then return end
+        self.history[#self.history + 1] = CaptureNavigation(self)
+        self:LoadQuest(quest.id, quest.text, {showQuestText = true, scroll = 0})
+    elseif self.showQuestText then
+        local saved = self.textReturn
+        -- Direct text opens from Follow-up quests have no intermediate Details page.
+        if not saved then return RestoreNavigation(self, #self.history) end
+        self.showQuestText, self.textReturn = false, nil
+        self.focusKey = saved.focus
+        self.expandedLootKey, self.compareKey = saved.expanded, saved.compare
+        self:Refresh(true, saved.scroll)
+    else
+        self.textReturn = {focus = self.focusKey, scroll = scroll:GetVerticalScroll(),
+            expanded = self.expandedLootKey, compare = self.compareKey}
+        self.showQuestText = true
+        self.focusKey, self.expandedLootKey, self.compareKey = nil, nil, nil
+        self:Refresh(true)
+    end
+end
+
 function card:OpenDungeonFilters()
     if not self.filterDungeonList then return end
     self.history[#self.history + 1] = CaptureNavigation(self)
@@ -3804,8 +3812,7 @@ function card:Activate(openDetails)
         self.history[#self.history + 1] = CaptureNavigation(self)
         HideReward()
         if row.quest.followUps then
-            self:LoadQuest(self.questId, self.questName, {followUpList = true, scroll = 0,
-                questRoute = self.questRoute, questChainRoot = self.questChainRoot, pinQuest = self.pinQuest})
+            self:LoadQuest(self.questId, self.questName, {followUpList = true, scroll = 0})
         elseif row.quest.boss then
             LoadBossLoot(self, row.quest.bossIndex)
         elseif row.quest.dungeon then
@@ -3869,6 +3876,10 @@ end
 function card:Resume()
     self.suspended = nil
     self:Show()
+    if self.followUpList then
+        self.followUps = addon.GetFollowUps(self.questId)
+        if self:CloseEmptyFollowUps() then return end
+    end
     self:Refresh()
 end
 

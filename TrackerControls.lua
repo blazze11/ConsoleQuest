@@ -1337,7 +1337,7 @@ local function CanOpenDetailsActions(id)
 end
 
 local function DetailsActionQuestID()
-    if details.trackShelf or details.questList then
+    if details.trackShelf or details.questList or details.followUpList then
         return details.focused and details.focused.quest and details.focused.quest.id
     end
     if not details.chain then return details.questId end
@@ -1387,12 +1387,13 @@ local function DetailsHint(action, destination, canScroll, canSelect)
         Add("PADLSHOULDER", "LB", "Looking for Group", not (dungeon and addon.OpenDungeonGroupBrowser))
         Add("PAD3", "X", "Show entrance", not (dungeon and addon.GetDungeonEntrancePoint(dungeon)))
     end
-    local function AddItemControls()
+    local function AddItemControls(id)
         local binding = DetailsLeftShoulder()
         local label = binding == "share" and "Share quest" or details.compareKey and "Hide comparison" or "Compare stats"
         Add("PADLSHOULDER", "LB", label, not binding, {"Compare stats", "Hide comparison", "Share quest"})
         if not details.boss then
-            local actions = details.pinQuest or details:GetQuestChain() or CanOpenDetailsActions(details.questId)
+            local actions = not details.followUpList and (details.pinQuest or details:GetQuestChain())
+                or CanOpenDetailsActions(id)
             Add("PADRSHOULDER", "RB", "Actions", not actions)
         end
         Add("PAD1", "A", action or (details.boss and "Expand item" or "Details"), not action,
@@ -1502,11 +1503,12 @@ local function DetailsHint(action, destination, canScroll, canSelect)
         Add("PAD4", "Y", "Jump to step", not details:CanJumpToChainStep())
         if dungeon and details.expandedQuest then back = "Collapse" end
     else
-        local mapLabel = QuestMapLabel(details.questId)
+        local id = DetailsActionQuestID()
+        local mapLabel = QuestMapLabel(id)
         Add("DIRPADVERTICAL", "↑↓", details.expandedLootKey and "Change item" or "Scroll / select",
             not (canSelect or canScroll and not details.expandedLootKey), {"Scroll / select", "Change item"})
         Add("DIRPADHORIZONTAL", "←→", "Change quest", not details:CanBrowseQuests())
-        AddItemControls()
+        AddItemControls(id)
         Add("PAD3", "X", mapLabel or "Show on map", not mapLabel, {"Show on map", "Show turn-in"})
         Add("PAD4", "Y", destination or "Quest text", not destination, "Hide quest text")
     end
@@ -2136,7 +2138,7 @@ end
 local function SelectedQuestID()
     if GetActiveMenu() then return end
     if details:IsShown() then
-        if details.chain or details.trackShelf then
+        if details.chain or details.trackShelf or details.followUpList then
             return DetailsActionQuestID()
         end
         return details.questId
@@ -2996,7 +2998,7 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
             end,
         }
     end
-    if fromDetails and details:IsQuestPage() then
+    if fromDetails and details:IsQuestPage() and not details.followUpList then
         local route, _, existing = details:GetQuestChain()
         if route then
             options[#options + 1] = {
@@ -3174,6 +3176,13 @@ function field.OnHeaderClick(entry, button)
 end
 
 local function OpenDetailsActions()
+    if details.followUpList then
+        local quest = details.focused and details.focused.quest
+        if quest and CanOpenDetailsActions(quest.id) then
+            OpenQuestActions({id = quest.id, text = quest.text}, true)
+        end
+        return
+    end
     if details.pinQuest then return addon.OpenMapQuestActions(details.pinQuest) end
     if type(details.questList) == "table" then
         local quest = details.focused and details.focused.quest
@@ -3423,10 +3432,12 @@ panel:SetScript("OnGamePadButtonDown", function(self, button, fromFooter)
     elseif button == "PADRTRIGGER" and details:IsShown() and details:GetSummaryDungeon()
         and details.dungeonTracking and details.dungeonTracking.action then
         addon.ToggleDungeonTracking(details:GetSummaryDungeon())
-    elseif button == "PAD3" and details:IsShown() and not details.trackShelf and details.questList ~= true
-        and QuestMapDestination(SelectedQuestID()) then
-        StopDetailScroll()
-        pendingMapAction = {key = button}
+    elseif button == "PAD3" and details:IsShown() and not details.trackShelf and details.questList ~= true then
+        local id = SelectedQuestID()
+        if id and QuestMapDestination(id) then
+            StopDetailScroll()
+            pendingMapAction = {key = button, questId = id}
+        end
     elseif button == "PAD2" then
         StopDetailScroll()
         closeOnRelease = true
@@ -3476,12 +3487,12 @@ panel:SetScript("OnGamePadButtonUp", function(self, button)
             DismissQuestActions()
         end
     elseif pendingMapAction and button == pendingMapAction.key and not menuKey then
-        local entrance = pendingMapAction.entrance
+        local entrance, id = pendingMapAction.entrance, pendingMapAction.questId
         pendingMapAction = nil
         if details:IsShown() and AllowsJournalButton(button, menu) then
-            if not entrance then
-                QuestieControllerDetails_ShowQuestOnMap()
-            elseif entrance == details:GetEntranceDungeon() then
+            if id and id == SelectedQuestID() then
+                QuestieControllerDetails_ShowQuestOnMap(id)
+            elseif entrance and entrance == details:GetEntranceDungeon() then
                 addon.ShowDungeonEntrance(entrance)
             end
         end
