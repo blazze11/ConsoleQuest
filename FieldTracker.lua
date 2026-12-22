@@ -1854,6 +1854,7 @@ local function DrawRow(row, entry, width, size, bodySize, focusId, layout)
     local depth = entry.depth or 0
     local isBanner = entry.heading == true and depth == 0
     local inset = depth * 11 + (isBanner and 9 or 5)
+    local artInset = isBanner and layout.showHeaderArt and 12 or 0
     local padding = isBanner and 6 or 3
     local titleTop = padding + (row == header and 2 or 0)
     local font, _, flags = GameFontHighlight:GetFont()
@@ -1888,8 +1889,8 @@ local function DrawRow(row, entry, width, size, bodySize, focusId, layout)
     end
     row.title:SetFont(font, size, flags)
     row.title:SetMaxLines(entry.statusText and 0 or 2)
-    row.title:SetWidth(math.max(20, textWidth - itemReserve))
-    row.title:SetPoint("TOPLEFT", inset, -titleTop)
+    row.title:SetWidth(math.max(20, textWidth - itemReserve - artInset))
+    row.title:SetPoint("TOPLEFT", inset + artInset, -titleTop)
     local titleColor = entry.heading and colors.heading or (entry.id or entry.chain) and colors.questTitle or whiteText
     if entry.id and entry.id == focusId then
         titleColor = colors.active
@@ -1909,7 +1910,7 @@ local function DrawRow(row, entry, width, size, bodySize, focusId, layout)
         local bodyInset = entry.state and 0 or 10
         row.body:SetFont(font, bodySize, flags)
         row.body:SetWidth(math.max(20, textWidth - bodyInset))
-        row.body:SetPoint("TOPLEFT", row.title, "BOTTOMLEFT", bodyInset, isBanner and -padding - 2 or -2)
+        row.body:SetPoint("TOPLEFT", row.title, "BOTTOMLEFT", bodyInset - artInset, isBanner and -padding - 2 or -2)
         row.body:SetText(entry.body)
         if entry.key == "field:run:stats" then
             runText = row.body
