@@ -1488,6 +1488,10 @@ local foreverClasses = {"Warrior", "Paladin", "Hunter", "Rogue", "Priest", false
     "Shaman", "Mage", "Warlock", false, "Druid"}
 
 local function ClassIcon(class)
+    local groupFinder = "groupfinder-icon-class-" .. class:lower()
+    if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(groupFinder) then
+        return ("|A:%s:24:24|a"):format(groupFinder)
+    end
     local atlas = "classicon-" .. class:lower()
     if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
         return ("|A:%s:17:17|a"):format(atlas)
