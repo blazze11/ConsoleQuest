@@ -1547,7 +1547,7 @@ local function DrawHeaderArt(row, shown, height)
     end
 end
 
-local function DrawRowCount(row, entry, font, size, flags, top, maxWidth, showExpandIcons)
+local function DrawRowCount(row, entry, font, size, flags, top, rightInset, maxWidth, showExpandIcons)
     if not row.progress then
         local button = addon.CreateFrame("Button", "FieldTrackerRowProgress", row)
         button:RegisterForClicks("LeftButtonUp")
@@ -1574,7 +1574,7 @@ local function DrawRowCount(row, entry, font, size, flags, top, maxWidth, showEx
     end
     local width = math.min(maxWidth, math.ceil(label:GetUnboundedStringWidth()) + 2)
     button:SetSize(width, math.max(size, math.ceil(label:GetStringHeight())))
-    button:SetPoint("TOPRIGHT", row, "TOPRIGHT", -6, -top)
+    button:SetPoint("TOPRIGHT", row, "TOPRIGHT", -rightInset, -top)
     button:EnableMouse(entry.hasCompleted == true)
     if not entry.hasCompleted then ClearTextHover(button) end
     button:Show()
@@ -1859,9 +1859,12 @@ local function DrawRow(row, entry, width, size, bodySize, focusId, layout)
     local titleTop = padding + (row == header and 2 or 0)
     local font, _, flags = GameFontHighlight:GetFont()
     local reserve = 0
+    local rightInset = 6
     if entry.stepProgress or (entry.count ~= nil and layout.showCategoryCounts) then
-        reserve = DrawRowCount(row, entry, font, size, flags, titleTop,
-            math.max(1, math.floor((width - inset - 6) / 2)), layout.showExpandIcons)
+        local titleInset = inset + artInset
+        if artInset > 0 then rightInset = titleInset end
+        reserve = DrawRowCount(row, entry, font, size, flags, titleTop, rightInset,
+            math.max(1, math.floor((width - titleInset - rightInset) / 2)), layout.showExpandIcons)
     elseif row.progress then
         row.progress:Hide()
     end
@@ -1879,7 +1882,7 @@ local function DrawRow(row, entry, width, size, bodySize, focusId, layout)
     elseif row.statusIcon then
         row.statusIcon:Hide()
     end
-    local textWidth = math.max(20, width - inset - 6 - reserve)
+    local textWidth = math.max(20, width - inset - rightInset - reserve)
     local itemReserve, itemHeight = questItems:LayoutIcon(row, entry, titleTop, reserve)
     local itemBottom = titleTop + itemHeight
     local title = entry.text
