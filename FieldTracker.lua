@@ -146,8 +146,9 @@ end
 
 local primaryHeaderAtlas = "ui-questtracker-primary-objective-header"
 local sectionHeaderAtlas = "UI-QuestTracker-Secondary-Objective-Header"
-local expandIcon = TrackerIcon("ui-questtrackerbutton-secondary-expand", 15, "+ ") .. " "
-local collapseIcon = TrackerIcon("ui-questtrackerbutton-secondary-collapse", 15, "− ") .. " "
+local signSize = 15
+local expandIcon = TrackerIcon("ui-questtrackerbutton-secondary-expand", signSize, "+ ") .. " "
+local collapseIcon = TrackerIcon("ui-questtrackerbutton-secondary-collapse", signSize, "− ") .. " "
 local pendingObjectiveIcon = TrackerIcon("ui-questtracker-objective-nub", 12, "•")
 local completedObjectiveIcon = TrackerIcon("ui-questtracker-tracker-check", 12, addon.QuestStatusIconMarkup("completed"))
 
@@ -1887,13 +1888,27 @@ local function DrawRow(row, entry, width, size, bodySize, focusId, layout)
     local itemBottom = titleTop + itemHeight
     local title = entry.text
     if entry.statusText then title = title .. " " .. entry.statusText end
-    if layout.showExpandIcons and entry.expandable and not entry.state then
-        title = (entry.isCollapsed and expandIcon or collapseIcon) .. title
+    local titleOffset = artInset
+    local sign = layout.showExpandIcons and entry.expandable and not entry.state
+        and (entry.isCollapsed and expandIcon or collapseIcon)
+    -- Keep icon metrics out of the heading line, including on pooled rows.
+    if sign and entry.heading then
+        if not row.headerSign then
+            row.headerSign = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+            row.headerSign:SetTextColor(unpack(colors.heading))
+        end
+        row.headerSign:SetFont(font, signSize, flags)
+        row.headerSign:SetText(sign)
+        row.headerSign:SetPoint("LEFT", row, "TOPLEFT", inset + artInset, -titleTop - math.max(size, signSize) / 2)
+        row.headerSign:Show()
+        titleOffset = titleOffset + signSize + 4
+    else
+        if row.headerSign then row.headerSign:Hide() end
+        if sign then title = sign .. title end
     end
     row.title:SetFont(font, size, flags)
     row.title:SetMaxLines(entry.statusText and 0 or 2)
-    row.title:SetWidth(math.max(20, textWidth - itemReserve - artInset))
-    row.title:SetPoint("TOPLEFT", inset + artInset, -titleTop)
+    row.title:SetWidth(math.max(20, textWidth - itemReserve - titleOffset))
     local titleColor = entry.heading and colors.heading or (entry.id or entry.chain) and colors.questTitle or whiteText
     if entry.id and entry.id == focusId then
         titleColor = colors.active
@@ -1901,9 +1916,12 @@ local function DrawRow(row, entry, width, size, bodySize, focusId, layout)
         titleColor = entry.titleColor
     end
     SetHoverLabel(row, title, titleColor)
-    local titleHeight = math.ceil(row.title:GetStringHeight())
+    local labelHeight = math.ceil(row.title:GetStringHeight())
+    local titleHeight = entry.heading and math.max(labelHeight, signSize) or labelHeight
     if entry.state then titleHeight = math.max(titleHeight, 16) end
     if reserve > 0 then titleHeight = math.max(titleHeight, row.progress:GetHeight()) end
+    local centerOffset = entry.heading and math.floor((titleHeight - labelHeight) / 2) or 0
+    row.title:SetPoint("TOPLEFT", inset + titleOffset, -titleTop - centerOffset)
     local height = titleHeight + (isBanner and padding * 2 or 7)
     local headingHeight = height
     DrawHeaderArt(row, isBanner and layout.showHeaderArt, height)
@@ -1913,7 +1931,7 @@ local function DrawRow(row, entry, width, size, bodySize, focusId, layout)
         local bodyInset = entry.state and 0 or 10
         row.body:SetFont(font, bodySize, flags)
         row.body:SetWidth(math.max(20, textWidth - bodyInset))
-        row.body:SetPoint("TOPLEFT", row.title, "BOTTOMLEFT", bodyInset - artInset, isBanner and -padding - 2 or -2)
+        row.body:SetPoint("TOPLEFT", row.title, "BOTTOMLEFT", bodyInset - titleOffset, isBanner and -padding - 2 or -2)
         row.body:SetText(entry.body)
         if entry.key == "field:run:stats" then
             runText = row.body
