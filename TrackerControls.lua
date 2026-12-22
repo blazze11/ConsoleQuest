@@ -895,6 +895,9 @@ do
         else ApplyTrackerSetting(choice) end
     end
     local function BackToAppearance() ShowPanelMenu(appearance.menu) end
+    local function HeaderChoice(title, key)
+        return {title, function() field:ToggleHeaderSetting(key) end, key}
+    end
     local appearancePages = {
         {title = "Size & Text", reset = "resetsizetext", choices = {
             FieldSettingChoice("Width", "width", "Size"),
@@ -903,6 +906,14 @@ do
             FieldSettingChoice("Category headings", "categoryHeadingFont"),
             FieldSettingChoice("Quest names", "questNameFont"),
             FieldSettingChoice("Objectives", "objectiveFont"),
+        }},
+        {title = "Headers", reset = function() field:ResetAppearance("headers") end, choices = {
+            HeaderChoice("Show All Objectives header", "showAllObjectives"),
+            HeaderChoice("Show header when empty", "showEmptyHeader"),
+            HeaderChoice("Show category headers", "showCategoryHeaders"),
+            HeaderChoice("Show header artwork", "showHeaderArt"),
+            HeaderChoice("Show category counts", "showCategoryCounts"),
+            HeaderChoice("Show expand/collapse icons", "showExpandIcons"),
         }},
         {title = "Position", choices = {
             {"Lock tracker position", "trackerlock", "positionLocked"},
