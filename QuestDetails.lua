@@ -1479,6 +1479,7 @@ function addon.QuestStatusIconMarkup(state, id)
 end
 
 local trackedChainBadge = "  " .. SymbolMarkup(symbols.waypoint, 14)
+local dungeonChainIcon = SymbolMarkup(symbols.chain, 14)
 local dungeonPickupIcon = " " .. SymbolMarkup(symbols.dungeon, 18)
 local dungeonStepIcon = SymbolMarkup(symbols.dungeon, 16)
 
@@ -2812,6 +2813,19 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             end
             text = step.name
             summary = nil
+        elseif self.dungeon and step.expandable and not step.optional then
+            -- A turned-in chain no longer has a current step. Keep it
+            -- identifiable without replacing the state or pickup icons.
+            local position = step.state == "completed" and step.stepCount
+                or step.stepPosition and step.stepNumbers[step.currentStepId]
+            local count = position and ("%d/%d"):format(position, step.stepCount)
+            if not count then
+                badges[#badges + 1] = dungeonChainIcon
+            elseif step.listState == "chain" then
+                badges[#badges + 1] = count
+            else
+                badges[#badges + 1] = dungeonChainIcon .. " " .. count
+            end
         elseif step.stepPosition then
             badges[#badges + 1] = ("%d/%d"):format(step.stepNumbers[step.currentStepId], step.stepCount)
         end
