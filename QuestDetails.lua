@@ -1790,6 +1790,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     row:EnableMouse(reward ~= nil or quest ~= nil)
     row.text:Show()
     local prerequisite = style == "prerequisite"
+    local dungeonStep = prerequisite and card.dungeon
     local tile = style == "item" or style == "quest" or prerequisite
     local reading = card:IsQuestPage()
     local rewardHeading = style == "rewardHeading"
@@ -1808,7 +1809,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     row:ClearAllPoints()
     row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -rowOffset)
     row.bg:ClearAllPoints()
-    row.bg:SetPoint("TOPLEFT", row, "TOPLEFT", prerequisite and not trackedChain and 18 or 0, 0)
+    row.bg:SetPoint("TOPLEFT", row, "TOPLEFT", prerequisite and not dungeonStep and not trackedChain and 18 or 0, 0)
     row.bg:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0)
     if not row.usesJournalCard then
         row.bg:SetColorTexture(0.23, 0.16, 0.08, prerequisite and 0.36 or 0.55)
@@ -1841,7 +1842,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     end
     -- Detail prose spans the same edges as the header and cards. Tiles keep their internal padding.
     local edgeInset = reading and not tile and 0 or 4
-    local inset = hasArtwork and dungeonThumbnailWidth + 17 or prerequisite and (showIcon and 42 or 27)
+    local inset = hasArtwork and dungeonThumbnailWidth + 17 or prerequisite and not dungeonStep and (showIcon and 42 or 27)
         or filterRow and 10 or tile and 35 or edgeInset
     inset = inset + LayoutStepColumns(row, stepColumns, quest)
     local grouped = quest and quest.grouped
@@ -1849,17 +1850,19 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     local width = detailContentWidth - inset - edgeInset
     local reserve = dungeon and (hasArtwork and 62 or 90) or levelRange and 62 or boss and 68 or filterRow and 45 or 0
     if row.badges then row.badges:Hide() end
-    local chainLayout = grouped or prerequisite or (badges and card.chain)
+    local compactQuest = card.dungeon and style == "quest" and questRow and not description
+    local chainLayout = not compactQuest and (grouped or prerequisite or (badges and card.chain))
     if chainLayout then
         width = detailContentWidth - inset - 8
     elseif badges then
         reserve = SetRowBadges(row, badges, math.floor(width / 2)) + 12
+        if compactQuest then row.badges:SetTextColor(unpack(colors.muted)) end
         row.badges:SetPoint("RIGHT", row, "RIGHT", -8, 0)
     end
     row.text:ClearAllPoints()
     -- Both the quest log and the map's list of offers have title-only rows.
     local titleOnlyList = style == "quest" and (card.questList or card.followUpList)
-    if titleOnlyList or (boss and not bossDescription) or (quest and quest.followUps) then
+    if compactQuest or titleOnlyList or (boss and not bossDescription) or (quest and quest.followUps) then
         row.text:SetPoint("LEFT", row, "LEFT", inset, 0)
     else
         row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset, prerequisite and -4 or tile and -7 or -headingInset)
@@ -1873,7 +1876,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     local state
     if questRow then
         state = quest.state
-        if grouped and not prerequisite then state = quest.listState end
+        if grouped and not prerequisite and not quest.optional then state = quest.listState end
     end
     local color = colors[state]
     if dungeonComplete or state == "completed" then
@@ -1901,6 +1904,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.titleLevel:Show()
         prefixWidth = math.ceil(row.titleLevel:GetUnboundedStringWidth()) + 5
         row.text:SetWidth(width - reserve - prefixWidth)
+        if compactQuest then row.text:ClearAllPoints() end
         row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset + prefixWidth, -7)
         row.text:SetText(text:sub(#prefix + 1))
     end
@@ -1992,6 +1996,9 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.progress:SetJustifyH("LEFT")
         row.progress:SetPoint("TOPLEFT", row.description, "BOTTOMLEFT", 0, -2)
         height = math.max(height + 5 + math.ceil(row.description:GetStringHeight()) + 16, dungeonThumbnailHeight)
+    elseif compactQuest then
+        row.description:Hide()
+        if badges then height = math.max(height, math.ceil(row.badges:GetStringHeight())) end
     elseif chainLayout then
         height = LayoutChainRow(row, width, prefixWidth, description, badges, prerequisite, not prerequisite and color)
     elseif boss or questRow then
@@ -2027,7 +2034,8 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     row:SetHeight(rowHeight)
     if showIcon then
         row.icon:ClearAllPoints()
-        local iconLeft = hasArtwork and 7 + (dungeonThumbnailWidth - 24) / 2 or prerequisite and 22 or logIcon and 7 or 5
+        local iconLeft = hasArtwork and 7 + (dungeonThumbnailWidth - 24) / 2
+            or dungeonStep and 10 or prerequisite and 22 or logIcon and 7 or 5
         if prerequisite then
             row.icon:SetPoint("TOPLEFT", row, "TOPLEFT", iconLeft, -4)
         else
@@ -2725,6 +2733,19 @@ function card:UpdateChainViews()
         .. (current and colorCodes.muted or colorCodes.heading) .. "Tracked|r")
 end
 
+-- The marker already conveys the state. Preserve any repeat or pickup hint
+-- that follows it, and leave the full status available to other views.
+local function DungeonQuestHint(summary)
+    if not summary or summary == "" then return end
+    local status, hint = summary:match("^([^\n]-) · (.+)$")
+    if not status then status, hint = summary:match("^(.-)\n(.+)$") end
+    status = status or summary
+    if status == "Available" or status == "In progress" or status == "Ready to turn in" or status == "Turned in" then
+        return hint
+    end
+    return summary
+end
+
 function card:Refresh(resetScroll, restoredPosition, revealSelection)
     local id = self.questId
     -- Reflow quest text only while its scroll content is visible.
@@ -2813,21 +2834,27 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             local location = addon.GetQuestLocation(step.id, field)
             if location then summary = summary and (summary .. "\n" .. location) or location end
         end
+        if self.dungeon then summary = DungeonQuestHint(summary) end
         if step.optional then
             if entry.expandable then
                 text = "Optional · " .. text
+            elseif self.dungeon then
+                summary = "Leads to " .. entry.name .. (summary and "\n" .. summary or "")
             else
                 text = text .. "  ·  Leads to " .. entry.name
             end
         end
-        local state = style == "quest" and step.grouped and (step.listState or "available") or step.state
+        local state = style == "quest" and step.grouped and not step.optional and (step.listState or "available") or step.state
         if style == "quest" and step.expandable then
             local target = addon.GetChainTrackTarget(self.chain, step)
             if target and addon.GetChainTracking(target.key) then badges[#badges + 1] = trackedChainBadge end
         end
         local key = tracked and (tracked.key .. ":" .. step.id) or ChainFocusKey(step.id, entry and entry.id)
         local rowQuest = tracked and {id = step.id, text = step.text, levelText = step.levelText, state = step.state, grouped = true, track = tracked} or step
-        local icon = step.optional and not state and symbols.note or QuestStatusIcon(state)
+        local icon = QuestStatusIcon(state)
+        if step.optional and (not state or state == "available") then
+            icon = self.dungeon and symbols.breadcrumb or symbols.note
+        end
         local badgeText = #badges > 0 and table.concat(badges, "  ") or nil
         Add(text, style, icon, key, nil, rowQuest, summary, badgeText, style == "prerequisite" and stepColumns or nil)
     end
@@ -2977,10 +3004,10 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
                 if not quest.expandable and (not hideCompleted or quest.state ~= "completed") then
                     for _, breadcrumb in ipairs(quest.prerequisites) do
                         if not headingAdded then
-                            Add("Optional breadcrumbs", "heading")
+                            Add(self.dungeon and "Optional quests" or "Optional breadcrumbs", "heading")
                             headingAdded = true
                         end
-                        AddChainStep(breadcrumb, "prerequisite", quest)
+                        AddChainStep(breadcrumb, self.dungeon and "quest" or "prerequisite", quest)
                     end
                 end
             end
