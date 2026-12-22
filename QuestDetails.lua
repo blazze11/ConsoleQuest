@@ -927,7 +927,7 @@ local card = addon.CreateFrame("Frame", "QuestDetails", UIParent, "BackdropTempl
 local journalMinHeight = 368
 local detailTop, detailBottom, detailContentWidth = 87, 65, 351
 local dungeonListTop, dungeonListHeight = 49, 500
-local dungeonSummaryTop, dungeonFactsHeight, dungeonFactsSecondRow = 52, 78, 42
+local dungeonSummaryTop, dungeonFactsHeight = 42, 52
 local dungeonBannerHeight, dungeonBannerGap = 120, 6
 local dungeonThumbnailWidth, dungeonThumbnailHeight = 76, 40
 local bossRowHeight = 40
@@ -984,27 +984,23 @@ local dungeonSummary = addon.CreateFrame("Frame", "DungeonSummary", card)
 dungeonSummary:SetPoint("TOPLEFT", 20, -dungeonSummaryTop)
 dungeonSummary:SetSize(detailContentWidth, dungeonFactsHeight)
 dungeonSummary:Hide()
-local function CreateDungeonFact(label, offsetX, offsetY, width, align)
-    local heading = dungeonSummary:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-    heading:SetPoint("TOPLEFT", offsetX, offsetY)
-    heading:SetWidth(width)
-    heading:SetJustifyH(align or "LEFT")
-    heading:SetText(label)
-    heading:SetTextColor(unpack(colors.heading))
+local function CreateDungeonFact(x, y, width, align, color)
     local value = dungeonSummary:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    value:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -3)
+    value:SetPoint("TOPLEFT", x, y)
     value:SetWidth(width)
-    value:SetJustifyH(align or "LEFT")
+    value:SetJustifyH(align)
+    value:SetTextColor(unpack(color))
     value:SetMaxLines(1)
-    return value, heading
+    return value
 end
-local dungeonLevels = CreateDungeonFact("Level range", 0, 0, 94)
-local dungeonZone = CreateDungeonFact("Zone", (detailContentWidth - 159) / 2, 0, 159, "CENTER")
-local dungeonEncounters = CreateDungeonFact("Encounters", 264, 0, detailContentWidth - 264, "RIGHT")
-local dungeonFaction = CreateDungeonFact("Entrance faction", 0, -dungeonFactsSecondRow, 135)
-local dungeonQuestCount, dungeonQuestCountHeading =
-    CreateDungeonFact("Quest progress", 145, -dungeonFactsSecondRow, detailContentWidth - 145, "RIGHT")
-dungeonQuestCount:SetMaxLines(0)
+local dungeonLevels = dungeonSummary:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+dungeonLevels:SetPoint("TOPRIGHT", card, "TOPRIGHT", -34, -20)
+local dungeonZone = CreateDungeonFact(0, 0, 235, "LEFT", colors.secondary)
+local dungeonEncounters = CreateDungeonFact(239, 0, 112, "RIGHT", colors.secondary)
+local dungeonQuestCount = CreateDungeonFact(0, -29, 216, "LEFT", colors.questTitle)
+local dungeonFilterCount = CreateDungeonFact(220, -30, 131, "RIGHT", colors.active)
+addon.CreateQuestSectionDivider(dungeonSummary, detailContentWidth):SetPoint("TOPLEFT", 0, -21)
+addon.CreateQuestSectionDivider(dungeonSummary, detailContentWidth):SetPoint("TOPLEFT", 0, -dungeonFactsHeight)
 
 local dungeonBanner = addon.CreateDungeonArtwork(dungeonSummary, detailContentWidth, dungeonBannerHeight)
 dungeonBanner:SetPoint("TOPLEFT", 0, -dungeonFactsHeight - dungeonBannerGap)
@@ -1243,15 +1239,41 @@ local function LoadBossPortrait(anchor, displayID)
     anchor:SetAlpha(0)
 end
 
-local function UpdateDungeonThumbnails(self)
+local function DungeonProgressText(progress)
+    if not progress then
+        return colorCodes.muted .. (questData.unavailable and "Unavailable" or "Loading…") .. "|r"
+    end
+    if progress.total == 0 then return colorCodes.muted .. "—|r" end
+    local parts = {}
+    for _, state in ipairs({"available", "active", "ready"}) do
+        if progress[state] > 0 then
+            parts[#parts + 1] = SymbolMarkup(symbols[state], 16) .. " " .. progress[state]
+        end
+    end
+    local fraction = ("%d/%d"):format(progress.completed, progress.total)
+    if progress.completed == progress.total then fraction = colorCodes.completed .. fraction .. "|r" end
+    local divider = #parts > 0 and colorCodes.secondary .. "|| |r" or ""
+    parts[#parts + 1] = divider .. SymbolMarkup(symbols.completed, 16) .. " " .. fraction
+    return table.concat(parts, "   ")
+end
+
+local function UpdateVisibleDungeons(self)
     local browsing = self.dungeons and self:IsShown()
     if not (browsing or self.showingDungeonThumbnails) then return end
     self.showingDungeonThumbnails = browsing or nil
     local top = scroll:GetVerticalScroll()
     local bottom = top + scroll:GetHeight()
     for _, row in ipairs(defaultRows) do
-        local dungeon = browsing and row.dungeonArtwork
-        if dungeon and row:IsShown() and row.y < bottom and row.y + row:GetHeight() > top then
+        local entry = browsing and row.quest
+        local visible = entry and entry.dungeon and row:IsShown() and row.y < bottom and row.y + row:GetHeight() > top
+        -- Count current chain steps only for visible rows, once per list refresh.
+        -- The entry is replaced on refresh even when the row frame is reused.
+        if visible and not entry.progressText then
+            entry.progressText = DungeonProgressText(addon.GetDungeonQuestSummary(entry.dungeon))
+            row.progress:SetText(entry.progressText)
+        end
+        local dungeon = visible and row.dungeonArtwork
+        if dungeon then
             if not row.thumbnail then
                 row.thumbnail = addon.CreateDungeonArtwork(row, dungeonThumbnailWidth, dungeonThumbnailHeight)
                 row.thumbnail:SetPoint("LEFT", 7, 0)
@@ -1265,7 +1287,7 @@ local function UpdateDungeonThumbnails(self)
 end
 
 function card:UpdateVisibleArtwork()
-    UpdateDungeonThumbnails(self)
+    UpdateVisibleDungeons(self)
     if not SetPortraitTextureFromCreatureDisplayID or not (self.lootDungeon or next(activePortraits)) then return end
     local visible = {}
     if self:IsShown() and self.lootDungeon then
@@ -1499,21 +1521,6 @@ local function DungeonLevelColor(dungeon)
     if level < dungeon.low then return unpack(colors.warning) end
     if level > dungeon.high then return unpack(colors.muted) end
     return unpack(colors.completed)
-end
-
-local function DungeonProgressText(entry, summary)
-    if not entry.total then return "Unverified" end
-    if entry.total == 0 then return "No quests" end
-    local progress = ("%d/%d"):format(entry.completed, entry.total)
-    if summary then
-        progress = progress .. " completed"
-    else
-        progress = progress .. (entry.total == 1 and " quest completed" or " quests completed")
-    end
-    if entry.inLog and entry.inLog > 0 then
-        progress = progress .. (" · %d in quest log"):format(entry.inLog)
-    end
-    return progress
 end
 
 function card:GetQuestChain()
@@ -1828,7 +1835,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         description = reward.typeText
         icon = reward.icon
     end
-    local dungeonComplete = dungeon and quest.total and quest.completed == quest.total
+    local dungeonComplete = dungeon and quest.complete
     local logIcon = style == "quest" and card.questList == true
     row.icon:SetShown(showIcon and not hasArtwork)
     if showIcon then
@@ -1979,37 +1986,16 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.description:SetJustifyH("LEFT")
         row.description:SetTextColor(unpack(colors.secondary))
         row.description:SetText(dungeon.zone)
-        row.progress:SetText(DungeonProgressText(quest))
-        if dungeonComplete then
-            row.progress:SetTextColor(unpack(colors.completed))
-        elseif quest.inLog and quest.inLog > 0 then
-            row.progress:SetTextColor(unpack(colors.active))
-        else
-            row.progress:SetTextColor(unpack(colors.secondary))
-        end
         local metadataWidth = detailContentWidth - inset - 8
-        row.progress:SetWordWrap(true)
+        row.description:SetWidth(metadataWidth)
+        row.progress:SetText("")
+        row.progress:SetTextColor(unpack(colors.questTitle))
+        row.progress:SetWordWrap(false)
         row.progress:ClearAllPoints()
-        if hasArtwork then
-            row.description:SetWidth(metadataWidth)
-            row.progress:SetWidth(metadataWidth)
-            row.progress:SetJustifyH("LEFT")
-            row.progress:SetPoint("TOPLEFT", row.description, "BOTTOMLEFT", 0, -2)
-            height = height + 5 + math.ceil(row.description:GetStringHeight()) + math.ceil(row.progress:GetStringHeight())
-            height = math.max(height, dungeonThumbnailHeight)
-        else
-            local progressWidth = math.ceil(row.progress:GetUnboundedStringWidth()) + 1
-            local zoneWidth = math.ceil(row.description:GetUnboundedStringWidth()) + 1
-            local sameLine = zoneWidth + progressWidth + 10 <= metadataWidth
-            row.description:SetWidth(sameLine and metadataWidth - progressWidth - 10 or metadataWidth)
-            row.progress:SetWidth(math.min(progressWidth, metadataWidth))
-            row.progress:SetJustifyH("RIGHT")
-            local zoneHeight = math.ceil(row.description:GetStringHeight())
-            local progressHeight = math.ceil(row.progress:GetStringHeight())
-            local progressTop = 7 + height + 3 + (sameLine and 0 or zoneHeight + 2)
-            row.progress:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -progressTop)
-            height = height + 3 + (sameLine and math.max(zoneHeight, progressHeight) or zoneHeight + 2 + progressHeight)
-        end
+        row.progress:SetWidth(metadataWidth)
+        row.progress:SetJustifyH("LEFT")
+        row.progress:SetPoint("TOPLEFT", row.description, "BOTTOMLEFT", 0, -2)
+        height = math.max(height + 5 + math.ceil(row.description:GetStringHeight()) + 16, dungeonThumbnailHeight)
     elseif chainLayout then
         height = LayoutChainRow(row, width, prefixWidth, description, badges, prerequisite, not prerequisite and color)
     elseif boss or questRow then
@@ -2096,11 +2082,12 @@ local function DungeonListEntry(dungeon, filters, level)
         if filters.high and dungeon.low and level < dungeon.low then return end
     end
     local completed, total, inLog = addon.GetDungeonQuestProgress(dungeon)
+    local complete = total and total > 0 and completed == total
     if filters and total then
         if filters.empty and total == 0 then return end
-        if filters.completed and total > 0 and completed == total and (inLog or 0) == 0 then return end
+        if filters.completed and complete and (inLog or 0) == 0 then return end
     end
-    return {dungeon = dungeon, completed = completed, total = total, inLog = inLog}
+    return {dungeon = dungeon, complete = complete}
 end
 
 function card:GetSummaryDungeon()
@@ -2777,8 +2764,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         AddBossLootRows(self.boss, self.lootDungeon, Add)
     elseif self.lootDungeon then
         local roster = addon.ForeverDungeonLoot[self.lootDungeon.id]
-        local completed, total, inLog = addon.GetDungeonQuestProgress(summaryDungeon)
-        self.dungeonProgress = {completed = completed, total = total, inLog = inLog}
+        self.dungeonProgress = addon.GetDungeonQuestSummary(summaryDungeon)
         if #roster == 0 then Add("No bosses listed.") end
         for index, boss in ipairs(roster) do
             Add(boss.name, "quest", symbols.boss, "boss:" .. index, nil, {boss = boss, bossIndex = index}, BossSummary(boss))
@@ -2854,6 +2840,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         Add(self.chain.usage)
         Add(item.source)
     elseif self.chain then
+        if self.dungeon and not self.chain.grouped then self.chain = addon.GetDungeonRoute(self.dungeon) end
         local steps, _, groups = addon.GetDungeonChainSteps(self.chain)
         self.dungeonProgress = groups
         if self.chain.faction then
@@ -2913,7 +2900,9 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         end
         if index == beforeQuests then
             local hasQuests = groups and #groups.quests > 0 or not groups and #steps > 0
-            Add(hasQuests and "All dungeon quests turned in." or "No quests listed for your character")
+            Add(hasQuests and "All dungeon quests turned in." or self.dungeon and not groups
+                and (questData.unavailable and "Quest data unavailable." or "Loading quests…")
+                or "No quests listed for your character")
         end
     else
         AddQuestDetailRows(self, id, Add, function(reputation)
@@ -3267,6 +3256,7 @@ function card:LoadQuest(id, name, previous)
     self.filterDungeonList = previous and previous.filterDungeonList
     self.dungeonFilterMenu = previous and previous.dungeonFilterMenu
     self.dungeon = previous and previous.dungeon
+    self.otherDungeonTab = previous and previous.otherDungeonTab
     self.lootDungeon = previous and previous.lootDungeon
     self.boss = previous and previous.boss
     self.bossIndex = previous and previous.bossIndex
@@ -3295,8 +3285,14 @@ function card:LoadQuest(id, name, previous)
     end
     self.plainName = name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
     if self:IsQuestPage() and not self.questList then self.plainName = WithoutLogStatus(self.plainName) end
+    nameText:SetPoint("TOPRIGHT", self.boss and -103 or self:GetSummaryDungeon() and -94 or self:IsQuestPage() and -33 or -34, -16)
+    -- Reserve a wrapped boss title on both tabs, even when the shorter name fits.
+    self.bossTitleHeight = nil
+    if self.dungeon then
+        nameText:SetText(self.dungeon.name .. " · Bosses")
+        self.bossTitleHeight = nameText:GetStringHeight()
+    end
     nameText:SetText(self.chain and self.chain.name or self.plainName)
-    nameText:SetPoint("TOPRIGHT", self.boss and -103 or self:IsQuestPage() and -33 or -34, -16)
     self:Show()
     self:Refresh(true)
     if previous then
@@ -3337,35 +3333,25 @@ function card:FitToContent()
         local bannerSpace = 0
         dungeonLevels:SetText(dungeon.levels)
         dungeonLevels:SetTextColor(DungeonLevelColor(dungeon))
-        dungeonZone:SetText(dungeon.zone)
-        dungeonEncounters:SetText(tostring(dungeon.encounters))
-        dungeonFaction:SetText(dungeon.faction)
-        local progress = self.dungeonProgress
-        local progressText = progress and DungeonProgressText(progress, true) or "Unverified"
+        local side = dungeon.faction
+        local territory = (side == "Horde" or side == "Alliance") and (" · " .. side .. " territory") or ""
+        dungeonZone:SetText(dungeon.zone .. territory)
+        dungeonEncounters:SetText(dungeon.encounters .. (dungeon.encounters == 1 and " encounter" or " encounters"))
+        dungeonQuestCount:SetText(DungeonProgressText(self.dungeonProgress))
         local tracking = self.dungeonTracking
-        if tracking and tracking.active then
-            local count = tracking.tracked
-            progressText = progressText .. "\n" .. colorCodes.muted .. count
-                .. (count == 1 and " quest shown in tracker" or " quests shown in tracker") .. "|r"
-        end
-        dungeonQuestCount:SetText(progressText)
-        local state = progress and (progress.total and progress.completed == progress.total and "completed"
-            or (progress.inLog or 0) > 0 and "active")
-        dungeonQuestCount:SetTextColor(unpack(colors[state] or colors.secondary))
-        local factsHeight = math.max(dungeonFactsHeight, dungeonFactsSecondRow + 10
-            + math.ceil(dungeonQuestCountHeading:GetStringHeight() + dungeonQuestCount:GetStringHeight()))
-        summaryTop = math.max(summaryTop, 24 + math.ceil(nameText:GetStringHeight()))
+        dungeonFilterCount:SetText(tracking and tracking.active and ("Filtered · %d shown"):format(tracking.tracked) or "")
+        local titleHeight = math.max(self.bossTitleHeight or 0, nameText:GetStringHeight())
+        summaryTop = math.max(summaryTop, 24 + math.ceil(titleHeight))
         dungeonSummary:SetPoint("TOPLEFT", 20, -summaryTop)
-        local available = math.min(self:GetAvailableHeight(), cap) - summaryTop - factsHeight
-            - detailBottom - 10 - 2 * dungeonBannerGap
+        -- Both tabs budget for the taller quest footer. Give any extra space
+        -- on the Bosses tab to its list so the artwork stays in place.
+        local footer = math.max(detailBottom, addon.ExtendedJournalFooterHeight + 10)
+        local available = math.min(self:GetAvailableHeight(), cap) - summaryTop - dungeonFactsHeight
+            - footer - 10 - 2 * dungeonBannerGap
         local bannerHeight = math.min(dungeonBannerHeight, available - 100)
-        if self.dungeon then
-            -- Keep some artwork when a small screen only has room for one full quest row.
-            bannerHeight = math.max(bannerHeight, math.min(48, available - 42))
-        end
-        bannerHeight = math.floor(bannerHeight)
-        if bannerHeight >= (self.dungeon and 24 or 48) then
-            dungeonBanner:SetPoint("TOPLEFT", 0, -factsHeight - dungeonBannerGap)
+        bannerHeight = math.floor(math.max(bannerHeight, math.min(48, available - 42)))
+        if bannerHeight >= 24 then
+            dungeonBanner:SetPoint("TOPLEFT", 0, -dungeonFactsHeight - dungeonBannerGap)
             dungeonBanner:SetHeight(bannerHeight)
             if addon.SetDungeonArtwork(dungeonBanner, dungeon) then
                 bannerSpace = bannerHeight + 2 * dungeonBannerGap
@@ -3373,7 +3359,7 @@ function card:FitToContent()
         else
             dungeonBanner:Hide()
         end
-        dungeonSummary:SetHeight(factsHeight + bannerSpace)
+        dungeonSummary:SetHeight(dungeonFactsHeight + bannerSpace)
     end
     local top = self.dungeons and dungeonListTop or dungeon and (summaryTop + dungeonSummary:GetHeight() + 10)
         or self.lootDungeon and 108 or self:UsesCompactHeader() and 48 or detailTop
@@ -3431,6 +3417,7 @@ local function CaptureNavigation(self)
         followUpList = self.followUpList, textReturn = self.textReturn,
         showQuestText = self.showQuestText, chain = self.chain,
         expandedQuest = self.expandedQuest, dungeon = self.dungeon, chainRoot = RowChainRoot(self, self.focused),
+        otherDungeonTab = self.otherDungeonTab,
         questOrder = self.questOrder,
         lootDungeon = self.lootDungeon, boss = self.boss, bossIndex = self.bossIndex,
         expandedLootKey = self.expandedLootKey, compareKey = self.compareKey,
@@ -3527,14 +3514,41 @@ function card:OpenQuestChain()
     self:LoadQuest(id, self.questName, {chain = route, focus = focus, scroll = 0, expandedQuest = expandedQuest})
 end
 
+function card:GetEntranceDungeon()
+    if self.filterDungeonList then
+        local row = self.focused
+        return row and row.quest and row.quest.dungeon
+    end
+    if not self.boss then return self.lootDungeon end
+end
+
 function card:GetBossDungeon()
-    local dungeon = self.dungeon
+    local dungeon = self.dungeon or self:GetEntranceDungeon()
     if dungeon and addon.ForeverDungeonLoot[dungeon.id] then return dungeon end
+end
+
+-- A tab change replaces the current view. Only opening a row pushes history,
+-- so Back always leads to the parent list, including a wing picker.
+function card:SwitchDungeonTab()
+    local dungeon = self:GetSummaryDungeon()
+    if not dungeon or InCombatLockdown() then return end
+    local view
+    if self.lootDungeon then
+        view = addon.GetDungeonQuestView(dungeon)
+    elseif self:GetBossDungeon() then
+        view = {name = dungeon.name .. " · Bosses", lootDungeon = dungeon, focus = "boss:1", scroll = 0}
+    else
+        return
+    end
+    local other = self.otherDungeonTab
+    if other then view.focus, view.scroll, view.expandedQuest = other.focus, other.scroll, other.expandedQuest end
+    view.otherDungeonTab = {focus = self.focusKey, scroll = scroll:GetVerticalScroll(), expandedQuest = self.expandedQuest}
+    self:LoadQuest(view.id, view.name, view)
 end
 
 function card:OpenDungeonBosses()
     local dungeon = self:GetBossDungeon()
-    if not dungeon or InCombatLockdown() then return end
+    if not self.filterDungeonList or not dungeon or InCombatLockdown() then return end
     self.history[#self.history + 1] = CaptureNavigation(self)
     self:LoadQuest(nil, dungeon.name .. " · Bosses", {lootDungeon = dungeon, focus = "boss:1", scroll = 0})
 end
@@ -3647,7 +3661,8 @@ function card:BrowseBossPages(direction)
         end
         return
     end
-    local nextDungeon = AdjacentDungeon(addon.GetDungeonCatalogue(), dungeon, direction, parent and parent.filterDungeonList)
+    local dungeons = parent and parent.dungeons or addon.GetDungeonCatalogue()
+    local nextDungeon = AdjacentDungeon(dungeons, dungeon, direction, parent and parent.filterDungeonList)
     if nextDungeon and addon.ForeverDungeonLoot[nextDungeon.id] then
         if parent and parent.dungeons then parent.focus = "dungeon:" .. nextDungeon.id end
         self:LoadQuest(nil, nextDungeon.name .. " · Bosses", {lootDungeon = nextDungeon, focus = "boss:1", scroll = 0})
@@ -3835,6 +3850,7 @@ local function ResetQuestDetails(self)
     self.filterDungeonList, self.dungeonFilterMenu = nil, nil
     self.dungeon, self.dungeonProgress, self.dungeonBrowser, self.preview = nil, nil, nil, nil
     self.dungeonTracking = nil
+    self.otherDungeonTab = nil
     self.movePreview, self.anchorToPreview = nil, nil
     self.lootDungeon, self.boss, self.bossIndex, self.expandedLootKey = nil, nil, nil, nil
     self.trackShelf, self.questRoute, self.questChainRoot = nil, nil, nil
@@ -3900,14 +3916,14 @@ card:SetScript("OnEvent", function(self, event, id, success)
     elseif event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then
         self:Refresh()
     elseif event == "UPDATE_FACTION" then
-        if self.dungeons or self.trackShelf or self.chain or self:IsQuestPage() then
+        if self.dungeons or self.trackShelf or self.chain or (self.lootDungeon and not self.boss) or self:IsQuestPage() then
             self:Refresh()
         end
     elseif event == "QUEST_LOG_UPDATE" or event == "QUEST_TURNED_IN" or event == "PLAYER_LEVEL_UP" then
         if event == "QUEST_TURNED_IN" and not (issecretvalue and issecretvalue(id))
             and type(id) == "number" and id > 0 and self.OnQuestTurnedIn and self:OnQuestTurnedIn(id) then return end
         if self:IsShown() and not self.questList and (self.dungeons or self.trackShelf or self.chain
-            or self:IsQuestPage()) then
+            or (self.lootDungeon and not self.boss) or self:IsQuestPage()) then
             self:Refresh()
         end
     elseif event == "BAG_UPDATE_DELAYED" then

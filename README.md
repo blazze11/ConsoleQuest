@@ -69,7 +69,13 @@ In ConsolePort cursor mode, select an OpenMap dungeon entrance and press **Y (Du
 
 ## Dungeons and attunements
 
-Open **Dungeon Overview** from the journal, or type `/cq dungeon`. Choose a dungeon to browse its quests, prerequisites, bosses, and loot. During a run, the field tracker shows the timer and defeated bosses. Open **Keys & Attunements** in the Field Journal to follow quest chains for the Skeleton Key, the Seal of Ascension, or the Onyxia attunement.
+Open **Dungeon Overview** from the journal, or type `/cq dungeon`. Each dungeon shows available quests **!**, active quests **…**, quests ready to turn in **?**, and quests handed in **✓** out of the total.
+
+Select a dungeon and press **A (Open)** for quests, **RB (Bosses)** for bosses and loot, or **LB (Show entrance)** for the map. Inside a dungeon page, press **LT** to switch between quests and bosses. From the boss list, **X (Show entrance)** also opens the map.
+
+Press **RT (Filter tracker)** to show only accepted quests with objectives in that dungeon. Press **RT (Clear filter)** to restore your tracker.
+
+During a run, the field tracker shows the timer and defeated bosses. Open **Keys & Attunements** in the Field Journal to follow quest chains for the Skeleton Key, the Seal of Ascension, or the Onyxia attunement.
 
 | Dungeon Overview | Boss loot |
 | --- | --- |

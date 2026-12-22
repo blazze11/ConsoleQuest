@@ -18,7 +18,7 @@ if not db then
     print("Console Quest: " .. (reason or "Quest data unavailable. Update QuestieDB for contract 6."))
 end
 
-local data = {}
+local data = {unavailable = db == nil}
 addon.QuestData = data
 
 function data.IsReady()
@@ -352,6 +352,25 @@ end
 local function Coordinate(value)
     return not (issecretvalue and issecretvalue(value)) and type(value) == "number"
         and value > -math.huge and value < math.huge
+end
+
+-- Journal and saved route IDs differ from these Forever ZoneDB records.
+local entranceAreas = {drowned = 16550, [1216] = 16554, alcaz = 16620, [17780] = 16842, [16985] = 16667}
+
+function addon.GetDungeonEntrancePoint(dungeon)
+    if not ReadableTable(dungeon) or not data.IsZoneDataReady() then return end
+    local id = dungeon.id
+    local area = dungeon.parent and dungeon.parent.id or entranceAreas[id] or id
+    local row = dungeons[area]
+    if not row or not ReadableTable(row[4]) then return end
+    -- Other wings share the main approach. Stratholme has separate gates.
+    local entrance = row[4][id == "stratholmeUndead" and 2 or 1]
+    if not ReadableTable(entrance) or not Coordinate(entrance[1]) then return end
+    local mapID, x, y = maps[entrance[1]], entrance[2], entrance[3]
+    if mapID and mapID > 0 and Coordinate(x) and Coordinate(y)
+        and x >= 0 and x <= 100 and y >= 0 and y <= 100 then
+        return {mapID = mapID, x = x / 100, y = y / 100}
+    end
 end
 
 -- Map positions are percentages east and south. UnitPosition and the world

@@ -45,9 +45,9 @@ function addon.GetDungeonTrackingInfo(dungeon)
     active = active and (eligible > 0 or trackingSession.area == dungeon.id)
     local action
     if active then
-        action = "Restore tracker"
+        action = "Clear filter"
     elseif eligible > 0 then
-        action = "Track quests"
+        action = "Filter tracker"
     end
     return {active = active, eligible = eligible, tracked = tracked, quests = quests, action = action}
 end

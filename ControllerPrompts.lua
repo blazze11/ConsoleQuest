@@ -186,8 +186,7 @@ local journalLayouts = {
     mainMenu = {{"DIRPADVERTICAL", "PADRTRIGGER"}, confirmBack},
     menu = {directions, confirmBack},
     shoulderMenu = {directions, shoulders, confirmBack},
-    triggerMenu = {directions, triggers, confirmBack},
-    actions = {directions, faceTop, faceBottom},
+    bosses = {directions, triggers, faceTop, faceBottom},
     standard = {directions, shoulders, faceTop, faceBottom},
     extended = {directions, shoulders, triggers, faceTop, faceBottom},
 }
@@ -203,6 +202,7 @@ local directionSlots = {
 }
 local gap, minMapRowHeight, bottomPadding = 15, 26, 7
 local glyphGap = 5
+addon.ExtendedJournalFooterHeight = #journalLayouts.extended * combinedDpadSize + bottomPadding
 
 local function ReservedSize(measure, reserve, getSize)
     if not reserve then return 0 end
