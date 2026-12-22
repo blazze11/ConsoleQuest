@@ -347,7 +347,7 @@ end
 
 function field:GetAnchor()
     if frame:IsShown() then return frame end
-    if appearanceOutline and appearanceOutline:IsShown() then return appearanceOutline end
+    if appearanceOutline and appearanceOutline:IsShown() then return appearanceOutline, true end
 end
 
 function field:GetSort()
@@ -477,6 +477,7 @@ end
 
 function field:ResetPosition()
     local settings = GetLayoutSettings()
+    QuestieControllerDetailsSettings.lastTrackerPanelPosition = nil
     settings.x, settings.y, settings.position = nil, nil, nil
     settings.offsetX, settings.offsetY = nil, nil
     self:Refresh()

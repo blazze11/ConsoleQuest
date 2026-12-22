@@ -1206,12 +1206,11 @@ local function AnchorTrackerPanel()
     local screenWidth, screenHeight = UIParent:GetSize()
     local point, relative, relativePoint, oldX, oldY = panel:GetPoint(1)
     local x, topInset = screenWidth - panelWidth - 48, math.min(140, screenHeight / 4)
-    if type(position) == "table" and type(position.x) == "number" and type(position.y) == "number"
-        and position.x >= 0 and position.x <= 1 and position.y >= 0 and position.y <= 1 then
+    if addon.IsJournalPosition(position) then
         x, topInset = position.x * screenWidth, position.y * screenHeight
-        panel.trackerAnchorX, panel.trackerTopInset = nil, nil
     else
-        local frame = field:GetAnchor()
+        local frame, preview = field:GetAnchor()
+        local last = settings.lastTrackerPanelPosition
         if frame then
             local scale = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
             local screenLeft, screenTop = UIParent:GetLeft(), UIParent:GetTop()
@@ -1235,11 +1234,19 @@ local function AnchorTrackerPanel()
                     end
                     topInset = math.min(screenTop - top * scale, screenHeight / 4)
                 end
-                panel.trackerAnchorX, panel.trackerTopInset = x, topInset
+                -- Restore automatic placement only while the real tracker is absent.
+                -- The settings outline and temporary height clamps are not saved.
+                if not preview and screenWidth > 0 and screenHeight > 0 then
+                    if type(last) ~= "table" then
+                        last = {}
+                        settings.lastTrackerPanelPosition = last
+                    end
+                    last.x = math.max(0, math.min(1, x / screenWidth))
+                    last.y = math.max(0, math.min(1, topInset / screenHeight))
+                end
             end
-        elseif panel.trackerAnchorX then
-            -- Hiding the last row should not move an open journal or its details.
-            x, topInset = panel.trackerAnchorX, panel.trackerTopInset
+        elseif addon.IsJournalPosition(last) then
+            x, topInset = last.x * screenWidth, last.y * screenHeight
         end
         x = math.max(12, math.min(x, screenWidth - panelWidth - 12))
         topInset = addon.GetJournalTopInset(panel, topInset)
@@ -3500,7 +3507,6 @@ panel:SetScript("OnHide", function(self)
     restoreOnRelease = nil
     dungeonGroupSearch = nil
     self.directJournal, self.returnToMenu, self.fieldTracking = nil, nil, nil
-    self.trackerAnchorX, self.trackerTopInset = nil, nil
     self.revealQuestKey = nil
     self.closeWithDetails = nil
     if closeMapDetails then
@@ -3936,6 +3942,7 @@ SlashCmdList.QUESTIECONTROLLERTRACKER = function(message)
     local settings = GetJournalSettings()
     FinishDrag()
     settings.trackerPanelPosition = nil
+    settings.lastTrackerPanelPosition = nil
     settings.trackerPanelBelow = not settings.trackerPanelBelow
     if panel:IsShown() then
         AnchorTrackerPanel()

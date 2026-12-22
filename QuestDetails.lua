@@ -1023,6 +1023,11 @@ function addon.GetJournalTopInset(frame, preferredInset)
     return math.max(journalMargin, math.min(preferredInset, lastInset))
 end
 
+function addon.IsJournalPosition(position)
+    return type(position) == "table" and type(position.x) == "number" and type(position.y) == "number"
+        and position.x >= 0 and position.x <= 1 and position.y >= 0 and position.y <= 1
+end
+
 local function WindowPositionKey(card)
     return card.dungeonBrowser and "dungeonPanelPosition" or "questPanelPosition"
 end
@@ -1031,8 +1036,7 @@ local function DetailAnchor(self)
     local settings = QuestieControllerDetailsSettings
     local position = not self.anchorToPreview and not self.movePreview
         and type(settings) == "table" and settings[WindowPositionKey(self)]
-    if type(position) == "table" and type(position.x) == "number" and type(position.y) == "number"
-        and position.x >= 0 and position.x <= 1 and position.y >= 0 and position.y <= 1 then
+    if addon.IsJournalPosition(position) then
         return position, position.y * GetJournalScreenHeight(self)
     end
     local top, screenTop = self.preview and self.preview:GetTop(), UIParent:GetTop()
