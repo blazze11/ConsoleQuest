@@ -71,7 +71,7 @@ In ConsolePort cursor mode, select an OpenMap dungeon entrance and press **Y (Du
 
 Open **Dungeon Overview** from the journal, or type `/cq dungeon`. Each dungeon shows available quests **!**, active quests **…**, quests ready to turn in **?**, and quests handed in **✓** out of the total.
 
-Select a dungeon and press **A (Open)** for quests, **RB (Bosses)** for bosses and loot, or **LB (Show entrance)** for the map. Inside a dungeon page, press **LT** to switch between quests and bosses. From the boss list, **X (Show entrance)** also opens the map.
+Select a dungeon and press **A (Open)** for quests, **RB (Bosses)** for bosses and loot, **X (Show entrance)** for the map, or **LB (Looking for Group)** to search for groups. Inside a dungeon page, press **LT** to switch between quests and bosses. From the boss list, **X (Show entrance)** also opens the map.
 
 Press **RT (Filter tracker)** to show only accepted quests with objectives in that dungeon. Press **RT (Clear filter)** to restore your tracker.
 
