@@ -58,6 +58,7 @@ end
 local mouseX, mouseY, hoverDriver
 function addon.RememberJournalPointer()
     mouseX, mouseY = GetCursorPosition()
+    return mouseX, mouseY
 end
 
 local function UpdateJournalHover(driver)

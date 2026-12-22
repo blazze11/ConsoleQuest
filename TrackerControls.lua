@@ -2791,7 +2791,7 @@ SetQuestActionRows = function(options, selected)
     else
         questActions:UnregisterEvent("GROUP_ROSTER_UPDATE")
     end
-    addon.RememberJournalPointer()
+    questActions.mouseX, questActions.mouseY = addon.RememberJournalPointer()
     questActions.footerHeight = questActions.footer:SetPrompts({
         {"DIRPADVERTICAL", "↑↓", "Select", disabled = #options < 2},
         {"PAD1", "A", "Confirm"},
@@ -2822,9 +2822,6 @@ SetQuestActionRows = function(options, selected)
                     ActivateQuestAction(i)
                 end
             end)
-            addon.HookJournalRowHover(row, function()
-                if not questActions.pressed and i ~= questActions.index then SelectQuestAction(i) end
-            end)
             questActions.rows[i] = row
         end
         row.label:SetText(action.text)
@@ -2848,6 +2845,22 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
         questActions:SetPoint("TOPLEFT", panel, "TOPLEFT")
         questActions:SetFrameStrata("DIALOG")
         questActions:SetClampedToScreen(true)
+        -- A missed row OnEnter must not leave the previous action selected.
+        -- Only pointer movement can override the D-pad or a new page's selection.
+        questActions:SetScript("OnUpdate", function(self)
+            local x, y = GetCursorPosition()
+            if x == self.mouseX and y == self.mouseY then return end
+            self.mouseX, self.mouseY = x, y
+            if self.pressed or InCombatLockdown() or not self:IsMouseOver() then return end
+            local focus = GetMouseFoci and GetMouseFoci()[1]
+            for i = 1, #self.options do
+                local row = self.rows[i]
+                if (not focus or focus == row) and row:IsMouseOver() then
+                    if i ~= self.index then SelectQuestAction(i) end
+                    return
+                end
+            end
+        end)
         local divider = addon.StyleQuestPanel(questActions, 55, 40)
         questActions.footer = addon.CreateJournalFooter(questActions, divider)
         addon.CreateQuestPanelCloseButton(questActions, DismissQuestActions)
@@ -3332,7 +3345,10 @@ panel:SetScript("OnGamePadButtonDown", function(self, button, fromFooter)
         CloseForCombat()
         return true
     end
-    addon.RememberJournalPointer()
+    local mouseX, mouseY = addon.RememberJournalPointer()
+    if questActions and questActions:IsShown() then
+        questActions.mouseX, questActions.mouseY = mouseX, mouseY
+    end
     if button ~= "PAD3" then dungeonGroupSearch = nil end
     local menu = GetActiveMenu()
     self:SetPropagateKeyboardInput(false)
