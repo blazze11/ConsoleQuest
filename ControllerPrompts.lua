@@ -186,7 +186,6 @@ local journalLayouts = {
     mainMenu = {{"DIRPADVERTICAL", "PADRTRIGGER"}, confirmBack},
     menu = {directions, confirmBack},
     shoulderMenu = {directions, shoulders, confirmBack},
-    bosses = {directions, triggers, faceTop, faceBottom},
     standard = {directions, shoulders, faceTop, faceBottom},
     extended = {directions, shoulders, triggers, faceTop, faceBottom},
 }
