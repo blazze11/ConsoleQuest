@@ -768,6 +768,7 @@ local function StopMapPan(restoreCursor)
         and panTargetNode
     if panDestinationQuest then addon.CancelCenteredQuestPin() end
     panDestinationQuest = nil
+    if padPan and padPan.native then readouts.SuppressPadPointer(map, false) end
     padPan = nil
     panZoneInfo = nil
     diamondCoordinates:Hide()
@@ -872,6 +873,11 @@ local function GetSelectedMapPin(view, display)
 end
 
 local SetMapCursorBindings
+function panInput:UsesNativePad()
+    return not ConsolePort and not cursorAPI and InputUtil and InputUtil.IsGamepadUIEnabled
+        and InputUtil.IsGamepadUIEnabled()
+end
+
 local function StartMapPan(useStartMode)
     local view, display = GetPanView()
     if not view or GetOpenMenu() or GetCurrentKeyBoardFocus() then return end
@@ -881,12 +887,14 @@ local function StartMapPan(useStartMode)
     if display == "pad" then
         local x, y, zoom = view.ViewNow()
         if not (x and y and zoom) then return end
-        padPan = {x = x, y = y, zoom = zoom}
+        padPan = {x = x, y = y, zoom = zoom, native = panInput:UsesNativePad()}
+        if padPan.native then readouts.SuppressPadPointer(map, true) end
     elseif view.db and view.db.autoSwitch == true then
         -- Keep the host map and quest list stable until panning stops.
         panSettings = view.db
         panSettings.autoSwitch = false
     end
+    panInput.openUntil = nil
     addon.CancelCenteredQuestPin()
     SetMapCursorBindings(nil)
     local cursor = ConsolePortCursor
@@ -1072,7 +1080,9 @@ end
 panInput:SetScript("OnUpdate", function(_, elapsed)
     if panQuestPanel then return end
     local view, display = GetPanView()
-    if not view or (display == "pad") ~= (padPan ~= nil) or GetOpenMenu() or GetCurrentKeyBoardFocus() then
+    if not view or (display == "pad") ~= (padPan ~= nil) or GetOpenMenu() or GetCurrentKeyBoardFocus()
+        or (padPan and padPan.native and (not panInput:UsesNativePad()
+            or (map.IsCanvasGamepadFocus and not map:IsCanvasGamepadFocus()))) then
         return StopMapPan(false)
     end
     if clearHold.readyAt and not clearHold.complete then clearHold:Update(GetTime()) end
@@ -2717,6 +2727,23 @@ do
 end
 
 local hintElapsed = 0
+-- OpenMap can finish showing its controller view after the map's OnShow.
+-- Only try during opening, so Back and R3 can return to normal navigation.
+function panInput:TryOpenPan()
+    if GetTime() > self.openUntil or not self:UsesNativePad() or HasFreeMapCursor()
+        or (SpellIsTargeting and SpellIsTargeting()) or GetCurrentKeyBoardFocus() or GetOpenMenu()
+        or (GameMenuFrame and GameMenuFrame:IsShown()) or cursorState.panel
+        or (map.IsQuestFocused and map:IsQuestFocused())
+        or (map.IsQuestDetailsFocused and map:IsQuestDetailsFocused()) then
+        self.openUntil = nil
+        return
+    end
+    if map.IsCanvasGamepadFocus and map:IsCanvasGamepadFocus() and addon.GetOpenMapDisplay(OpenMapAPI) == "pad"
+        and StartMapPan(true) then
+        UpdateHint()
+    end
+end
+
 map:HookScript("OnUpdate", function(_, elapsed)
     -- Native hover can start with the journal or menu covering the map.
     if QuestieGamepadMapTooltip ~= QuestieIcons.padTooltip
@@ -2738,7 +2765,10 @@ map:HookScript("OnUpdate", function(_, elapsed)
         end
     end
     if mapDragging then return end
-    if not combat then PollPanButton() end
+    if not combat then
+        if panInput.openUntil then panInput:TryOpenPan() end
+        PollPanButton()
+    end
     hintElapsed = hintElapsed + elapsed
     if hintElapsed < 0.1 then return end
     hintElapsed = 0
@@ -2746,7 +2776,12 @@ map:HookScript("OnUpdate", function(_, elapsed)
     if not combat then RefreshPanExitNode() end
     UpdateHint()
 end)
-map:HookScript("OnShow", UpdateHint)
+map:HookScript("OnShow", function()
+    if not InCombatLockdown() and panInput:UsesNativePad() then
+        panInput.openUntil = GetTime() + 1
+    end
+    UpdateHint()
+end)
 local function CloseMapTooltip()
     QuestieIcons.HidePadTooltip()
     if not addon.HideMapTooltip then return end
@@ -2775,6 +2810,7 @@ if InputDeviceIconSetManager and InputDeviceIconSetManager.RegisterActiveInputDe
     end)
 end
 map:HookScript("OnHide", function()
+    panInput.openUntil = nil
     addon.MarkDungeonEntrance(nil)
     panButtonPeers.count = nil
     readouts.SuppressOpenMap(false)
@@ -2810,6 +2846,7 @@ panInput:SetScript("OnEvent", function(_, event)
         end
         return
     end
+    panInput.openUntil = nil
     panButtonDown, panEnteredOnPress = nil, nil
     StopMapPan(false)
     panShortcut:Hide()
