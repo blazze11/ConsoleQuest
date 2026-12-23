@@ -3169,12 +3169,38 @@ if not cursorAPI then
         end
     end
 
+    -- Let Blizzard toggle its own focus. Only mirror a confirmed change
+    -- from this X press, never a tracker update or a map pin selection.
+    function input:FollowFocus(id)
+        local api = Questie.API
+        if not (api and api.isReady and api.SetFocusQuest and api.ClearFocusQuest) then return end
+        local before = GetQuestFocusState(id, true)
+        if before == nil then return end
+        C_Timer.After(0, function()
+            if self:SelectedQuest() ~= id or Questie.API ~= api or not api.isReady then return end
+            local ok, current = pcall(C_SuperTrack.GetSuperTrackedQuestID)
+            if not ok or (issecretvalue and issecretvalue(current)) then return end
+            if before and (current == 0 or current == nil) then
+                -- CQ's existing unfocus command verifies this exact owner
+                -- before calling Questie's untargeted ClearFocusQuest.
+                addon.ToggleQuestieFocus(id, true)
+            elseif not before and current == id then
+                -- The public command checks locations even without a CQ pin.
+                local called, focused = pcall(api.SetFocusQuest, id)
+                if called and IsMapValue(focused, "boolean") and focused then addon.CancelPendingAutoFocus() end
+            end
+        end)
+    end
+
     input:SetScript("OnGamePadButtonDown", function(self, key)
         if InCombatLockdown() then return end
         self:SetPropagateKeyboardInput(true)
-        if key ~= questDetailsKey or IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown() then return end
+        if key ~= questDetailsKey and key ~= questFocusKey then return end
+        if IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown() then return end
         local id = self:SelectedQuest()
-        if id and self:OpenQuest(id) then self:SetPropagateKeyboardInput(false) end
+        if not id then return end
+        if key == questFocusKey then return self:FollowFocus(id) end
+        if self:OpenQuest(id) then self:SetPropagateKeyboardInput(false) end
     end)
     function input:UpdateFocus()
         if self:HasListFocus() then
