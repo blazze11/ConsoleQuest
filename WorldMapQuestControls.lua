@@ -3245,48 +3245,37 @@ if not cursorAPI then
         return true
     end
 
-    -- Use only the quest legend's visual layout. Refreshing the whole footer
-    -- would deactivate and rebuild Blizzard's controller bindings.
-    function input:HideJournalPrompt()
-        if self.journalPrompt and self.journalPrompt:IsShown() then
-            self.journalPrompt:Hide()
-            self.journalLegend:InitializePrompts()
-        end
-    end
-    input:SetScript("OnHide", input.HideJournalPrompt)
-
+    -- A separate visual legend follows Blizzard's footer without registering
+    -- bindings or changing the buttons SmartNavigation visits.
     function input:UpdateJournalPrompt()
-        local footer = map.questLogFooter
-        local legend = footer and footer.inputLegend
-        if not (legend and legend:IsVisible() and self:SelectedRow()) then
-            return self:HideJournalPrompt()
+        local footer = map.questLogFooter and map.questLogFooter.inputLegend
+        local legend = self.journalLegend
+        if not (footer and footer:IsVisible() and self:SelectedRow()) then
+            if legend and legend:IsShown() then legend:Hide() end
+            return
         end
-        if legend ~= self.journalLegend then
-            self:HideJournalPrompt()
-            if not (legend.GetOrCreatePromptFrameUsingTemplateAndInputs and legend.InitializePrompts) then return end
-            local order = legend.promptFramesAddOrder
-            local count = order and #order
+        if not legend then
+            if not (InputPromptLegends and InputPromptLegends.CreateInputLegend) then return end
+            legend = InputPromptLegends.CreateInputLegend(self, "journalLegend", false)
             local prompt = legend:GetOrCreatePromptFrameUsingTemplateAndInputs("StandardOneIcon", {questActionsKey})
             prompt:SetPromptText("Field Journal")
             prompt:EnablePrompt()
-            -- Forever lays out slots in creation order. Move only our newly
-            -- appended slot ahead of Back, keeping all native prompts in order.
-            local back = footer.promptedBindingsByKey and footer.promptedBindingsByKey[mapBackKey]
-            if count and #order == count + 1 and back and back[1] and back[1].promptFrame then
-                for i = 1, count do
-                    if legend.promptFrames[order[i]] == back[1].promptFrame then
-                        table.insert(order, i, table.remove(order))
-                        break
-                    end
-                end
-            end
-            self.journalLegend, self.journalPrompt = legend, prompt
-        elseif self.journalPrompt:IsShown() then
-            return
+            prompt:Show()
+            legend:InitializePrompts()
         end
-        -- A native footer refresh hides all slots before showing its own.
-        self.journalPrompt:Show()
-        legend:InitializePrompts()
+        if self.journalAnchor ~= footer then
+            legend:ClearAllPoints()
+            legend:SetPoint("RIGHT", footer, "LEFT", -4, 0)
+            -- The default legend level puts its top edge behind the map border.
+            -- Match the visible slots, which Blizzard layers above the focus glow.
+            local slot, native = legend.promptContainerFrame, footer.promptContainerFrame
+            if slot and native then
+                slot:SetFrameStrata(native:GetFrameStrata())
+                slot:SetFrameLevel(native:GetFrameLevel())
+            end
+            self.journalAnchor = footer
+        end
+        if not legend:IsShown() then legend:Show() end
     end
 
     input:SetScript("OnGamePadButtonDown", function(self, key)

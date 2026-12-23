@@ -59,7 +59,7 @@ Open **Field Journal → Addon Settings** and choose **NPC Tooltips** or **Map T
 
 ## Map controls
 
-In Forever’s **Gamepad UI**, highlight a quest or header in the World Map quest list. Press **RB (Field Journal)** to open the journal, then **B (Close)** from its main menu to return to the same selection. The RB prompt appears in Blizzard’s quest-list footer. This works with or without OpenMap, outside combat.
+In Forever’s **Gamepad UI**, highlight a quest or header in the World Map quest list. Press **RB (Field Journal)** to open the journal, then **B (Close)** from its main menu to return to the same selection. The RB prompt appears beside Blizzard’s footer. This works with or without OpenMap, outside combat.
 
 On a quest, press **A (Open Quest Details)** to open Console Quest’s details. **B (Back)** returns to that quest. In combat or while Questie loads, Blizzard handles A.
 
