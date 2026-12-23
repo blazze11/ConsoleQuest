@@ -278,6 +278,59 @@ addon.foreverDungeonTrackingQuests = {
     [16985] = {99019, 99020, 99025}, -- Shaper's Terrace, Heart of Flesh, Heart of Stone
 }
 
+-- Accepted quests with individual objectives in other dungeons. Keep these
+-- out of catalogue rows and counts. Only look up targets for known quests.
+local sourceQuests = {}
+-- Four Dungeon Set upgrade stages, including Horde paladins and Alliance shamans.
+for id = 84147, 84210 do sourceQuests[id] = true end
+for id = 97411, 97414 do sourceQuests[id] = true end
+for id = 97447, 97450 do sourceQuests[id] = true end
+for _, id in ipairs({
+    4463, 4482, 4483, 7484, 7485, 98685, -- Librams
+    5063, 5067, 5068, 5124, 8869, -- Crafted gear and Sweet Serenity
+    7642, 97179, 7668, 6569, 8950, -- Paladin supplies, Darkreaver, Oculus, Instigator
+    9319, 9386, -- A Light in Dark Places
+}) do sourceQuests[id] = true end
+addon.foreverDungeonSourceQuests = sourceQuests
+
+-- QuestieDB item/object IDs, cross-checked against Forever boss loot and
+-- NeedRoll's set sources. Include ordinary creatures as well as bosses.
+-- A turn-in inside the instance still matters after the last item drops.
+addon.foreverDungeonSources = {
+    lbrs = {
+        item = {16670, 16673, 16676, 16679, 16680, 16681, 16683, 16685, 16696,
+            16703, 16710, 16712, 16713, 16715, 16716, 16717, 16718, 16735, 16736,
+            12812, 16786}, -- Unfired Plate Gauntlets, Black Dragonspawn Eye
+        object = {181347},
+    },
+    ubrs = {
+        item = {16666, 16669, 16672, 16673, 16674, 16680, 16681, 16683, 16688, 16690,
+            16695, 16696, 16700, 16703, 16706, 16713, 16717, 16721, 16726, 16729,
+            16730, 16733, 16735, 12731}, -- Pristine Hide of the Beast
+    },
+    [2057] = { -- Scholomance
+        item = {16667, 16671, 16677, 16684, 16685, 16686, 16689, 16693, 16698,
+            16701, 16702, 16705, 16707, 16710, 16711, 16714, 16716, 16720, 16722,
+            16727, 16731, 16734, 12736, 12753, 18880, 20520},
+        object = {181349},
+    },
+    stratholmeLiving = {
+        item = {16671, 16681, 16682, 16685, 16692, 16697, 16702, 16708, 16710,
+            16714, 16717, 16723, 16724, 16725, 16736, 12734, 13180, 13351},
+        object = {181348},
+    },
+    stratholmeUndead = {
+        item = {16668, 16671, 16675, 16678, 16681, 16685, 16687, 16691, 16694,
+            16697, 16699, 16702, 16704, 16709, 16710, 16714, 16716, 16719, 16722,
+            16723, 16728, 16732, 16736, 16737, 12735, 13180},
+    },
+    [1584] = {item = {11751, 11752, 11753}}, -- Blackrock Depths, Dark Coffer
+    direMaulWest = {item = {282712}, turnIn = {98685}},
+    direMaulNorth = {object = {181346}, turnIn = {98685}},
+    [1581] = {turnIn = {7938}}, -- Your Fortune Awaits You...
+    [718] = {turnIn = {7944}},
+}
+
 -- These quests belong to the area guide but their objectives are outside the instance.
 addon.foreverDungeonOutdoorQuests = {
     [1581] = {167, 168}, -- The Deadmines entrance tunnels
