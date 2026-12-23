@@ -3258,7 +3258,7 @@ if not cursorAPI then
             if not (InputPromptLegends and InputPromptLegends.CreateInputLegend) then return end
             legend = InputPromptLegends.CreateInputLegend(self, "journalLegend", false)
             local prompt = legend:GetOrCreatePromptFrameUsingTemplateAndInputs("StandardOneIcon", {questActionsKey})
-            prompt:SetPromptText("Field Journal")
+            prompt:SetPromptText("Console Quest")
             prompt:EnablePrompt()
             prompt:Show()
             legend:InitializePrompts()
