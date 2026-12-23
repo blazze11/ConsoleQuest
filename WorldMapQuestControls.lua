@@ -498,16 +498,20 @@ function panInput:HasPadCanvasFocus()
         and not (map.ScrollContainer and map.ScrollContainer.gamepadCursorLinesActive == false)
 end
 
+function panInput:HasPadFilter()
+    local filter = map.WorldMapTrackingOptionsButton
+    return self:UsesNativePad() and filter and filter.IsMenuOpen and filter:IsMenuOpen()
+        and addon.GetOpenMapDisplay(OpenMapAPI) == "pad"
+end
+
 -- The tracking dropdown takes input away from the canvas, but OpenMap
 -- still draws its gold diamond. Keep only that overlay hidden until the
 -- filter closes. Blizzard owns the menu arrow and all menu input.
 panInput.padPointerHidden = false
 function panInput:UpdatePadPointer(reset)
     local hide = false
-    if not reset and self:UsesNativePad() then
-        local filter = map.WorldMapTrackingOptionsButton
-        hide = (padPan and padPan.native) or (filter and filter.IsMenuOpen and filter:IsMenuOpen()
-            and addon.GetOpenMapDisplay(OpenMapAPI) == "pad") or false
+    if not reset then
+        hide = (padPan and padPan.native) or self:HasPadFilter() or false
     end
     if hide ~= self.padPointerHidden then
         self.padPointerHidden = hide
@@ -811,7 +815,12 @@ local function StopMapPan(restoreCursor)
     if panDestinationQuest then addon.CancelCenteredQuestPin() end
     panDestinationQuest = nil
     local native = padPan and padPan.native
-    if native then padQuest:Clear() end
+    if native then
+        padQuest:Clear()
+        -- Either update script can see the dropdown first. Save the last
+        -- pan position before releasing the buttons and both sticks.
+        if panInput:HasPadFilter() then panInput.filterView = padPan end
+    end
     padPan = nil
     if native then panInput:UpdatePadPointer() end
     panZoneInfo = nil
@@ -917,16 +926,18 @@ local function GetSelectedMapPin(view, display)
 end
 
 local SetMapCursorBindings
-local function StartMapPan(useStartMode)
+local function StartMapPan(useStartMode, held)
     local view, display = GetPanView()
     if not view or GetOpenMenu() or GetCurrentKeyBoardFocus() then return end
     if panInput:IsShown() then return true end
     local mode = useStartMode and not padQuest.id and not addon.IsQuestMapCenterPending() and addon.GetPanStartMode()
     local selectedPin = mode == "pin" and GetSelectedMapPin(view, display)
     if display == "pad" then
+        if held then panInput:ApplyPadView(view, held.x, held.y, held.zoom) end
         local x, y, zoom = view.ViewNow()
         if not (x and y and zoom) then return end
         padPan = {x = x, y = y, zoom = zoom, native = panInput:UsesNativePad()}
+        if held then padPan.waitForNeutral = true end
         if padPan.native then panInput:UpdatePadPointer() end
     elseif view.db and view.db.autoSwitch == true then
         -- Keep the host map and quest list stable until panning stops.
@@ -1123,7 +1134,7 @@ function panInput:ApplyPadView(view, x, y, zoom)
     local currentX, currentY, currentZoom = view.ViewNow()
     if x ~= currentX or y ~= currentY or zoom ~= currentZoom then
         view.ShowNow(x, y, zoom)
-        padPan.x, padPan.y, padPan.zoom = view.ViewNow()
+        if padPan then padPan.x, padPan.y, padPan.zoom = view.ViewNow() end
     end
 end
 
@@ -2978,12 +2989,32 @@ function panInput:UpdatePadFocus()
         end
     end
     if panQuestPanel then return end
+    -- OpenMap polls the right stick even with pan off. Hold the view from
+    -- the map's update script so Blizzard keeps exclusive menu navigation.
+    if self:HasPadFilter() then
+        if padPan and padPan.native then StopMapPan(false) end
+        self:UpdatePadPointer()
+        local view, display = GetPanView()
+        if display ~= "pad" then
+            self.filterView = nil
+            return
+        end
+        if not self.filterView then
+            local x, y, zoom = view.ViewNow()
+            if not (x and y and zoom) then return end
+            self.filterView = {x = x, y = y, zoom = zoom}
+        end
+        local held = self.filterView
+        return self:ApplyPadView(view, held.x, held.y, held.zoom)
+    end
+    local held = self.filterView
+    self.filterView = nil
     if not self:HasNativeMapFocus() then
         if padPan and padPan.native then StopMapPan(false) end
         self:UpdatePadPointer()
         return
     end
-    if not self:IsShown() and StartMapPan(true) then UpdateHint() end
+    if not self:IsShown() and StartMapPan(not held, held) then UpdateHint() end
 end
 
 map:HookScript("OnUpdate", function(_, elapsed)
@@ -3059,6 +3090,7 @@ map:HookScript("OnHide", function()
     panButtonDown, panEnteredOnPress = nil, nil
     SetMapCursorBindings(nil)
     StopMapPan(false)
+    panInput.filterView = nil
     panInput:UpdatePadPointer(true)
     panButton:Hide()
     panShortcut:Hide()
@@ -3090,6 +3122,7 @@ panInput:SetScript("OnEvent", function(_, event)
     padQuest:Clear()
     panButtonDown, panEnteredOnPress = nil, nil
     StopMapPan(false)
+    panInput.filterView = nil
     panInput:UpdatePadPointer(true)
     panShortcut:Hide()
     panButton:Hide()

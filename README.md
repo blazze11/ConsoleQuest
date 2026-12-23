@@ -67,7 +67,7 @@ For quest actions in Gamepad UI, center the reticle on a quest pin and press **A
 
 In **Quest Details**, press **X (Show on map)** or **X (Show turn-in)**. Gamepad UI can center on the destination even without a Questie icon. A temporary quest marker appears if the location is known and the pin is missing. It disappears when you pan away. If only the zone is known, the map shows that zone. Your waypoints stay in place.
 
-When you open the Field Journal from the map, the map holds its position and zoom. Let both sticks return to center after closing the journal to resume panning. **Select** releases pan when you leave map focus.
+In Gamepad UI, the map holds its position and zoom while the Field Journal or map filters are open. After closing either, let both sticks return to center to resume panning and zooming. **Select** releases pan when you leave map focus.
 
 With **ConsolePort**, press **R3** to switch between pan mode and the regular cursor. In pan mode, press **Y (Center pin)** to center the highlighted icon. Gamepad UI leaves **Y** to the game.
 
