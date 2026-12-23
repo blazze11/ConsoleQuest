@@ -22,7 +22,7 @@ end
 
 -- Map a quest item only when a single source is known. A boss that happens
 -- to drop the same supplies as ordinary creatures isn't a required kill.
-local otherSources = {"objectDrops", "itemDrops", "vendors"}
+local otherSources = {"objectDrops", "itemDrops", "vendors", "questRewards"}
 local function SoleDropSource(item)
     local sources = data.Item(item, "npcDrops")
     if type(sources) ~= "table" or next(sources) ~= 1 or next(sources, 1) then return end
@@ -89,15 +89,16 @@ local function MarkQuestBosses(dungeon, rows, summary)
         end
     end
     summary = summary or addon.GetDungeonQuestSummary(dungeon)
-    local available = summary and summary.availableIds
+    local available = summary and summary.availableIds or {}
     local weekly = addon.GetDungeonWeeklyQuests(dungeon.id)[1]
-    -- Some accepted gear quests require a boss drop outside the dungeon
-    -- catalogue. Keep these out of the quest strip and tracker filter.
+    -- Journal offers and accepted gear quests can require a boss drop
+    -- outside the catalogue. Keep these additions local to boss sorting.
     local candidates = addon.GetDungeonObjectiveIDs(dungeon)
+    for id in pairs(available) do candidates[id] = true end
     for id in pairs(addon.GetJournalQuestLogIDs() or {}) do candidates[id] = true end
     for id in pairs(candidates) do
         local active = addon.IsQuestInLog(id, true)
-        if active or (active == false and ((available and available[id]) or (weekly and weekly.id == id))) then
+        if active or (active == false and (available[id] or (weekly and weekly.id == id))) then
             MarkQuest(byNpc, id, active)
         end
     end
