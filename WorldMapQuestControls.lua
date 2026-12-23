@@ -3145,7 +3145,7 @@ if not cursorAPI then
         end
     end
 
-    function input:OpenQuest(id)
+    function input:OpenQuest(id, actions)
         local function OnClose(leavingForAction)
             cursorState.panel = nil
             if leavingForAction then return end
@@ -3159,7 +3159,7 @@ if not cursorAPI then
                 end
             end)
         end
-        if addon.OpenWorldMapQuestDetails(id, nil, OnClose, false) then
+        if addon.OpenWorldMapQuestDetails(id, nil, OnClose, false, actions) then
             cursorState.panel = true
             local row = self:QuestRow(id)
             if row and GameTooltip and not GameTooltip:IsForbidden() and GameTooltip:IsOwned(row) then
@@ -3192,14 +3192,36 @@ if not cursorAPI then
         end)
     end
 
+    if Menu and Menu.ModifyMenu and Menu.GetManager then
+        -- Blizzard also uses this tag for waypoints and mouse right-clicks.
+        -- Match only the quest row whose Y press opened this menu.
+        Menu.ModifyMenu("MENU_QUEST_MAP_LOG_TITLE", function(owner, description)
+            local id = input.moreQuest
+            if not id or input:SelectedQuest() ~= id or input:QuestRow(id) ~= owner
+                or not addon.IsQuestieReady() then return end
+            input.moreQuest = nil
+            description:CreateButton("Console Quest Actions", function()
+                -- Let More close and give the quest list its input back.
+                C_Timer.After(0, function()
+                    if input:SelectedQuest() == id then input:OpenQuest(id, true) end
+                end)
+            end)
+        end)
+    end
+
     input:SetScript("OnGamePadButtonDown", function(self, key)
         if InCombatLockdown() then return end
         self:SetPropagateKeyboardInput(true)
-        if key ~= questDetailsKey and key ~= questFocusKey then return end
+        if key ~= questDetailsKey and key ~= questFocusKey and key ~= "PAD4" then return end
         if IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown() then return end
         local id = self:SelectedQuest()
         if not id then return end
         if key == questFocusKey then return self:FollowFocus(id) end
+        if key == "PAD4" then
+            self.moreQuest = id
+            C_Timer.After(0, function() self.moreQuest = nil end)
+            return
+        end
         if self:OpenQuest(id) then self:SetPropagateKeyboardInput(false) end
     end)
     function input:UpdateFocus()
