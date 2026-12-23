@@ -63,7 +63,9 @@ With **OpenMap** and Forever’s **Gamepad UI**, press **D-pad Left** from the q
 
 For quest actions in Gamepad UI, center the reticle on a quest pin and press **A (Details)**. Select a quest if several overlap. In Quest Details, press **RB (Actions)** when available or **B (Back)** to go back.
 
-With **ConsolePort**, press **R3** to switch between pan mode and the regular cursor. In either setup, use the left stick to move the map under the reticle, the right stick to zoom, and **L3** to place a marker.
+With **ConsolePort**, press **R3** to switch between pan mode and the regular cursor. In pan mode, press **Y (Center pin)** to center the highlighted icon. Gamepad UI leaves **Y** to the game.
+
+In either setup, use the left stick to move the map under the reticle, the right stick to zoom, and **L3** to place a marker.
 
 Hold **LB** for one second to fill the gold ring around the **LB** icon. Release early to cancel. Releasing when the ring turns green and the prompt says **Release to clear** removes markers across all zones, including saved OpenMap pins and TomTom waypoints.
 

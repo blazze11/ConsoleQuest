@@ -1172,7 +1172,7 @@ end
 
 panInput:SetScript("OnGamePadButtonDown", function(self, key)
     if InCombatLockdown() or panQuestPanel then return end
-    if padPan and padPan.native and (key == mapBackKey or key == panKey) then
+    if padPan and padPan.native and (key == mapBackKey or key == panKey or key == panCenterKey) then
         return self:SetPropagateKeyboardInput(true)
     end
     if key == panClearKey then
@@ -1201,7 +1201,7 @@ panInput:SetScript("OnGamePadButtonDown", function(self, key)
 end)
 panInput:SetScript("OnGamePadButtonUp", function(self, key)
     if InCombatLockdown() or panQuestPanel then return end
-    if padPan and padPan.native and (key == mapBackKey or key == panKey) then
+    if padPan and padPan.native and (key == mapBackKey or key == panKey or key == panCenterKey) then
         return self:SetPropagateKeyboardInput(true)
     end
     if key == panClearKey then
@@ -2382,10 +2382,13 @@ local function UpdatePanHints(view, freshZone)
         {questDetailsKey, "A", dungeon and journalTitles.dungeons or "Details",
             reserve = journalTitles.dungeons, disabled = not (dungeon or CanOpenPinQuestPanel(id))},
         {questFocusKey, "X", QuestFocusLabel(focused), reserve = "Unfocus", disabled = focused == nil},
-        {panCenterKey, "Y", "Center pin", disabled = not hasTarget},
-        {mapBackKey, "B", "Back"},
     }
-    if padPan and padPan.native then table.remove(prompts, 4) end
+    if padPan and padPan.native then
+        table.remove(prompts, 4)
+    else
+        prompts[#prompts + 1] = {panCenterKey, "Y", "Center pin", disabled = not hasTarget}
+    end
+    prompts[#prompts + 1] = {mapBackKey, "B", "Back"}
     SetMapPrompts(prompts, "pan")
 end
 
