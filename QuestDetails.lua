@@ -2978,7 +2978,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
     self.accessTop = nil
     if self.accessHeader then self.accessHeader:Hide() end
     questLogStrip:SetShown(self.questList == true)
-    questLogSummary:SetShown(self.questList == true or self.trackShelf ~= nil or accessIndex ~= nil)
+    questLogSummary:SetShown(self.questList == true or self.trackShelf ~= nil)
     questLogSummary:SetTextColor(unpack(colors.secondary))
     local rowPool = self.trackShelf == "tracked" and trackedChainRows or defaultRows
     if rows ~= rowPool then
@@ -3235,7 +3235,6 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         end
     elseif accessIndex then
         local _, areas = addon.GetDungeonCatalogue()
-        questLogSummary:SetText(#accessIndex .. (#accessIndex == 1 and " destination" or " destinations"))
         for _, raid in ipairs({false, true}) do
             local items = {}
             for _, item in ipairs(accessIndex) do
