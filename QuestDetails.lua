@@ -1455,10 +1455,41 @@ addon.JournalRewardTooltip = rewardTooltip
 rewardTooltip:SetClampedToScreen(true)
 rewardTooltip:Hide()
 
+local function PositionRewardTooltip(tip, row)
+    local left, right = card:GetLeft(), card:GetRight()
+    local rowLeft, rowRight = row:GetLeft(), row:GetRight()
+    if not (left and right and rowLeft and rowRight) then
+        HideReward()
+        return
+    end
+    -- Measure the finished tooltip in its own UI units. Keep the preferred
+    -- side when it fits, otherwise use the side with more room.
+    local scale = tip:GetEffectiveScale()
+    local panelScale = card:GetEffectiveScale() / scale
+    local screenScale = UIParent:GetEffectiveScale() / scale
+    left, right = left * panelScale, right * panelScale
+    local before = left - UIParent:GetLeft() * screenScale
+    local after = UIParent:GetRight() * screenScale - right
+    local gap = 8
+    local onRight = card.alignLeft
+    if (onRight and after or before) < tip:GetWidth() + gap then
+        onRight = after > before
+    end
+
+    -- Follow the hovered row vertically while clearing the panel border.
+    local rowScale = row:GetEffectiveScale() / scale
+    tip:ClearAllPoints()
+    if onRight then
+        tip:SetPoint("TOPLEFT", row, "TOPRIGHT", right - rowRight * rowScale + gap, 0)
+    else
+        tip:SetPoint("TOPRIGHT", row, "TOPLEFT", left - rowLeft * rowScale - gap, 0)
+    end
+end
+
 local function ShowReward(row)
     local item = row.reward
     local tip = rewardTooltip
-    tip:SetOwner(card, card.alignLeft and "ANCHOR_RIGHT" or "ANCHOR_LEFT")
+    tip:SetOwner(card, "ANCHOR_NONE")
     local link = SetRewardTooltipItem(tip, item, card.questId)
     if tip:NumLines() == 0 then tip:AddLine(item.name) end
     local price = itemInfo and (link or item.itemId) and select(12, pcall(itemInfo, link or item.itemId))
@@ -1471,6 +1502,7 @@ local function ShowReward(row)
         tip:AddLine("Vendor price unavailable", unpack(colors.muted))
     end
     tip:Show()
+    PositionRewardTooltip(tip, row)
 end
 
 -- Reapply the vendor line when refreshing an open reward's quest text.
