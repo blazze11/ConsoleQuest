@@ -1185,6 +1185,10 @@ panInput:SetScript("OnGamePadButtonDown", function(self, key)
         UpdatePanButtonState(true, true)
     end
     if panQuestKeys[key] then
+        if key == questActionsKey and padPan and padPan.native then
+            panQuestPresses[key] = self:HasNativeMapFocus() and {journal = true} or nil
+            return PanCancelDown(self, true)
+        end
         UpdatePanPreview(true)
         -- A progress update can change Focus to Unfocus or switch the
         -- provider while X is held, even when the pin itself stays put.
@@ -1223,6 +1227,12 @@ panInput:SetScript("OnGamePadButtonUp", function(self, key)
         panQuestPresses[key] = nil
         self:SetPropagateKeyboardInput(false)
         if not pressed then return end
+        if pressed.journal then
+            if not self:HasNativeMapFocus() then return end
+            return OpenPanPanel(function(onClose)
+                if self:HasNativeMapFocus() then return addon.OpenWorldMapJournal(onClose) end
+            end)
+        end
         local id, name, focused, useQuestie = GetPanQuestTarget(key)
         if id ~= pressed.id or focused ~= pressed.focused or useQuestie ~= pressed.useQuestie then return end
         if key == questFocusKey then
@@ -2332,7 +2342,8 @@ local function UpdatePanHints(view, freshZone)
         {panKey, "R3", "Exit pan"},
         {panClearKey, "LB", clearReady and "Release to clear" or "Hold: clear all pins",
             indicator = clearHold, reserve = clearReady and "Hold: clear all pins" or "Release to clear"},
-        {questActionsKey, "RB", "Actions", disabled = not CanOpenPinQuestPanel(id)},
+        padPan and padPan.native and {questActionsKey, "RB", "Field Journal"}
+            or {questActionsKey, "RB", "Actions", disabled = not CanOpenPinQuestPanel(id)},
         {panTooltipKey, "LT", panHover and panHover.mode == "normal" and "Hide tooltip" or "Tooltip",
             reserve = "Hide tooltip", disabled = not hasTarget},
         {panExpandedTooltipKey, "RT", panHover and panHover.mode == "expanded" and "Hide expanded" or "Expanded tooltip",
@@ -2744,13 +2755,17 @@ end
 local hintElapsed = 0
 -- Match the lifetime of the controller cursor. Blizzard handles Back and
 -- focus changes. A journal opened from a pin keeps its own Back action.
+function panInput:HasNativeMapFocus()
+    return self:UsesNativePad() and map:IsCanvasGamepadFocus()
+        and (not SoftCursor or SoftCursor:IsShown()) and not HasFreeMapCursor()
+        and not (map.IsQuestFocused and map:IsQuestFocused()) and not (map.IsQuestDetailsFocused and map:IsQuestDetailsFocused())
+        and not (SpellIsTargeting and SpellIsTargeting()) and not GetCurrentKeyBoardFocus() and not GetOpenMenu()
+        and not cursorState.panel and select(2, GetPanView()) == "pad"
+end
+
 function panInput:UpdatePadFocus()
     if panQuestPanel then return end
-    if not self:UsesNativePad() or not map:IsCanvasGamepadFocus()
-        or (SoftCursor and not SoftCursor:IsShown()) or HasFreeMapCursor()
-        or (map.IsQuestFocused and map:IsQuestFocused()) or (map.IsQuestDetailsFocused and map:IsQuestDetailsFocused())
-        or (SpellIsTargeting and SpellIsTargeting()) or GetCurrentKeyBoardFocus() or GetOpenMenu() or cursorState.panel
-        or select(2, GetPanView()) ~= "pad" then
+    if not self:HasNativeMapFocus() then
         if padPan and padPan.native then StopMapPan(false) end
         return
     end

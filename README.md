@@ -59,7 +59,9 @@ Open **Field Journal → Addon Settings** and choose **NPC Tooltips** or **Map T
 
 ## Map controls
 
-With **OpenMap** and Forever’s **Gamepad UI**, press **D-pad Left** from the quest list to move to the map. Outside combat, Console Quest uses its centered reticle whenever the map has focus. In Quest Details, press **B (Back)** to return to the reticle. On the map, **B** performs the game’s normal Back action.
+With **OpenMap** and Forever’s **Gamepad UI**, press **D-pad Left** from the quest list to move to the map. Outside combat, Console Quest uses its centered reticle whenever the map has focus. Press **RB (Field Journal)** anywhere on the map, even without a quest pin. Press **B (Close)** in the main journal menu to return to the reticle. On the map, **B** performs the game’s normal Back action.
+
+For quest actions in Gamepad UI, center the reticle on a quest pin and press **A (Details)**. Select a quest if several overlap. In Quest Details, press **RB (Actions)** when available or **B (Back)** to go back.
 
 With **ConsolePort**, press **R3** to switch between pan mode and the regular cursor. In either setup, use the left stick to move the map under the reticle, the right stick to zoom, and **L3** to place a marker.
 
