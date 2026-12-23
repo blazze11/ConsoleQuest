@@ -894,7 +894,7 @@ local function StartMapPan(useStartMode)
         panSettings = view.db
         panSettings.autoSwitch = false
     end
-    panInput.pendingPan = nil
+    if panInput.padSession then panInput.padSession.onCanvas = true end
     addon.CancelCenteredQuestPin()
     SetMapCursorBindings(nil)
     local cursor = ConsolePortCursor
@@ -2727,26 +2727,30 @@ do
 end
 
 local hintElapsed = 0
--- Allow a short delay for OpenMap to build its view. Forever can then keep
--- focus in the quest list indefinitely, until D-pad Left reaches the map.
--- Start once per opening so Back and R3 can return to normal navigation.
-function panInput:TryOpenPan()
-    local pending = self.pendingPan
-    if (pending.viewDeadline and GetTime() > pending.viewDeadline)
-        or not self:UsesNativePad() or HasFreeMapCursor()
-        or (SpellIsTargeting and SpellIsTargeting()) or GetCurrentKeyBoardFocus() or GetOpenMenu()
-        or (GameMenuFrame and GameMenuFrame:IsShown()) or cursorState.panel then
-        self.pendingPan = nil
+-- Follow Blizzard's focus instead of binding D-pad Left/Right. Back and R3
+-- release pan for this visit, until focus leaves the canvas and comes back.
+function panInput:UpdatePadFocus()
+    if panQuestPanel then return end
+    local session = self.padSession
+    if (session.viewDeadline and GetTime() > session.viewDeadline) or not self:UsesNativePad() then
+        self.padSession = nil
         return
     end
     if addon.GetOpenMapDisplay(OpenMapAPI) ~= "pad" then
-        if not pending.viewDeadline then self.pendingPan = nil end
+        if not session.viewDeadline then self.padSession = nil end
         return
     end
-    pending.viewDeadline = nil
+    session.viewDeadline = nil
     if not map:IsCanvasGamepadFocus() or (map.IsQuestFocused and map:IsQuestFocused())
-        or (map.IsQuestDetailsFocused and map:IsQuestDetailsFocused()) then return end
-    self.pendingPan = nil
+        or (map.IsQuestDetailsFocused and map:IsQuestDetailsFocused()) then
+        session.onCanvas = false
+        if padPan and padPan.native then StopMapPan(false) end
+        return
+    end
+    if session.onCanvas then return end
+    session.onCanvas = true
+    if HasFreeMapCursor() or (SpellIsTargeting and SpellIsTargeting()) or GetCurrentKeyBoardFocus()
+        or GetOpenMenu() or (GameMenuFrame and GameMenuFrame:IsShown()) or cursorState.panel then return end
     if StartMapPan(true) then UpdateHint() end
 end
 
@@ -2772,7 +2776,7 @@ map:HookScript("OnUpdate", function(_, elapsed)
     end
     if mapDragging then return end
     if not combat then
-        if panInput.pendingPan then panInput:TryOpenPan() end
+        if panInput.padSession then panInput:UpdatePadFocus() end
         PollPanButton()
     end
     hintElapsed = hintElapsed + elapsed
@@ -2784,7 +2788,7 @@ map:HookScript("OnUpdate", function(_, elapsed)
 end)
 map:HookScript("OnShow", function()
     if not InCombatLockdown() and panInput:UsesNativePad() and map.IsCanvasGamepadFocus then
-        panInput.pendingPan = {viewDeadline = GetTime() + 1}
+        panInput.padSession = {viewDeadline = GetTime() + 1}
     end
     UpdateHint()
 end)
@@ -2816,7 +2820,7 @@ if InputDeviceIconSetManager and InputDeviceIconSetManager.RegisterActiveInputDe
     end)
 end
 map:HookScript("OnHide", function()
-    panInput.pendingPan = nil
+    panInput.padSession = nil
     addon.MarkDungeonEntrance(nil)
     panButtonPeers.count = nil
     readouts.SuppressOpenMap(false)
@@ -2852,7 +2856,7 @@ panInput:SetScript("OnEvent", function(_, event)
         end
         return
     end
-    panInput.pendingPan = nil
+    panInput.padSession = nil
     panButtonDown, panEnteredOnPress = nil, nil
     StopMapPan(false)
     panShortcut:Hide()

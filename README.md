@@ -59,7 +59,7 @@ Open **Field Journal → Addon Settings** and choose **NPC Tooltips** or **Map T
 
 ## Map controls
 
-With **OpenMap** and Forever’s **Gamepad UI**, pan mode starts when the map first gets focus. If the quest list opens first, press **D-pad Left** to move to the map. A single centered reticle should appear. With **ConsolePort**, press **R3** to enter pan mode.
+With **OpenMap** and Forever’s **Gamepad UI**, press **D-pad Left** from the quest list to move to the map. Pan mode starts with a single centered reticle each time you return to the map. With **ConsolePort**, press **R3** to enter pan mode.
 
 Use the left stick to move the map under the reticle, the right stick to zoom, and **L3** to place a marker. Press **R3** to switch between pan mode and the regular cursor.
 
