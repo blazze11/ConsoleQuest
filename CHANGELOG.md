@@ -2,7 +2,9 @@
 
 ## 1.2.0 for WoW Forever
 
-**ConsolePort** remains the recommended controller setup. You can now also use **Blizzard’s Gamepad UI** to open the Field Journal and Quest Details from the world map.
+**Every Console Quest menu has been redesigned.** The Field Journal and Addon Settings have new icons. Quest lists, dungeon guides and loot panels now use consistent spacing and selection highlights.
+
+**Controller support** — ConsolePort remains the recommended setup. You can also use Blizzard’s Gamepad UI to open the Field Journal and Quest Details from the world map.
 
 - **World Map** — Select Questie markers with the OpenMap reticle. In pan mode, use LT for a quick look or RT for quest details, rewards and follow-ups.
 - **Dungeons** — Find entrances, search for groups and sort bosses by quest priority. Browse all boss drops together and compare gear.
