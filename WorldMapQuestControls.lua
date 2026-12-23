@@ -3266,6 +3266,13 @@ if not cursorAPI then
         if self.journalAnchor ~= footer then
             legend:ClearAllPoints()
             legend:SetPoint("RIGHT", footer, "LEFT", -4, 0)
+            -- The default legend level puts its top edge behind the map border.
+            -- Match the visible slots, which Blizzard layers above the focus glow.
+            local slot, native = legend.promptContainerFrame, footer.promptContainerFrame
+            if slot and native then
+                slot:SetFrameStrata(native:GetFrameStrata())
+                slot:SetFrameLevel(native:GetFrameLevel())
+            end
             self.journalAnchor = footer
         end
         if not legend:IsShown() then legend:Show() end
