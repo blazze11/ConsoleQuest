@@ -2543,7 +2543,7 @@ local function UpdatePanHints(view, freshZone)
         {panKey, "R3", "Exit pan"},
         {panClearKey, "LB", clearReady and "Release to clear" or "Hold: clear all pins",
             indicator = clearHold, reserve = clearReady and "Hold: clear all pins" or "Release to clear"},
-        padPan and padPan.native and {questActionsKey, "RB", "Field Journal"}
+        padPan and padPan.native and {questActionsKey, "RB", "Console Quest"}
             or {questActionsKey, "RB", "Actions", disabled = not CanOpenPinQuestPanel(id)},
         {panTooltipKey, "LT", panHover and panHover.mode == "normal" and "Hide tooltip" or "Tooltip",
             reserve = "Hide tooltip", disabled = not canTooltip},
