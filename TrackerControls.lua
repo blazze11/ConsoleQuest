@@ -50,7 +50,7 @@ title:SetJustifyH("LEFT")
 title:SetMaxLines(1)
 title:SetTextColor(unpack(colors.heading))
 title:SetText("Tracker controls")
-local selection = addon.CreateFrame("Frame", "TrackerSummary", chrome)
+local selection = addon.CreateFrame("Button", "TrackerSummary", chrome)
 do
     local width = panelWidth - 2 * headerInset
     local sizes = addon.JournalRowSizes
@@ -79,9 +79,13 @@ do
     selection:SetPoint("TOPLEFT", strip, "BOTTOMLEFT", 0, -sizes.gap)
     selection:SetWidth(width)
     addon.CreateJournalSelection(selection)
+    selection:RegisterForClicks("LeftButtonUp")
+    addon.EnableJournalBack(selection)
+    selection:SetScript("OnClick", function(self)
+        if self:IsVisible() then addon.ActivateJournalPrompt("PAD1") end
+    end)
     local icon = selection:CreateTexture(nil, "ARTWORK")
     icon:SetSize(22, 22)
-    icon:SetPoint("LEFT", 6, 0)
     addon.SnapJournalTexture(icon)
     local name = Label(selection, "LEFT", colors.questTitle)
     local hint = Label(selection, "LEFT", colors.secondary)
@@ -126,7 +130,18 @@ do
         local marker, detail
         if entry then marker, detail = Summary(entry) end
         icon:SetShown(entry ~= nil)
-        if marker then addon.SetJournalIconTexture(icon, addon.GetJournalIcon(marker), entry.id) end
+        if marker then
+            local art = self.headerIcons[entry.key] or (entry.heading and entry.depth == 1 and self.headerIcons.zone)
+            icon:SetPoint("LEFT", 6 + (art and art.offset or 0), 0)
+            if art then
+                -- A reused quest icon can still have a PvP or event tint.
+                icon:SetVertexColor(1, 1, 1)
+                icon:SetTexture(art.path)
+                icon:SetTexCoord(unpack(art.coords))
+            else
+                addon.SetJournalIconTexture(icon, addon.GetJournalIcon(marker), entry.id)
+            end
+        end
         name:SetText(entry and entry.text or "No tracked quests")
         hint:SetText(detail or "")
         hint:SetShown(not not detail)
@@ -997,20 +1012,28 @@ do
     end
     local trackerIcon = JournalSprite(crosshair .. "UICampaignQuestCrosshair2x", 135, 363, 0, 512)
     local mapIcon = JournalSprite("Interface\\Crosshair\\UIDirectionsCrosshair2x", 261, 67)
+    local headerIcons = {
+        ["field:all"] = trackerIcon,
+        ["field:quests"] = JournalSprite(crosshair .. "UICrosshairWorkOrders2x", 261, 101, -2),
+        ["field:scope"] = JournalSprite(crosshair .. "UIBuyCrosshair2x", 261, 67, -2),
+        ["field:run"] = JournalSprite(crosshair .. "UIAttackCrosshair2x", 261, 67),
+        ["field:chains"] = mapIcon,
+        ["field:attunements"] = JournalSprite(crosshair .. "UILockCrosshair2x", 261, 67, -2),
+        zone = {path = crosshair .. "MapPinCursor", coords = {0, 1, 0, 1}},
+    }
+    selection.headerIcons = headerIcons
     mainMenu = CreatePanelMenu("Field Journal", {
         {"Restore quest tracker", "restore", value = addon.GetDungeonTrackingScope,
             hideWhenEmpty = true, action = "Confirm"},
         {BINDING_NAME_QUESTIE_CONTROLLER_TRACKER, opensPage = true, xpForecastAbove = true, icon = trackerIcon},
-        {journalTitles.questLog, "quests", opensPage = true,
-            icon = JournalSprite(crosshair .. "UICrosshairWorkOrders2x", 261, 101, -2)},
+        {journalTitles.questLog, "quests", opensPage = true, icon = headerIcons["field:quests"]},
         {journalTitles.dungeons, "dungeon", opensPage = true, value = GetCurrentDungeonName,
-            icon = JournalSprite(crosshair .. "UIBuyCrosshair2x", 261, 67, -2)},
+            icon = headerIcons["field:scope"]},
         {"Dungeon Run", "run", opensPage = true,
-            icon = JournalSprite(crosshair .. "UIAttackCrosshair2x", 261, 67),
+            icon = headerIcons["field:run"],
             value = function() return addon.GetDungeonRunStatus() or "No tracked run" end},
         {journalTitles.questChains, "chains", opensPage = true, icon = mapIcon},
-        {"Keys & Attunements", "attunements", opensPage = true,
-            icon = JournalSprite(crosshair .. "UILockCrosshair2x", 261, 67, -2)},
+        {"Keys & Attunements", "attunements", opensPage = true, icon = headerIcons["field:attunements"]},
         {journalTitles.settings, "settings", opensPage = true,
             icon = JournalSprite("Interface\\UICrosshairEngineerSkin2x\\UICrosshairEngineerSkin2x", 261, 67)},
     }, function(choice)
@@ -1167,7 +1190,7 @@ do
         ["Dungeons"] = {symbol = "dungeon"},
         ["Journal & Map"] = mapIcon,
         ["NPC Tooltips"] = {path = crosshair .. "Speak"},
-        ["Map Tooltips"] = {path = crosshair .. "MapPinCursor"},
+        ["Map Tooltips"] = headerIcons.zone,
         ["Quest Object Nameplates"] = JournalSprite(crosshair .. "UIInspectCrosshair2x", 261, 67),
         ["XP Tracker"] = {path = "Interface\\Icons\\Garr_CurrencyIcon-Xp"},
     }
