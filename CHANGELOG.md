@@ -1,14 +1,25 @@
 # Console Quest changelog
 
-## 1.2.0 — Unreleased
+## 1.2.0 for WoW Forever
 
-- The tracker and Field Journal can show quests from WoW’s quest log while Questie’s tracker is still loading. Console Quest requires **Questie** and a version of **QuestieDB** that supports **contract 6**.
-- Under **Addon Settings**, preview **NPC Tooltips** and **Map Tooltips**. Choose where to show quest XP and which details to include on map pins.
-- In **R3** pan mode, aim at a quest pin and press **LT** for a quick look or **RT** for an expanded tooltip. Depending on your settings, it can show quest descriptions, rewards, and eligible follow-up quests.
-- Fixed **LT** and **RT** taps triggering gameplay actions behind the world map in controller cursor mode.
-- **Quest Details** marks quests ready to turn in with a gold question mark and handed-in quests with a green check. Completed instructions appear in green without reset counters.
-- **Show on map** skips markers for finished objectives when the quest log confirms the targets. **Nearest** sorts ready quests by distance to the turn-in.
-- Expanded timed quests show a live countdown. The tracker remembers expanded sections and quest chains across reloads.
+**ConsolePort** remains the recommended controller setup. You can now also use **Blizzard’s Gamepad UI** to open the Field Journal and Quest Details from the world map.
+
+- **World Map** — Select Questie markers with the OpenMap reticle. In pan mode, use LT for a quick look or RT for quest details, rewards and follow-ups.
+- **Dungeons** — Find entrances, search for groups and sort bosses by quest priority. Browse all boss drops together and compare gear.
+- **Quest Chains & Attunements** — Expand a chain and jump to your current step.
+- **Tracker** — See countdowns on expanded timed quests. Your expanded sections and chains stay open after a reload.
+- **Tooltips** — Preview NPC and map tooltips in Addon Settings and choose where to show quest XP.
+
+**Required** — Install the WoW Forever versions of Questie and QuestieDB. QuestieDB must support contract 6.
+
+**Known issue** — With OpenMap and Blizzard’s Gamepad UI, placing a waypoint after Clear All may show the TomTom arrow without a Blizzard pin.
+
+### Other changes
+
+- The Field Journal and tracker can show quests from WoW’s quest log while Questie’s tracker loads.
+- Tapping LT or RT in controller cursor mode no longer triggers gameplay actions behind the map.
+- Quest Details uses a gold question mark for quests ready to turn in and a green check for quests already handed in.
+- Show on map skips completed objectives when the quest log confirms them. Nearest sorts ready quests by distance to the turn-in.
 
 ## [1.1.1](https://github.com/blazze11/ConsoleQuest/releases/tag/v1.1.1) — December 17, 2026
 
