@@ -4,7 +4,7 @@
 
 Track quests, find objectives on the map and compare dungeon loot with your controller. Console Quest is built for **WoW Forever**.
 
-[CurseForge](https://www.curseforge.com/wow/addons/console-quest) · [Latest release](https://github.com/blazze11/ConsoleQuest/releases/latest) · [Changelog](CHANGELOG.md) · [Screenshots](docs/screenshots)
+[CurseForge](https://www.curseforge.com/wow/addons/console-quest) · [Latest release](https://github.com/blazze11/ConsoleQuest/releases/latest) · [Changelog](CHANGELOG.md) · [Gallery](https://www.curseforge.com/wow/addons/console-quest/gallery)
 
 ## Install
 
@@ -26,18 +26,22 @@ Enable **Console Quest**, **Questie** and **QuestieDB** in the AddOns list after
 
 Open the **Quest Log** and choose a quest with the D-pad. Press **Y** to show it on the tracker or **A** to open Quest Details. In **Quest Details**, press **X** to find the objective or turn-in on the map.
 
-![Quest Log grouped by zone, with controller actions for the selected quest](docs/screenshots/quest_log.png)
+![Choose which quests appear on your tracker from the Quest Log.](https://media.forgecdn.net/attachments/description/1864077/description_c812c208-50ed-4976-a108-24fe3046a683.gif)
 
 ## Quest Log and tracker
 
 Choose which quests appear on your tracker, share them with your group and follow a chain through its final turn-in. Expand a timed quest to see the countdown.
 
+![Select a quest with the D-pad to highlight its objectives on the tracker.](https://media.forgecdn.net/attachments/description/1864077/description_90af50fb-a10b-4696-9b35-78836b7ef769.gif)
+
+![Inspect the rewards for The New Plague before choosing an item.](https://media.forgecdn.net/attachments/description/1864077/description_cdeccf9d-eead-486d-9bef-2fa1cd883897.gif)
+
+![Expand Escorting Erland to see completed quests and the next turn-in.](https://media.forgecdn.net/attachments/description/1864077/description_33128b8b-3f16-4db7-8c11-db861ecf838f.gif)
+
 <details>
 <summary>Quest Log buttons, tracker settings and quest chains</summary>
 
 The **Tracker** binding opens Tracker Controls directly.
-
-![The Field Journal beside the on-screen quest tracker](docs/screenshots/tracker.png)
 
 | In the Quest Log | Action |
 | --- | --- |
@@ -71,8 +75,6 @@ Open **Quest Chains** to see chains **In Progress**. Press Y to track or untrack
 
 When you target a quest object, its nameplate shows your objective progress. During a timed interaction, it also shows how much time is left.
 
-![Gunther's Books with 0/1 collected and 1.9 seconds left on the interaction](docs/screenshots/quest_obj_nameplate.png)
-
 ### NPC and map tooltips
 
 Open **Field Journal → Addon Settings** and choose **NPC Tooltips** or **Map Tooltips**. Highlight a setting on either page to preview the tooltip. Each page has its own **Quest XP** setting. It adds XP to quest titles when you hover over an NPC or open the expanded map tooltip.
@@ -82,6 +84,8 @@ Open **Field Journal → Addon Settings** and choose **NPC Tooltips** or **Map T
 ## Map controls
 
 In pan mode, use the left stick to move and the right stick to zoom. With **ConsolePort**, press **R3** to switch between the cursor and pan mode. With **Gamepad UI**, press **RB** from the world map quest list to open the Field Journal.
+
+![Center the reticle on a Questie marker in OpenMap to see its objectives.](https://media.forgecdn.net/attachments/description/1864077/description_5f702233-f6b1-4aa2-9c1b-77aa308110a6.gif)
 
 <details>
 <summary>Blizzard map, OpenMap, Questie markers and waypoints</summary>
@@ -114,13 +118,19 @@ In Gamepad UI, **LT** also shows OpenMap tooltips for dungeon entrances, travel 
 
 In ConsolePort cursor mode, select an OpenMap dungeon entrance and press **Y (Dungeon Overview)**. If a quest pin overlaps the entrance, **Y** still opens the dungeon while **A (Details)** and **RB (Actions)** open the quest.
 
-![World map with a quest under the reticle and pan controls along the bottom](docs/screenshots/map_controls.png)
-
 </details>
 
 ## Dungeons and attunements
 
 Open **Dungeon Overview** with `/cq dungeon` to find quests, look for a group or compare boss loot. During a run, the tracker shows defeated bosses, time, loot value and reputation gains.
+
+![Jump to the current step of the Onyxia attunement.](https://media.forgecdn.net/attachments/description/1864077/description_3166a028-b40b-4c07-91d0-8fc78c76eeb1.gif)
+
+![Check Blackmaw Hold quests and their prerequisites.](https://media.forgecdn.net/attachments/description/1864077/description_5b3d94cc-8218-4ea2-9f01-e3dbe8d1ffd2.gif)
+
+![Compare a boss drop with your equipped shield.](https://media.forgecdn.net/attachments/description/1864077/description_cc0fc26b-dd91-433f-bc8d-00c5b2870646.gif)
+
+![Track the timer, defeated bosses, loot value and reputation in The Drowned City.](https://media.forgecdn.net/attachments/description/1864077/description_5588f2ef-0c29-447e-8aee-b8ac0d4b2938.gif)
 
 <details>
 <summary>Dungeon shortcuts, boss sorting, loot and attunements</summary>
@@ -140,12 +150,6 @@ Press **RT (Filter tracker)** to show only accepted quests with objectives in th
 Automatic and manual filters also pick up Dungeon Set upgrades and selected crafting, class and seasonal quests. For example, **Saving the Best for Last** appears in Scholomance while you need the helm and in Upper Blackrock Spire while you need the chest. These extra objectives leave the Dungeon Overview quest counts unchanged.
 
 During a run, the field tracker shows the timer and defeated bosses. Open **Keys & Attunements** in the Field Journal to follow quest chains for the Skeleton Key, the Seal of Ascension, or the Onyxia attunement.
-
-| Dungeon Overview | Boss loot |
-| --- | --- |
-| ![Dungeon list with levels and quest progress](docs/screenshots/dungeon_overview.png) | ![Boss drops with an expanded item](docs/screenshots/boss_loot.png) |
-
-[Browse all screenshots](docs/screenshots)
 
 </details>
 
@@ -192,4 +196,4 @@ With OpenMap and Blizzard’s Gamepad UI, a new waypoint may show the TomTom arr
 
 Console Quest is licensed under the [GNU General Public License, version 3](LICENSE).
 
-Header background © [Blizzard Entertainment](https://blizzard.gamespress.com/de/World-of-Warcraft-Forever-Classic).
+*Some previews use sample quests and encounters. Background screenshots © [Blizzard Entertainment](https://blizzard.gamespress.com/de/World-of-Warcraft-Forever-Classic).*
