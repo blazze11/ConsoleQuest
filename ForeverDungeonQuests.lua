@@ -250,6 +250,8 @@ addon.foreverDungeonObjectives = {
 
 -- Additional accepted stages with an objective, pickup or hand-in in the instance.
 -- These supplement the catalogue's grouped rows without adding duplicate journal entries.
+-- Loren Ravenlock's level 60 gear quests have three class variants each.
+-- Keep them in the accepted-quest filter only. Both Stratholme wings are required.
 addon.foreverDungeonTrackingQuests = {
     [2437] = {5724}, -- Ragefire Chasm
     [719] = {1198, 1442, 95042}, -- Blackfathom Deeps
@@ -262,14 +264,18 @@ addon.foreverDungeonTrackingQuests = {
     [1584] = {3981, 3982, 4001, 4081, 4082, 4241, 4242, 4264, 4282, 4341, 4342, 4361,
         6642, 6643, 6644, 6645, 6646, 8961}, -- Blackrock Depths
     lbrs = {4981, 4983, 5001, 5002, 5306, 8949, 8994},
-    ubrs = {4734, 4974, 5160, 6569, 8961, 8994, 8996},
+    ubrs = {4734, 4974, 5160, 6569, 8961, 8994, 8996,
+        98969, 98970, 98974}, -- The Eyes of the Spire
     -- Both Dire Maul entrances can reach the Athenaeum.
     direMaulWest = {1318, 7462, 7463, 7483, 7484, 7485, 7498, 7499, 7500, 7501, 7502, 7503, 7504,
-        7505, 7506, 7507, 7508, 7509, 7644, 7649, 7650, 7651, 8948, 8949, 9015},
-    direMaulNorth = {1318, 5519, 7429, 7462, 7463, 7877, 7507, 7509, 7649, 7650, 7651, 8948, 8949, 8950, 9015},
-    [2057] = {5167, 5382, 5384, 5515}, -- Scholomance
-    stratholmeLiving = {5251, 5305},
-    stratholmeUndead = {5122, 5166, 5307, 5464, 8946},
+        7505, 7506, 7507, 7508, 7509, 7644, 7649, 7650, 7651, 8948, 8949, 9015,
+        99008, 99010, 99015}, -- Blood Pact
+    direMaulNorth = {1318, 5519, 7429, 7462, 7463, 7877, 7507, 7509, 7649, 7650, 7651, 8948, 8949, 8950, 9015,
+        99027, 99030, 99033}, -- A Kingly Tribute
+    [2057] = {5167, 5382, 5384, 5515, 99036, 99039, 99042}, -- Scholomance, The Path of Frost
+    stratholmeLiving = {5251, 5305, 98979, 98981, 99004}, -- The Weight of the World
+    stratholmeUndead = {5122, 5166, 5307, 5464, 8946, 98979, 98981, 99004},
+    [16985] = {99019, 99020, 99025}, -- Shaper's Terrace, Heart of Flesh, Heart of Stone
 }
 
 -- These quests belong to the area guide but their objectives are outside the instance.

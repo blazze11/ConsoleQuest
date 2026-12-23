@@ -777,7 +777,7 @@ local function ReadTurnIn(id, previous)
     local complete = ReadFlag(log.ReadyForTurnIn, id) or ReadFlag(log.IsComplete, id)
     if complete then return {ready = true} end
     if failed == nil or complete == nil then return end
-    local rows, hasRows = addon.ReadLoadedObjectives(id, true)
+    local rows, hasRows, slots = addon.ReadLoadedObjectives(id, true)
     if not rows then return end
     -- A delivery can have no objectives. Blank rows are different (e.g.
     -- Test of Faith), and rows can disappear briefly during a zone change.
@@ -793,19 +793,21 @@ local function ReadTurnIn(id, previous)
     end
     local sequenced = IsQuestSequenced and IsQuestSequenced(id)
     if IsSecret(sequenced) then return end
-    local state = {hasRows = hasRows, ready = not sequenced and (not hasRows or next(rows) ~= nil)}
-    if hasRows then state.counts, state.unfinished = {}, {} end
+    -- On Forever, visible rows may finish early or stay full after banking
+    -- an item. Only infer readiness for deliveries and explicit blank slots.
+    local state = {hasRows = hasRows, ready = not sequenced and not hasRows}
+    local visible, finished = 0, true
+    if hasRows then state.counts, state.finished = {}, {} end
     for index, row in pairs(rows) do
         local count = row.numFulfilled
         if IsSecret(count) or (count ~= nil and type(count) ~= "number")
             or IsSecret(row.finished) or type(row.finished) ~= "boolean" then return end
         state.counts[index] = count
-        if not row.finished then
-            state.ready = false
-            state.unfinished[index] = true
-        end
+        visible = visible + 1
+        state.finished[index] = row.finished
+        finished = finished and row.finished
     end
-    -- Let finished rows confirm recovery even if the native flag lags.
+    if not sequenced and slots and visible > 0 and visible < slots then state.ready = finished end
     -- Reject stale counts and missing steps only while the zone reloads.
     if recovering[id] and previous.ready and not state.ready then return end
     if recovering[id] and previous.hasRows then
@@ -813,8 +815,8 @@ local function ReadTurnIn(id, previous)
             if state.counts[index] and state.counts[index] < count then return end
         end
         if not sequenced then
-            for index in pairs(previous.unfinished) do
-                if not rows[index] then return end
+            for index, wasFinished in pairs(previous.finished) do
+                if not rows[index] and (not wasFinished or (slots and index <= slots)) then return end
             end
         end
     end

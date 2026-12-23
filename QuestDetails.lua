@@ -614,7 +614,7 @@ local function ItemRewards(kind, countAPI, infoAPI, id, slots)
         end
         if item then items[#items + 1] = item end
     end
-    return items, #items < count
+    return items, count
 end
 
 -- Temporary reward buffs are unavailable in Forever combat and instances.
@@ -688,9 +688,9 @@ function addon.GetQuestRewardXPText(id, loaded)
 end
 
 local function Rewards(id, loaded, slots)
-    local fixed, missingFixed = ItemRewards("reward", GetNumQuestLogRewards, GetQuestLogRewardInfo, id, slots and slots.fixed)
-    local choices, missingChoices = ItemRewards("choice", GetNumQuestLogChoices, GetQuestLogChoiceInfo, id, slots and slots.choices)
-    if slots then slots.missing = missingFixed or missingChoices end
+    local fixed, fixedCount = ItemRewards("reward", GetNumQuestLogRewards, GetQuestLogRewardInfo, id, slots and slots.fixed)
+    local choices, choiceCount = ItemRewards("choice", GetNumQuestLogChoices, GetQuestLogChoiceInfo, id, slots and slots.choices)
+    if slots then slots.missing = #fixed < fixedCount or #choices < choiceCount end
     local currencyAPI = (C_QuestInfoSystem and C_QuestInfoSystem.GetQuestRewardCurrencies) or questLog.GetQuestRewardCurrencies
     local currencies = RewardTable(ReadAPIResult(currencyAPI, id))
     for _, row in ipairs(currencies or {}) do
@@ -699,6 +699,7 @@ local function Rewards(id, loaded, slots)
         local amount = currency and RewardValue(currency.totalRewardAmount)
         if type(name) == "string" and name ~= "" and type(amount) == "number" then
             fixed[#fixed + 1] = {name = name .. "   ×" .. amount, icon = RewardValue(currency.texture)}
+            fixedCount = fixedCount + 1
         end
     end
     local xpText = addon.GetQuestRewardXPText(id, loaded)
@@ -708,7 +709,7 @@ local function Rewards(id, loaded, slots)
     if type(money) == "number" and money > 0 and coinText then
         summary[#summary + 1] = coinText(money)
     end
-    return summary, fixed, choices
+    return summary, fixed, choices, fixedCount, choiceCount
 end
 
 local function LoadedMapObjectiveLines(rows)
@@ -752,13 +753,18 @@ function addon.GetMapQuestPreview(id, waypoint, loadedObjectives)
     end
     if #objectives == 0 and override and override.objectiveNote then objectives[1] = override.objectiveNote end
     local loaded = ReadAPIResult(rewardDataAvailable, id) == true
-    local rewards, fixed, choices = Rewards(id, loaded)
-    if fixed[1] then rewards[#rewards + 1] = fixed[1].name end
-    if #fixed > 1 then rewards[#rewards + 1] = ("+%d more"):format(#fixed - 1) end
-    if #choices == 1 then
-        rewards[#rewards + 1] = choices[1].name
-    elseif #choices > 1 then
-        rewards[#rewards + 1] = ("Choose 1 of %d rewards"):format(#choices)
+    -- WoW can report every slot before it supplies any of the item names.
+    local rewards, fixed, choices, fixedCount, choiceCount = Rewards(id, loaded)
+    if fixed[1] then
+        rewards[#rewards + 1] = fixed[1].name
+        if fixedCount > 1 then rewards[#rewards + 1] = ("+%d more"):format(fixedCount - 1) end
+    elseif fixedCount > 0 then
+        rewards[#rewards + 1] = fixedCount == 1 and "1 guaranteed reward" or ("%d guaranteed rewards"):format(fixedCount)
+    end
+    if choiceCount == 1 then
+        rewards[#rewards + 1] = choices[1] and choices[1].name or "1 reward choice"
+    elseif choiceCount > 1 then
+        rewards[#rewards + 1] = ("Choose 1 of %d rewards"):format(choiceCount)
     end
     return table.concat(facts, "  ·  "), table.concat(objectives, "\n"), table.concat(rewards, "  ·  "), not loaded
 end
@@ -2297,6 +2303,9 @@ local function AddQuestRewardRows(addRow, totals, fixed, choices, status)
         addRow("Rewards", "heading")
     else
         return
+    end
+    if #fixed > 0 and #choices > 0 then
+        addRow(colorCodes.secondary .. "Guaranteed" .. "|r")
     end
     for _, item in ipairs(fixed) do
         local key = item.slot and "reward:" .. item.slot

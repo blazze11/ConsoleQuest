@@ -2897,12 +2897,15 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
                 if self.parentOptions then
                     if InCombatLockdown() then CloseForCombat() else DismissQuestActions() end
                 end
-            elseif self.pinEntry and self.questId == id then
+            elseif event == "QUEST_ITEM_UPDATE" and self.pinEntry then
+                LayoutQuestActions(self)
+            elseif event == "QUEST_DATA_LOAD_RESULT" and self.pinEntry and self.questId == id then
                 self:UnregisterEvent("QUEST_DATA_LOAD_RESULT")
                 if success then LayoutQuestActions(self) end
             end
         end)
         questActions:SetScript("OnHide", function(self)
+            self:UnregisterEvent("QUEST_ITEM_UPDATE")
             self:UnregisterEvent("QUEST_DATA_LOAD_RESULT")
             self:UnregisterEvent("GROUP_ROSTER_UPDATE")
             ClearQuestActionObjectives(self)
@@ -2926,6 +2929,11 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
     questActions.closePanel = closePanel
     ClearQuestActionObjectives(questActions)
     questActions.pinEntry = entry.fromPin and entry or nil
+    if questActions.pinEntry then
+        questActions:RegisterEvent("QUEST_ITEM_UPDATE")
+    else
+        questActions:UnregisterEvent("QUEST_ITEM_UPDATE")
+    end
     questActions.loadingObjectives = entry.fromPin and C_Timer and type(C_Timer.NewTicker) == "function"
         and C_QuestLog and type(C_QuestLog.GetQuestObjectives) == "function"
         and type(HaveQuestData or C_QuestLog.HaveQuestData) == "function"
