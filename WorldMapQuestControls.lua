@@ -476,13 +476,20 @@ local function CanOpenPanSettings()
         and CreateAnchor and MenuResponse
 end
 
+function panInput:UsesNativePad()
+    return not ConsolePort and not cursorAPI and map.IsCanvasGamepadFocus
+        and InputUtil and InputUtil.IsGamepadUIEnabled and InputUtil.IsGamepadUIEnabled()
+end
+
 local function ShowPanButtonTooltip(self)
     if InCombatLockdown() or not GameTooltip or GameTooltip:IsForbidden() then return end
     local active = panInput:IsShown()
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:ClearLines()
     GameTooltip:AddLine("Map panning")
-    GameTooltip:AddLine(addon.ControlPrompt(panKey, "R3", active and "Exit pan" or "Pan mode"), 1, 1, 1)
+    if not (panInput:UsesNativePad() and addon.GetOpenMapDisplay(OpenMapAPI) == "pad") then
+        GameTooltip:AddLine(addon.ControlPrompt(panKey, "R3", active and "Exit pan" or "Pan mode"), 1, 1, 1)
+    end
     if CanOpenPanSettings() then GameTooltip:AddLine("Right-click for " .. journalTitles.settings, 1, 1, 1) end
     GameTooltip:Show()
 end
@@ -873,11 +880,6 @@ local function GetSelectedMapPin(view, display)
 end
 
 local SetMapCursorBindings
-function panInput:UsesNativePad()
-    return not ConsolePort and not cursorAPI and InputUtil and InputUtil.IsGamepadUIEnabled
-        and InputUtil.IsGamepadUIEnabled()
-end
-
 local function StartMapPan(useStartMode)
     local view, display = GetPanView()
     if not view or GetOpenMenu() or GetCurrentKeyBoardFocus() then return end
@@ -894,7 +896,6 @@ local function StartMapPan(useStartMode)
         panSettings = view.db
         panSettings.autoSwitch = false
     end
-    if panInput.padSession then panInput.padSession.onCanvas = true end
     addon.CancelCenteredQuestPin()
     SetMapCursorBindings(nil)
     local cursor = ConsolePortCursor
@@ -927,6 +928,7 @@ end
 
 local function ToggleMapPan()
     if InCombatLockdown() or panQuestPanel then return end
+    if padPan and padPan.native then return end
     if panInput:IsShown() then return StopMapPan(true) end
     StartMapPan(true)
 end
@@ -958,6 +960,7 @@ end)
 local function CanUsePanShortcut()
     local view, display = GetPanView()
     if panInput:IsShown() or not view or GetOpenMenu() or GetCurrentKeyBoardFocus() then return end
+    if display == "pad" and panInput:UsesNativePad() then return end
     if not cursorAPI then
         return display ~= "pad" or not map.IsCanvasGamepadFocus or map:IsCanvasGamepadFocus()
             or (HasFreeMapCursor() and map.ScrollContainer and map.ScrollContainer:IsMouseOver())
@@ -998,7 +1001,7 @@ local function UpdatePanButtonState(down, fromEvent)
 end
 
 local function PollPanButton()
-    if panQuestPanel or GetOpenMenu() or GetCurrentKeyBoardFocus()
+    if (padPan and padPan.native) or panQuestPanel or GetOpenMenu() or GetCurrentKeyBoardFocus()
         or not (panInput:IsShown() or CanUsePanShortcut()) then
         panButtonDown, panEnteredOnPress = nil, nil
         return
@@ -1169,6 +1172,9 @@ end
 
 panInput:SetScript("OnGamePadButtonDown", function(self, key)
     if InCombatLockdown() or panQuestPanel then return end
+    if padPan and padPan.native and (key == mapBackKey or key == panKey) then
+        return self:SetPropagateKeyboardInput(true)
+    end
     if key == panClearKey then
         self:SetPropagateKeyboardInput(false)
         if not GetOpenMenu() and not GetCurrentKeyBoardFocus() then
@@ -1191,6 +1197,9 @@ panInput:SetScript("OnGamePadButtonDown", function(self, key)
 end)
 panInput:SetScript("OnGamePadButtonUp", function(self, key)
     if InCombatLockdown() or panQuestPanel then return end
+    if padPan and padPan.native and (key == mapBackKey or key == panKey) then
+        return self:SetPropagateKeyboardInput(true)
+    end
     if key == panClearKey then
         self:SetPropagateKeyboardInput(false)
         local readyAt = clearHold.readyAt
@@ -1242,8 +1251,12 @@ panInput:SetScript("OnGamePadButtonUp", function(self, key)
         PanCancelUp(self, key == mapBackKey)
     end
 end)
-panInput:SetScript("OnKeyDown", function(self, key) PanCancelDown(self, key == "ESCAPE") end)
-panInput:SetScript("OnKeyUp", function(self, key) PanCancelUp(self, key == "ESCAPE") end)
+panInput:SetScript("OnKeyDown", function(self, key)
+    PanCancelDown(self, key == "ESCAPE" and not (padPan and padPan.native))
+end)
+panInput:SetScript("OnKeyUp", function(self, key)
+    PanCancelUp(self, key == "ESCAPE" and not (padPan and padPan.native))
+end)
 
 local function IsQuestRow(row, list)
     if not (row and list and row:IsVisible() and IsWithin(row, list)) then return false end
@@ -2312,7 +2325,7 @@ local function UpdatePanHints(view, freshZone)
     local focused = GetQuestFocusState(id)
     local dungeon = not id and addon.IsQuestieReady() and GetPinDungeons(panTargetNode)
     local hasTarget = panTargetNode ~= nil
-    SetMapPrompts({
+    local prompts = {
         {"PADLSTICKAXIS", "LS", "Pan"},
         {"PADRSTICKAXIS", "RS", "Zoom"},
         {panMarkerKey, "L3", markerLabel, reserve = "Remove marker", disabled = not point},
@@ -2329,7 +2342,9 @@ local function UpdatePanHints(view, freshZone)
         {questFocusKey, "X", QuestFocusLabel(focused), reserve = "Unfocus", disabled = focused == nil},
         {panCenterKey, "Y", "Center pin", disabled = not hasTarget},
         {mapBackKey, "B", "Back"},
-    }, "pan")
+    }
+    if padPan and padPan.native then table.remove(prompts, 4) end
+    SetMapPrompts(prompts, "pan")
 end
 
 local function AddCursorPrompt(prompts, setting, defaultKey, fallback, label)
@@ -2590,7 +2605,7 @@ local function UpdateHint()
     if mapDragging then return end
     readouts.SuppressOpenMap(readouts.Enabled("mapZoneBanner"))
     if InCombatLockdown() then return UpdateMapReadouts(nil) end
-    local view = GetPanView()
+    local view, display = GetPanView()
     if view then AnchorPanButton() end
     panButton:SetShown(view ~= nil and not panQuestPanel)
     local panAvailable = not not CanUsePanShortcut()
@@ -2649,7 +2664,7 @@ local function UpdateHint()
             AddCursorPrompt(prompts, "UICursorSpecial", "PAD4", "Y", journalTitles.dungeons)
         end
     end
-    if panAvailable or (view and #prompts == 0) then
+    if panAvailable or (view and #prompts == 0 and not (display == "pad" and panInput:UsesNativePad())) then
         prompts[#prompts + 1] = {panKey, "R3", "Pan mode", disabled = not panAvailable}
     end
     local show = #prompts > 0
@@ -2727,31 +2742,19 @@ do
 end
 
 local hintElapsed = 0
--- Follow Blizzard's focus instead of binding D-pad Left/Right. Back and R3
--- release pan for this visit, until focus leaves the canvas and comes back.
+-- Match the lifetime of the controller cursor. Blizzard handles Back and
+-- focus changes. A journal opened from a pin keeps its own Back action.
 function panInput:UpdatePadFocus()
     if panQuestPanel then return end
-    local session = self.padSession
-    if (session.viewDeadline and GetTime() > session.viewDeadline) or not self:UsesNativePad() then
-        self.padSession = nil
-        return
-    end
-    if addon.GetOpenMapDisplay(OpenMapAPI) ~= "pad" then
-        if not session.viewDeadline then self.padSession = nil end
-        return
-    end
-    session.viewDeadline = nil
-    if not map:IsCanvasGamepadFocus() or (map.IsQuestFocused and map:IsQuestFocused())
-        or (map.IsQuestDetailsFocused and map:IsQuestDetailsFocused()) then
-        session.onCanvas = false
+    if not self:UsesNativePad() or not map:IsCanvasGamepadFocus()
+        or (SoftCursor and not SoftCursor:IsShown()) or HasFreeMapCursor()
+        or (map.IsQuestFocused and map:IsQuestFocused()) or (map.IsQuestDetailsFocused and map:IsQuestDetailsFocused())
+        or (SpellIsTargeting and SpellIsTargeting()) or GetCurrentKeyBoardFocus() or GetOpenMenu() or cursorState.panel
+        or select(2, GetPanView()) ~= "pad" then
         if padPan and padPan.native then StopMapPan(false) end
         return
     end
-    if session.onCanvas then return end
-    session.onCanvas = true
-    if HasFreeMapCursor() or (SpellIsTargeting and SpellIsTargeting()) or GetCurrentKeyBoardFocus()
-        or GetOpenMenu() or (GameMenuFrame and GameMenuFrame:IsShown()) or cursorState.panel then return end
-    if StartMapPan(true) then UpdateHint() end
+    if not self:IsShown() and StartMapPan(true) then UpdateHint() end
 end
 
 map:HookScript("OnUpdate", function(_, elapsed)
@@ -2776,7 +2779,7 @@ map:HookScript("OnUpdate", function(_, elapsed)
     end
     if mapDragging then return end
     if not combat then
-        if panInput.padSession then panInput:UpdatePadFocus() end
+        panInput:UpdatePadFocus()
         PollPanButton()
     end
     hintElapsed = hintElapsed + elapsed
@@ -2786,12 +2789,7 @@ map:HookScript("OnUpdate", function(_, elapsed)
     if not combat then RefreshPanExitNode() end
     UpdateHint()
 end)
-map:HookScript("OnShow", function()
-    if not InCombatLockdown() and panInput:UsesNativePad() and map.IsCanvasGamepadFocus then
-        panInput.padSession = {viewDeadline = GetTime() + 1}
-    end
-    UpdateHint()
-end)
+map:HookScript("OnShow", UpdateHint)
 local function CloseMapTooltip()
     QuestieIcons.HidePadTooltip()
     if not addon.HideMapTooltip then return end
@@ -2820,7 +2818,6 @@ if InputDeviceIconSetManager and InputDeviceIconSetManager.RegisterActiveInputDe
     end)
 end
 map:HookScript("OnHide", function()
-    panInput.padSession = nil
     addon.MarkDungeonEntrance(nil)
     panButtonPeers.count = nil
     readouts.SuppressOpenMap(false)
@@ -2856,7 +2853,6 @@ panInput:SetScript("OnEvent", function(_, event)
         end
         return
     end
-    panInput.padSession = nil
     panButtonDown, panEnteredOnPress = nil, nil
     StopMapPan(false)
     panShortcut:Hide()

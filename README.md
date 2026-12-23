@@ -59,9 +59,9 @@ Open **Field Journal → Addon Settings** and choose **NPC Tooltips** or **Map T
 
 ## Map controls
 
-With **OpenMap** and Forever’s **Gamepad UI**, press **D-pad Left** from the quest list to move to the map. Pan mode starts with a single centered reticle each time you return to the map. With **ConsolePort**, press **R3** to enter pan mode.
+With **OpenMap** and Forever’s **Gamepad UI**, press **D-pad Left** from the quest list to move to the map. Outside combat, Console Quest uses its centered reticle whenever the map has focus. In Quest Details, press **B (Back)** to return to the reticle. On the map, **B** performs the game’s normal Back action.
 
-Use the left stick to move the map under the reticle, the right stick to zoom, and **L3** to place a marker. Press **R3** to switch between pan mode and the regular cursor.
+With **ConsolePort**, press **R3** to switch between pan mode and the regular cursor. In either setup, use the left stick to move the map under the reticle, the right stick to zoom, and **L3** to place a marker.
 
 Hold **LB** for one second to fill the gold ring around the **LB** icon. Release early to cancel. Releasing when the ring turns green and the prompt says **Release to clear** removes markers across all zones, including saved OpenMap pins and TomTom waypoints.
 
