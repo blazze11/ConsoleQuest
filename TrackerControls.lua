@@ -323,8 +323,8 @@ minimizeChoice.hideWhenEmpty = true
 local nameplateChoices = {
     {"Show nameplates", "objectplates", "showQuestObjectNameplates"},
 }
-local nameplateText = addon.QuestObjectNameplateText
-if nameplateText then
+if addon.QuestObjectNameplateText then
+    local nameplateText = addon.QuestObjectNameplateText
     local function AddTextChoice(title, key, action, group)
         nameplateChoices[#nameplateChoices + 1] = {title, action = action, group = group,
             value = function() return nameplateText:GetSetting(key) end,
@@ -345,10 +345,31 @@ local function ToggleTrackerPartyTooltips(settings)
     if not settings.showTrackerPartyTooltips then field:HidePartyTooltip() end
 end
 
+local function QuestStatusChoice()
+    local modes = {"Off", "Completion only", "Compact", "All"}
+    local keys = {"off", "completion", "compact", "all"}
+    local function Index()
+        local mode = GetJournalSettings().questStatusText
+        for i, key in ipairs(keys) do
+            if mode == key then return i end
+        end
+        return 3 -- Compact
+    end
+    local function Select(index)
+        if InCombatLockdown() or not keys[index] then return end
+        GetJournalSettings().questStatusText = keys[index]
+        field:Refresh()
+    end
+    return {"Quest status text", action = "Next mode", modes = modes, selectMode = Select,
+        value = function() return modes[Index()] end,
+        adjust = function(direction) Select((Index() - 1 + direction) % #modes + 1) end}
+end
+
 local categories = {
     {title = "Tracker", reset = "resettracker", choices = {
         {"Sort quests by", action = "Next sort", value = function() return TrackerSort() end,
             adjust = function(direction) TrackerSort(direction) end},
+        QuestStatusChoice(),
         {"Auto-focus on quest progress", "autofocus", "autoFocusOnProgress"},
         {"Auto-collapse completed quests", "autocollapse", "autoCollapseCompletedQuests"},
         {"Show party progress tooltips", ToggleTrackerPartyTooltips, "showTrackerPartyTooltips"},
@@ -874,6 +895,9 @@ do
         else ApplyTrackerSetting(choice) end
     end
     local function BackToAppearance() ShowPanelMenu(appearance.menu) end
+    local function HeaderChoice(title, key)
+        return {title, function() field:ToggleHeaderSetting(key) end, key}
+    end
     local appearancePages = {
         {title = "Size & Text", reset = "resetsizetext", choices = {
             FieldSettingChoice("Width", "width", "Size"),
@@ -882,6 +906,14 @@ do
             FieldSettingChoice("Category headings", "categoryHeadingFont"),
             FieldSettingChoice("Quest names", "questNameFont"),
             FieldSettingChoice("Objectives", "objectiveFont"),
+        }},
+        {title = "Headers", reset = function() field:ResetAppearance("headers") end, choices = {
+            HeaderChoice("Show All Objectives header", "showAllObjectives"),
+            HeaderChoice("Show header when empty", "showEmptyHeader"),
+            HeaderChoice("Show category headers", "showCategoryHeaders"),
+            HeaderChoice("Show header artwork", "showHeaderArt"),
+            HeaderChoice("Show category counts", "showCategoryCounts"),
+            HeaderChoice("Show expand/collapse icons", "showExpandIcons"),
         }},
         {title = "Position", choices = {
             {"Lock tracker position", "trackerlock", "positionLocked"},
@@ -1174,11 +1206,11 @@ local function AnchorTrackerPanel()
     local screenWidth, screenHeight = UIParent:GetSize()
     local point, relative, relativePoint, oldX, oldY = panel:GetPoint(1)
     local x, topInset = screenWidth - panelWidth - 48, math.min(140, screenHeight / 4)
-    if type(position) == "table" and type(position.x) == "number" and type(position.y) == "number"
-        and position.x >= 0 and position.x <= 1 and position.y >= 0 and position.y <= 1 then
+    if addon.IsJournalPosition(position) then
         x, topInset = position.x * screenWidth, position.y * screenHeight
     else
-        local frame = field:GetAnchor()
+        local frame, preview = field:GetAnchor()
+        local last = settings.lastTrackerPanelPosition
         if frame then
             local scale = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
             local screenLeft, screenTop = UIParent:GetLeft(), UIParent:GetTop()
@@ -1202,7 +1234,19 @@ local function AnchorTrackerPanel()
                     end
                     topInset = math.min(screenTop - top * scale, screenHeight / 4)
                 end
+                -- Restore automatic placement only while the real tracker is absent.
+                -- The settings outline and temporary height clamps are not saved.
+                if not preview and screenWidth > 0 and screenHeight > 0 then
+                    if type(last) ~= "table" then
+                        last = {}
+                        settings.lastTrackerPanelPosition = last
+                    end
+                    last.x = math.max(0, math.min(1, x / screenWidth))
+                    last.y = math.max(0, math.min(1, topInset / screenHeight))
+                end
             end
+        elseif addon.IsJournalPosition(last) then
+            x, topInset = last.x * screenWidth, last.y * screenHeight
         end
         x = math.max(12, math.min(x, screenWidth - panelWidth - 12))
         topInset = addon.GetJournalTopInset(panel, topInset)
@@ -1989,11 +2033,12 @@ local function OpenDungeonRunDetails(entry)
     if view then OpenDetails({id = view.id, text = view.name}, view) end
 end
 
-local function OpenTrackerQuest(entry)
+local function OpenTrackerQuest(entry, fromActions)
     local chain = entry.chain
     local selected = entry.id and entry or chain and chain.current
     if not selected then return end
-    local order, seen = {}, {}
+    -- This order follows the page through quest changes and nested views.
+    local order, seen = {fromActions = fromActions}, {}
     for _, row in ipairs(entries) do
         local track = row.chain
         local quest = row.key == entry.key and selected or row.id and row or track and track.current
@@ -2753,7 +2798,7 @@ SetQuestActionRows = function(options, selected)
     else
         questActions:UnregisterEvent("GROUP_ROSTER_UPDATE")
     end
-    addon.RememberJournalPointer()
+    questActions.mouseX, questActions.mouseY = addon.RememberJournalPointer()
     questActions.footerHeight = questActions.footer:SetPrompts({
         {"DIRPADVERTICAL", "↑↓", "Select", disabled = #options < 2},
         {"PAD1", "A", "Confirm"},
@@ -2784,9 +2829,6 @@ SetQuestActionRows = function(options, selected)
                     ActivateQuestAction(i)
                 end
             end)
-            addon.HookJournalRowHover(row, function()
-                if not questActions.pressed and i ~= questActions.index then SelectQuestAction(i) end
-            end)
             questActions.rows[i] = row
         end
         row.label:SetText(action.text)
@@ -2810,6 +2852,22 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
         questActions:SetPoint("TOPLEFT", panel, "TOPLEFT")
         questActions:SetFrameStrata("DIALOG")
         questActions:SetClampedToScreen(true)
+        -- A missed row OnEnter must not leave the previous action selected.
+        -- Only pointer movement can override the D-pad or a new page's selection.
+        questActions:SetScript("OnUpdate", function(self)
+            local x, y = GetCursorPosition()
+            if x == self.mouseX and y == self.mouseY then return end
+            self.mouseX, self.mouseY = x, y
+            if self.pressed or InCombatLockdown() or not self:IsMouseOver() then return end
+            local focus = GetMouseFoci and GetMouseFoci()[1]
+            for i = 1, #self.options do
+                local row = self.rows[i]
+                if (not focus or focus == row) and row:IsMouseOver() then
+                    if i ~= self.index then SelectQuestAction(i) end
+                    return
+                end
+            end
+        end)
         local divider = addon.StyleQuestPanel(questActions, 55, 40)
         questActions.footer = addon.CreateJournalFooter(questActions, divider)
         addon.CreateQuestPanelCloseButton(questActions, DismissQuestActions)
@@ -2905,7 +2963,7 @@ local function OpenQuestActions(entry, fromDetails, fromMap, closePanel)
                 if fromMap then
                     OpenDetails(entry, entry.fromPin and {pinQuest = entry, returnToPinActions = true, scroll = 0} or nil)
                 else
-                    OpenTrackerQuest(entry)
+                    OpenTrackerQuest(entry, true)
                 end
                 if closePanel then panel.closeWithDetails = true end
             end,
@@ -3008,6 +3066,35 @@ end
 
 function addon.OpenMapQuestActions(entry, fromMap)
     if not InCombatLockdown() then return OpenQuestActions(entry, details.pinQuest ~= nil, fromMap) end
+end
+
+function details:BackToTrackerActions()
+    -- Rebuild actions from the current row. A refresh may have removed it
+    -- or the player may have browsed to a different quest in Details.
+    local id, key = self.questId
+    for _, quest in ipairs(self.questOrder) do
+        if quest.id == id then key = quest.key break end
+    end
+    local entry = panel.fieldTracking and entries[index]
+    if not (key and entry and entry.key == key and addon.IsQuestInLog(id))
+        or InCombatLockdown() then return self:Hide() end
+    if entry.chain then
+        local group = entry.chain.group
+        local step = group and group.id == id and group
+        if group and not step then
+            for _, candidate in ipairs(group.prerequisites) do
+                if candidate.id == id then step = candidate break end
+            end
+        end
+        if not step then return self:Hide() end
+        entry = {key = entry.key, id = id, text = step.name, chain = entry.chain, step = step}
+    elseif entry.id ~= id then
+        return self:Hide()
+    end
+    local closePanel = panel.closeWithDetails
+    panel.closeWithDetails = nil
+    self:Hide()
+    if not OpenQuestActions(entry, false, false, closePanel) and closePanel then panel:Hide() end
 end
 
 local function OpenTrackerQuestActions(entry)
@@ -3265,7 +3352,10 @@ panel:SetScript("OnGamePadButtonDown", function(self, button, fromFooter)
         CloseForCombat()
         return true
     end
-    addon.RememberJournalPointer()
+    local mouseX, mouseY = addon.RememberJournalPointer()
+    if questActions and questActions:IsShown() then
+        questActions.mouseX, questActions.mouseY = mouseX, mouseY
+    end
     if button ~= "PAD3" then dungeonGroupSearch = nil end
     local menu = GetActiveMenu()
     self:SetPropagateKeyboardInput(false)
@@ -3699,7 +3789,7 @@ local categoryResets = {
     resettrackerposition = function() field:ResetAppearance("position") end,
     resettracker = function(settings)
         settings.autoFocusOnProgress, settings.autoCollapseCompletedQuests = nil, nil
-        settings.showTrackerPartyTooltips = nil
+        settings.showTrackerPartyTooltips, settings.questStatusText = nil, nil
         ResetQuestProgress()
         field:ResetTrackerSettings()
     end,
@@ -3852,6 +3942,7 @@ SlashCmdList.QUESTIECONTROLLERTRACKER = function(message)
     local settings = GetJournalSettings()
     FinishDrag()
     settings.trackerPanelPosition = nil
+    settings.lastTrackerPanelPosition = nil
     settings.trackerPanelBelow = not settings.trackerPanelBelow
     if panel:IsShown() then
         AnchorTrackerPanel()

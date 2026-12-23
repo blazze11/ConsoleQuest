@@ -533,11 +533,9 @@ function addon.FormatQuestName(name, id)
     return name
 end
 
--- Previews supply a fixed difficulty prefix without querying the player's log.
-function addon.FormatQuestStyleTitle(name, id, prefix, focused)
+function addon.FormatQuestStyleTitle(name, id, prefix, ink)
     name = addon.FormatQuestName(name, id)
-    local colors = addon.JournalColorCodes
-    local ink = colors and (focused and colors.active or colors.questTitle)
+    ink = ink or (addon.JournalColorCodes and addon.JournalColorCodes.questTitle)
     if ink then name = ink .. name .. "|r" end
     if prefix then return prefix .. "|r " .. name, true end
     return name, false
@@ -545,6 +543,27 @@ end
 
 function addon.FormatCompactQuestLabel(text, tint)
     if text then return (tint or "|cffeac27a") .. Parentheses(text) .. "|r" end
+end
+
+-- Tracker labels are separate from the title used for actions and navigation.
+function addon.GetTrackerQuestStatusText(mode, completion, timed, frequency, event)
+    if mode == "off" then return end
+    local status
+    if completion == -1 then
+        status = addon.FormatCompactQuestLabel(LabelText("Failed"), "|cFFff0000")
+    elseif completion == 1 then
+        status = addon.FormatCompactQuestLabel(LabelText("Complete"), "|cFF00ff00")
+    end
+    if mode == "completion" then return status end
+    if mode ~= "all" then
+        local kind = frequency or event
+        return status or addon.FormatCompactQuestLabel(kind, styleColors[kind])
+    end
+    status = status or addon.FormatCompactQuestLabel("In Progress", "|cff8adeff")
+    if timed and completion ~= -1 then status = status .. " " .. addon.FormatCompactQuestLabel("Timed") end
+    if frequency then status = status .. " " .. addon.FormatCompactQuestLabel(frequency, styleColors[frequency]) end
+    if event then status = status .. " " .. addon.FormatCompactQuestLabel(event, styleColors[event]) end
+    return status
 end
 
 function addon.GetQuestStyleTitle(id, name, showLevel, showId, details, focused, level)
@@ -560,7 +579,21 @@ function addon.GetQuestStyleTitle(id, name, showLevel, showId, details, focused,
             prefix = DifficultyColor(nil, level) .. (details and TitlePrefix(level) or TitlePrefix(level, TitleTag(id)))
         end
     end
-    return addon.FormatQuestStyleTitle(name, showId and id, prefix, focused)
+    local colors = addon.JournalColorCodes
+    return addon.FormatQuestStyleTitle(name, showId and id, prefix, focused and colors and colors.active)
+end
+
+-- Tooltips use the tracker's level-based difficulty even when levels are hidden.
+-- Party hovers already supply the log level. Offers fall back to QuestieDB.
+function addon.GetQuestTooltipTitle(id, name, showLevel, showId, level)
+    level = ReadLevel(level, addon.lastLevelUp)
+    if not level then
+        local ok, _, current = pcall(LiveQuestTitle, id)
+        level = ok and ReadLevel(current, addon.lastLevelUp) or addon.GetEffectiveQuestLevel(id)
+    end
+    local color = level and level > 0 and DifficultyColor(nil, level)
+    local prefix = color and showLevel and (color .. TitlePrefix(level, TitleTag(id)))
+    return addon.FormatQuestStyleTitle(name, showId and id, prefix, color)
 end
 
 -- Actions can be opened from a plain pin, a colored journal row or the
