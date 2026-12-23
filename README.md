@@ -33,6 +33,8 @@ Under **Key Bindings → Console Quest**, bind **Open Field Journal** to open th
 | RB | Open actions for the selected quest. |
 | B | Go back. |
 
+In Quest Details, select **Follow-up quests** and press **A (Open)**. Highlight a quest and press **X** for its map location, **RB** for its actions or **Y** for its text when WoW provides it. Press **B** from actions or quest text to return to the same row.
+
 In **Field Journal → Addon Settings → Tracker → Quest status text**, press **A** to cycle modes. The default **Compact** shows **Complete** or **Failed** when applicable. Otherwise it shows **Weekly**, **Repeatable** or **Event** for those quests. Choose **Completion only** for just **Complete** and **Failed**, **Off** for icons alone, or **All** for every applicable label, including **In Progress** and **Timed**.
 
 By default the tracker shows category headings and disappears when nothing is tracked. Dungeon Run can stay visible on its own. In **Field Journal → Addon Settings → Tracker → Appearance & Layout → Headers**, turn off **Show header artwork** for plain headings. You can also toggle **All objectives**, the empty header, category headings, counts and expand/collapse icons separately.
@@ -72,6 +74,10 @@ In ConsolePort cursor mode, select an OpenMap dungeon entrance and press **Y (Du
 Open **Dungeon Overview** from the journal, or type `/cq dungeon`. Each dungeon shows available quests **!**, active quests **…**, quests ready to turn in **?**, and quests handed in **✓** out of the total.
 
 Select a dungeon and press **A (Open)** for quests or **RB (Bosses)** for bosses and loot. Press **LT** to switch between the quest and boss lists.
+
+On **Bosses**, press **Y** to cycle through **Default** (encounter order), **Quest priority**, **Name** and **Level**. The journal remembers your choice across dungeons and reloads. Quest priority puts unfinished objectives **…** first, then available quests **!**. It uses direct boss objectives and quest items with one known drop source. A missing marker can mean the source is uncertain.
+
+Press **A (Loot)** for the selected boss or **RB (All dungeon loot)** for drops grouped by boss in the current order. In the full list, use D-pad left/right to jump between bosses and up/down to select an item. Press **A** to expand it and **LB** to compare eligible gear. Press **B** to collapse the item, then **B** again to return to the boss list.
 
 In Dungeon Overview or the boss list, press **X (Show entrance)** to open the map. Press **LB (Looking for Group)** to search in WoW’s Group Browser. When WoW offers a matching activity, the browser keeps that dungeon or wing selected for **Refresh**. You still decide which group to contact or join.
 

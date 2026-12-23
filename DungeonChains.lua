@@ -963,6 +963,11 @@ local function GroupDungeonSteps(route, steps, dungeon, countsOnly)
                 countedSteps[current.id] = true
                 local state = current.state or "available"
                 progress[state] = progress[state] + 1
+                -- Boss priority needs the actual offer, not the chain's final hand-in.
+                if countsOnly and state == "available" then
+                    progress.availableIds = progress.availableIds or {}
+                    progress.availableIds[current.id] = true
+                end
             end
             local objective = entry.dungeonObjective or entry
             if not dungeon and IsStepInLog(objective) and not countedObjectives[objective.id] then
