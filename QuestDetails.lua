@@ -930,7 +930,7 @@ local dungeonListTop, dungeonListHeight = 49, 500
 local dungeonSummaryTop, dungeonFactsHeight = 42, 52
 local dungeonBannerHeight, dungeonBannerGap = 120, 6
 local dungeonThumbnailWidth, dungeonThumbnailHeight = 76, 40
-local bossRowHeight = 40
+local listHeight = {step = 24, single = 32, double = 40, lootHeading = 26}
 local dungeonQuestHeight, dungeonOverviewHeight = 560, 680
 local sectionGap = 13
 addon.QuestDetails = card
@@ -1001,9 +1001,6 @@ local dungeonQuestCount = CreateDungeonFact(0, -29, 216, "LEFT", colors.questTit
 local dungeonFilterCount = CreateDungeonFact(220, -30, 131, "RIGHT", colors.active)
 addon.CreateQuestSectionDivider(dungeonSummary, detailContentWidth):SetPoint("TOPLEFT", 0, -21)
 addon.CreateQuestSectionDivider(dungeonSummary, detailContentWidth):SetPoint("TOPLEFT", 0, -dungeonFactsHeight)
-
-local dungeonBanner = addon.CreateDungeonArtwork(dungeonSummary, detailContentWidth, dungeonBannerHeight)
-dungeonBanner:SetPoint("TOPLEFT", 0, -dungeonFactsHeight - dungeonBannerGap)
 
 addon.CreateQuestPanelCloseButton(card, function() card:Close() end)
 local dragHeader = addon.CreateFrame("Frame", "QuestDetailsDragHeader", card)
@@ -1140,6 +1137,8 @@ lootScroll:Hide()
 local content = addon.CreateFrame("Frame", "QuestDetailsContent", scroll)
 content:SetSize(detailContentWidth, 1)
 scroll:SetScrollChild(content)
+local dungeonBanner = addon.CreateDungeonArtwork(content, detailContentWidth, dungeonBannerHeight)
+dungeonBanner:SetPoint("TOPLEFT", 0, 0)
 
 local reputationBlock
 local function ReputationStandingText(progress)
@@ -1480,6 +1479,7 @@ function addon.QuestStatusIconMarkup(state, id)
 end
 
 local trackedChainBadge = "  " .. SymbolMarkup(symbols.waypoint, 14)
+local dungeonChainIcon = SymbolMarkup(symbols.chain, 18)
 local dungeonPickupIcon = " " .. SymbolMarkup(symbols.dungeon, 18)
 local dungeonStepIcon = SymbolMarkup(symbols.dungeon, 16)
 
@@ -1487,26 +1487,31 @@ local dungeonStepIcon = SymbolMarkup(symbols.dungeon, 16)
 local foreverClasses = {"Warrior", "Paladin", "Hunter", "Rogue", "Priest", false,
     "Shaman", "Mage", "Warlock", false, "Druid"}
 
-local function ClassIcon(class)
+local function ClassIcon(class, size)
+    local groupFinder = "groupfinder-icon-class-" .. class:lower()
+    if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(groupFinder) then
+        return ("|A:%s:%d:%d|a"):format(groupFinder, size or 24, size or 24)
+    end
+    size = size or 17
     local atlas = "classicon-" .. class:lower()
     if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
-        return ("|A:%s:17:17|a"):format(atlas)
+        return ("|A:%s:%d:%d|a"):format(atlas, size, size)
     end
     local coords = CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[class:upper()]
     if coords then
-        return ("|TInterface\\Glues\\CharacterCreate\\UI-CharacterCreate-Classes:17:17:0:0:256:256:%d:%d:%d:%d|t")
-            :format(coords[1] * 256, coords[2] * 256, coords[3] * 256, coords[4] * 256)
+        return ("|TInterface\\Glues\\CharacterCreate\\UI-CharacterCreate-Classes:%d:%d:0:0:256:256:%d:%d:%d:%d|t")
+            :format(size, size, coords[1] * 256, coords[2] * 256, coords[3] * 256, coords[4] * 256)
     end
-    return ("|TInterface\\Icons\\ClassIcon_%s:17:17|t"):format(class)
+    return ("|TInterface\\Icons\\ClassIcon_%s:%d:%d|t"):format(class, size, size)
 end
 
-function addon.GetQuestClassRequirements(mask, includeNames, separator)
+function addon.GetQuestClassRequirements(mask, includeNames, separator, size)
     if not mask or mask == 0 then return end
     local classes = {}
     for id, class in ipairs(foreverClasses) do
         local flag = 2 ^ (id - 1)
         if class and mask % (flag * 2) >= flag then
-            local icon = ClassIcon(class)
+            local icon = ClassIcon(class, size)
             local name = LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[class:upper()] or class
             classes[#classes + 1] = includeNames and (icon .. " " .. name) or icon
         end
@@ -1578,6 +1583,9 @@ end
 
 local stepMeasure = content:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
 stepMeasure:Hide()
+local lootHeadingMeasure = content:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+lootHeadingMeasure:SetWidth(detailContentWidth - 8)
+lootHeadingMeasure:Hide()
 
 local function MeasureStepColumns(entry)
     local columns = {numbers = entry.stepNumbers, numberWidth = 0, levelWidth = 0}
@@ -1671,6 +1679,13 @@ local function LayoutChainRow(row, width, prefixWidth, description, badges, prer
             badgeTop = hasDescription and height + 3 or 0
         end
     end
+    -- Single-line dungeon steps share one height. WoW adds extra leading
+    -- when measuring inline textures, even for a single small badge.
+    if prerequisite and card.dungeon and not hasDescription and (not badges or badgeTop == 0)
+        and row.text:GetUnboundedStringWidth() <= row.text:GetWidth() then
+        if badges then row.badges:SetPoint("RIGHT", row, "RIGHT", -8, 0) end
+        return height, true
+    end
     if hasDescription then height = height + 3 + math.ceil(row.description:GetStringHeight()) end
     if badges then
         badgeTop = badgeTop or height + 3
@@ -1731,7 +1746,7 @@ local function LayoutReputationRewards(row, rewards, width, inset, top)
     return top - 3
 end
 
-local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, description, badges, stepColumns)
+local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, description, badges, stepColumns, chainProgress)
     local trackedChain = rows == trackedChainRows
     local row = rows[index]
     if not row then
@@ -1787,10 +1802,16 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     local scale = row:GetEffectiveScale()
     rowOffset = SnapRowSize(rowOffset, scale)
     row.key, row.y, row.style, row.reward, row.quest = key, rowOffset, style, reward, quest
+    if row.chainBand then
+        row.chainBand:Hide()
+        row.chainEdge:Hide()
+        row.chainDivider:Hide()
+    end
     row.lootEntry = nil
     row:EnableMouse(reward ~= nil or quest ~= nil)
     row.text:Show()
     local prerequisite = style == "prerequisite"
+    local dungeonStep = prerequisite and card.dungeon
     local tile = style == "item" or style == "quest" or prerequisite
     local reading = card:IsQuestPage()
     local rewardHeading = style == "rewardHeading"
@@ -1809,7 +1830,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     row:ClearAllPoints()
     row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -rowOffset)
     row.bg:ClearAllPoints()
-    row.bg:SetPoint("TOPLEFT", row, "TOPLEFT", prerequisite and not trackedChain and 18 or 0, 0)
+    row.bg:SetPoint("TOPLEFT", row, "TOPLEFT", prerequisite and not dungeonStep and not trackedChain and 18 or 0, 0)
     row.bg:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0)
     if not row.usesJournalCard then
         row.bg:SetColorTexture(0.23, 0.16, 0.08, prerequisite and 0.36 or 0.55)
@@ -1821,6 +1842,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     local dungeon = quest and quest.dungeon
     local levelRange = dungeon or (quest and quest.accessLevelRange)
     local boss = quest and quest.boss
+    local lootItem = style == "item" and card.lootDungeon
     local bossDescription = boss and description and description ~= ""
     if boss and not row.showBossBorder then row.showBossBorder = CreateBossPortraitBorder(row.icon) end
     if row.showBossBorder then row.showBossBorder(not not boss) end
@@ -1842,7 +1864,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     end
     -- Detail prose spans the same edges as the header and cards. Tiles keep their internal padding.
     local edgeInset = reading and not tile and 0 or 4
-    local inset = hasArtwork and dungeonThumbnailWidth + 17 or prerequisite and (showIcon and 42 or 27)
+    local inset = hasArtwork and dungeonThumbnailWidth + 17 or prerequisite and not dungeonStep and (showIcon and 42 or 27)
         or filterRow and 10 or tile and 35 or edgeInset
     inset = inset + LayoutStepColumns(row, stepColumns, quest)
     local grouped = quest and quest.grouped
@@ -1850,17 +1872,42 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     local width = detailContentWidth - inset - edgeInset
     local reserve = dungeon and (hasArtwork and 62 or 90) or levelRange and 62 or boss and 68 or filterRow and 45 or 0
     if row.badges then row.badges:Hide() end
-    local chainLayout = grouped or prerequisite or (badges and card.chain)
+    local compactQuest = card.dungeon and style == "quest" and questRow and not description
+    -- Reserve the top right for progress. Extra icons can share a short
+    -- title, otherwise they flow with the hint below the full quest name.
+    if chainProgress then
+        width = detailContentWidth - inset - 8
+        row.progress:ClearAllPoints()
+        row.progress:SetWordWrap(false)
+        row.progress:SetJustifyH("RIGHT")
+        row.progress:SetTextColor(unpack(colors.heading))
+        row.progress:SetText(chainProgress)
+        row.progress:SetWidth(math.max(62, math.ceil(row.progress:GetUnboundedStringWidth()) + 2))
+        reserve = row.progress:GetWidth() + 8
+        if compactQuest and badges then
+            row.text:SetFontObject(GameFontHighlight)
+            row.text:SetText(text)
+            local badgeWidth = SetRowBadges(row, badges, width)
+            if row.text:GetUnboundedStringWidth() + badgeWidth + reserve + 8 > width then
+                compactQuest = false
+            end
+        end
+    end
+    local chainLayout = not compactQuest and (grouped or prerequisite or (badges and card.chain))
     if chainLayout then
         width = detailContentWidth - inset - 8
     elseif badges then
-        reserve = SetRowBadges(row, badges, math.floor(width / 2)) + 12
-        row.badges:SetPoint("RIGHT", row, "RIGHT", -8, 0)
+        local right = chainProgress and reserve or 0
+        reserve = chainProgress and right + row.badges:GetWidth() + 8
+            or SetRowBadges(row, badges, math.floor(width / 2)) + 12
+        if compactQuest then row.badges:SetTextColor(unpack(colors.muted)) end
+        row.badges:SetPoint("RIGHT", row, "RIGHT", -8 - right, 0)
     end
     row.text:ClearAllPoints()
     -- Both the quest log and the map's list of offers have title-only rows.
     local titleOnlyList = style == "quest" and (card.questList or card.followUpList)
-    if titleOnlyList or (boss and not bossDescription) or (quest and quest.followUps) then
+    if compactQuest or titleOnlyList or (boss and not bossDescription) or (lootItem and not description)
+        or (quest and quest.followUps) then
         row.text:SetPoint("LEFT", row, "LEFT", inset, 0)
     else
         row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset, prerequisite and -4 or tile and -7 or -headingInset)
@@ -1868,13 +1915,14 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     local factLabelWidth = 96
     local columnWidth = math.floor((width - 16) / 2)
     row.text:SetWidth(paired and columnWidth or fact and factLabelWidth or width - reserve)
-    row.text:SetMaxLines(boss and 1 or card.allLoot and 2 or 0)
+    -- Reserve one line for the slot when known. Expanded items show the full name.
+    row.text:SetMaxLines(boss and 1 or lootItem and (description and 1 or 2) or 0)
     row.text:SetFontObject(section and GameFontNormalLarge or subheading and GameFontNormal or GameFontHighlight)
     row.text:SetSpacing(reading and 3 or 0)
     local state
     if questRow then
         state = quest.state
-        if grouped and not prerequisite then state = quest.listState end
+        if grouped and not prerequisite and not quest.optional then state = quest.listState end
     end
     local color = colors[state]
     if dungeonComplete or state == "completed" then
@@ -1902,6 +1950,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.titleLevel:Show()
         prefixWidth = math.ceil(row.titleLevel:GetUnboundedStringWidth()) + 5
         row.text:SetWidth(width - reserve - prefixWidth)
+        if compactQuest then row.text:ClearAllPoints() end
         row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset + prefixWidth, -7)
         row.text:SetText(text:sub(#prefix + 1))
     end
@@ -1950,8 +1999,14 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.levels:SetTextColor(DungeonLevelColor(levelRange))
         row.levels:SetText(levelRange.levels)
     end
-    row.progress:SetShown(not not (dungeon or boss and not boss.lootUnavailable))
-    if boss then
+    row.progress:SetShown(not not (chainProgress or dungeon or boss and not boss.lootUnavailable))
+    if chainProgress then
+        if compactQuest and not wrapsTitle then
+            row.progress:SetPoint("RIGHT", row, "RIGHT", -8, 0)
+        else
+            row.progress:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -6)
+        end
+    elseif boss then
         row.progress:ClearAllPoints()
         row.progress:SetPoint("RIGHT", row, "RIGHT", -8, 0)
         row.progress:SetWidth(reserve - 8)
@@ -1959,7 +2014,8 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.progress:SetJustifyH("RIGHT")
     end
     row.description:SetShown(not not (fact or dungeon or bossDescription or (questRow and not prerequisite) or description and reward))
-    row.description:SetMaxLines((boss or card.allLoot) and 1 or 0)
+    row.description:SetMaxLines((boss or lootItem) and 1 or 0)
+    local centeredStep
     row.canCompare = nil
     if fact then
         local columnGap = 8
@@ -1993,8 +2049,17 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.progress:SetJustifyH("LEFT")
         row.progress:SetPoint("TOPLEFT", row.description, "BOTTOMLEFT", 0, -2)
         height = math.max(height + 5 + math.ceil(row.description:GetStringHeight()) + 16, dungeonThumbnailHeight)
+    elseif compactQuest then
+        row.description:Hide()
+        if badges and row.badges:GetUnboundedStringWidth() > row.badges:GetWidth() then
+            height = math.max(height, math.ceil(row.badges:GetStringHeight()))
+        end
     elseif chainLayout then
-        height = LayoutChainRow(row, width, prefixWidth, description, badges, prerequisite, not prerequisite and color)
+        height, centeredStep = LayoutChainRow(row, width, prefixWidth, description, badges, prerequisite, not prerequisite and color)
+        if centeredStep then
+            row.text:ClearAllPoints()
+            row.text:SetPoint("LEFT", row, "LEFT", inset, 0)
+        end
     elseif boss or questRow then
         local statusGap = wrapsTitle and 5 or 3
         row.description:ClearAllPoints()
@@ -2021,15 +2086,16 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.description:SetText(description or "")
         if description then height = height + 3 + math.ceil(row.description:GetStringHeight()) end
     end
-    local rowHeight = boss and bossRowHeight
-        or prerequisite and math.max(trackedChain and 26 or 24, height + 8)
-        or tile and math.max(32, height + 14) or math.max(14, height)
+    local rowHeight = (boss or lootItem) and listHeight.double
+        or prerequisite and math.max(trackedChain and 26 or listHeight.step, height + 8)
+        or tile and math.max(listHeight.single, height + 14) or math.max(14, height)
     rowHeight = SnapRowSize(rowHeight, scale)
     row:SetHeight(rowHeight)
     if showIcon then
         row.icon:ClearAllPoints()
-        local iconLeft = hasArtwork and 7 + (dungeonThumbnailWidth - 24) / 2 or prerequisite and 22 or logIcon and 7 or 5
-        if prerequisite then
+        local iconLeft = hasArtwork and 7 + (dungeonThumbnailWidth - 24) / 2
+            or dungeonStep and 10 or prerequisite and 22 or logIcon and 7 or 5
+        if prerequisite and not centeredStep then
             row.icon:SetPoint("TOPLEFT", row, "TOPLEFT", iconLeft, -4)
         else
             row.icon:SetPoint("LEFT", row, "LEFT", iconLeft, 0)
@@ -2726,12 +2792,87 @@ function card:UpdateChainViews()
         .. (current and colorCodes.muted or colorCodes.heading) .. "Tracked|r")
 end
 
+-- The marker already conveys the state. Preserve any repeat or pickup hint
+-- that follows it, and leave the full status available to other views.
+local function DungeonQuestHint(summary)
+    if not summary or summary == "" then return end
+    local status, hint = summary:match("^([^\n]-) · (.+)$")
+    if not status then status, hint = summary:match("^(.-)\n(.+)$") end
+    status = status or summary
+    if status == "Available" or status == "In progress" or status == "Ready to turn in" or status == "Turned in" then
+        return hint
+    end
+    return summary
+end
+
+local function LinkDungeonRow(row, header)
+    if not row.chainBand then
+        row.chainBand = row:CreateTexture(nil, "BACKGROUND")
+        row.chainBand:SetPoint("TOPLEFT")
+        row.chainEdge = row:CreateTexture(nil, "BORDER")
+        row.chainEdge:SetPoint("TOPLEFT")
+        row.chainEdge:SetPoint("BOTTOMLEFT", row.chainBand, "BOTTOMLEFT")
+        row.chainEdge:SetWidth(3)
+        row.chainEdge:SetColorTexture(0.90, 0.65, 0.25)
+        row.chainDivider = row:CreateTexture(nil, "BORDER")
+        row.chainDivider:SetPoint("TOPLEFT", 3, 0)
+        row.chainDivider:SetPoint("TOPRIGHT")
+        row.chainDivider:SetHeight(1)
+        row.chainDivider:SetColorTexture(0.36, 0.25, 0.10)
+    end
+    -- Inset the selector inside the three-unit rail. AddRow restores the
+    -- full background bounds on reuse. The button keeps its full hit area.
+    row.bg:Hide()
+    row.bg:SetPoint("TOPLEFT", row, "TOPLEFT", 5, -2)
+    row.bg:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -2, 2)
+    row.chainBand:SetPoint("BOTTOMRIGHT")
+    if header then
+        row.chainBand:SetColorTexture(0.21, 0.14, 0.055)
+    else
+        row.chainBand:SetColorTexture(0.13, 0.09, 0.045)
+    end
+    row.chainBand:Show()
+    row.chainEdge:Show()
+    row.chainDivider:SetShown(not header)
+end
+
+-- Only move the button's anchor. Its original y remains the address for
+-- controller navigation, Back, and recalculating the artwork inset.
+function card:PositionDungeonChain(top)
+    local header = self.chainHeader
+    if not header then return end
+    local height = header:GetHeight()
+    local y = header.y
+    if height + self.tallestStep <= scroll:GetHeight() then
+        y = math.max(y, math.min(top, self.chainLast.y - height))
+    end
+    if self.chainTop ~= y then
+        self.chainTop = y
+        header:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
+        -- Avoid text fragments and mouse targets behind the pinned title.
+        -- Extend the band through the remainder of a partially covered step.
+        local edge = y + height
+        local gap = 0
+        for i = self.firstStepIndex, self.lastStepIndex do
+            local step = rows[i]
+            local covered = step.y < edge - 0.01
+            step:SetShown(not covered)
+            if covered then gap = math.max(0, step.y + step:GetHeight() - edge) end
+        end
+        header.chainBand:SetPoint("BOTTOMRIGHT", header, "BOTTOMRIGHT", 0, -gap)
+    end
+end
+
 function card:Refresh(resetScroll, restoredPosition, revealSelection)
     local id = self.questId
     -- Reflow quest text only while its scroll content is visible.
     if not (id or self.chain or self.dungeons or self.lootDungeon or self.trackShelf or self.questList or self.dungeonFilterMenu)
         or not self:IsShown() then return end
     self.refreshing = true
+    if self.chainHeader then
+        self.chainHeader:SetFrameLevel(self.chainLevel)
+        self.chainHeader, self.chainLast, self.chainTop = nil, nil, nil
+    end
     if self.trackShelf then self:UpdateChainViews() end
     questLogSummary:SetShown(self.questList == true or self.trackShelf ~= nil)
     local rowPool = self.trackShelf == "tracked" and trackedChainRows or defaultRows
@@ -2763,7 +2904,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
     if not reading or self.questList then WatchQuestParty(self, nil) end
     wipe(focusRows)
     self.itemCount = 0
-    local function Add(text, style, icon, key, reward, nextQuest, description, badges, stepColumns)
+    local function Add(text, style, icon, key, reward, nextQuest, description, badges, stepColumns, chainProgress)
         if index > 0 and (style == "heading" or style == "rewardHeading"
             or style == "partyObjective" or style == "partyStatus") then
             rowOffset = rowOffset + (reading and 8 or sectionGap)
@@ -2771,7 +2912,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         if reward then self.itemCount = self.itemCount + 1 end
         index = index + 1
         rowOffset, lastBottom = AddRow(index, rowOffset, text, style, icon, key, reward, nextQuest,
-            description, badges, stepColumns)
+            description, badges, stepColumns, chainProgress)
         return rows[index]
     end
     local function AddAccessItem(item, area, levelRange)
@@ -2784,6 +2925,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
     local function AddChainStep(step, style, entry, tracked)
         local text = step.text
         local badges = {}
+        local chainProgress
         local summary = step.summary or step.status
         if style == "prerequisite" then
             if entry ~= measuredEntry then
@@ -2792,10 +2934,19 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             end
             text = step.name
             summary = nil
+        elseif self.dungeon and step.expandable and not step.optional then
+            -- A turned-in chain no longer has a current step. Keep it
+            -- identifiable without replacing the state or pickup icons.
+            local position = step.state == "completed" and step.stepCount
+                or step.stepPosition and step.stepNumbers[step.currentStepId]
+            local count = position and ("%d/%d"):format(position, step.stepCount)
+            chainProgress = not count and dungeonChainIcon
+                or step.listState == "chain" and count or dungeonChainIcon .. " " .. count
         elseif step.stepPosition then
             badges[#badges + 1] = ("%d/%d"):format(step.stepNumbers[step.currentStepId], step.stepCount)
         end
-        badges[#badges + 1] = addon.GetQuestClassRequirements(step.requiredClasses)
+        local classSize = self.dungeon and (style == "prerequisite" and 16 or 18)
+        badges[#badges + 1] = addon.GetQuestClassRequirements(step.requiredClasses, false, nil, classSize)
         if step.pickupDungeon or (style == "quest" and step.chainPickup) then
             badges[#badges + 1] = style == "prerequisite" and dungeonStepIcon or dungeonPickupIcon
         end
@@ -2814,23 +2965,29 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             local location = addon.GetQuestLocation(step.id, field)
             if location then summary = summary and (summary .. "\n" .. location) or location end
         end
+        if self.dungeon then summary = DungeonQuestHint(summary) end
         if step.optional then
             if entry.expandable then
                 text = "Optional · " .. text
+            elseif self.dungeon then
+                summary = "Leads to " .. entry.name .. (summary and "\n" .. summary or "")
             else
                 text = text .. "  ·  Leads to " .. entry.name
             end
         end
-        local state = style == "quest" and step.grouped and (step.listState or "available") or step.state
+        local state = style == "quest" and step.grouped and not step.optional and (step.listState or "available") or step.state
         if style == "quest" and step.expandable then
             local target = addon.GetChainTrackTarget(self.chain, step)
             if target and addon.GetChainTracking(target.key) then badges[#badges + 1] = trackedChainBadge end
         end
         local key = tracked and (tracked.key .. ":" .. step.id) or ChainFocusKey(step.id, entry and entry.id)
         local rowQuest = tracked and {id = step.id, text = step.text, levelText = step.levelText, state = step.state, grouped = true, track = tracked} or step
-        local icon = step.optional and not state and symbols.note or QuestStatusIcon(state)
+        local icon = QuestStatusIcon(state)
+        if step.optional and (not state or state == "available") then
+            icon = self.dungeon and symbols.breadcrumb or symbols.note
+        end
         local badgeText = #badges > 0 and table.concat(badges, "  ") or nil
-        Add(text, style, icon, key, nil, rowQuest, summary, badgeText, style == "prerequisite" and stepColumns or nil)
+        Add(text, style, icon, key, nil, rowQuest, summary, badgeText, style == "prerequisite" and stepColumns or nil, chainProgress)
     end
     if self.allLoot then
         zone:SetText(self.lootDungeon.name)
@@ -2838,7 +2995,12 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         for _, entry in ipairs(self.allLoot) do
             entry.y = rowOffset
             entry.bound = nil
-            entry.height = SnapRowSize(entry.reward and 60 or 42, scale)
+            local height = listHeight.double
+            if not entry.reward then
+                lootHeadingMeasure:SetText(entry.boss.name)
+                height = math.max(listHeight.lootHeading, math.ceil(lootHeadingMeasure:GetStringHeight()))
+            end
+            entry.height = SnapRowSize(height, scale)
             rowOffset = rowOffset + entry.height + SnapRowSize(5, scale, 1)
             if entry.reward then
                 focusRows[#focusRows + 1] = entry
@@ -2964,9 +3126,23 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
                     if expanded then
                         expandedHeader = rows[index]
                         expandedQuest = quest.id
+                        local firstStep = index + 1
+                        self.tallestStep = 0
                         for _, step in ipairs(quest.prerequisites) do
+                            if self.dungeon then rowOffset = lastBottom end
                             AddChainStep(step, "prerequisite", quest)
                             lastExpandedStep = rows[index]
+                            if self.dungeon then
+                                LinkDungeonRow(lastExpandedStep, false)
+                                self.tallestStep = math.max(self.tallestStep, lastExpandedStep:GetHeight())
+                            end
+                        end
+                        if self.dungeon and lastExpandedStep then
+                            LinkDungeonRow(expandedHeader, true)
+                            self.chainLevel = expandedHeader:GetFrameLevel()
+                            expandedHeader:SetFrameLevel(self.chainLevel + 1)
+                            self.firstStepIndex, self.lastStepIndex = firstStep, index
+                            self.chainHeader, self.chainLast = expandedHeader, lastExpandedStep
                         end
                         rowOffset = rowOffset + 6
                     end
@@ -2978,10 +3154,10 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
                 if not quest.expandable and (not hideCompleted or quest.state ~= "completed") then
                     for _, breadcrumb in ipairs(quest.prerequisites) do
                         if not headingAdded then
-                            Add("Optional breadcrumbs", "heading")
+                            Add(self.dungeon and "Optional quests" or "Optional breadcrumbs", "heading")
                             headingAdded = true
                         end
-                        AddChainStep(breadcrumb, "prerequisite", quest)
+                        AddChainStep(breadcrumb, self.dungeon and "quest" or "prerequisite", quest)
                     end
                 end
             end
@@ -3006,8 +3182,10 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         rows[i]:Hide()
     end
     -- Keep the final gap when sizing the panel, but stop scrolling at the last quest row.
-    local contentHeight = reading and lastBottom or rowOffset
+    local contentHeight = (reading or summaryDungeon) and lastBottom or rowOffset
     self.bottomPadding = rowOffset - contentHeight
+    if not summaryDungeon and self.dungeonRowCount then addon.SetDungeonArtwork(dungeonBanner, nil) end
+    self.dungeonRowCount, self.dungeonRowInset = summaryDungeon and index or nil, 0
     content:SetHeight(math.max(1, contentHeight))
     local selected
     for i, row in ipairs(focusRows) do
@@ -3073,6 +3251,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         self:ScrollToRow(selected, lastStep)
     end
     self.refreshing = false
+    self:PositionDungeonChain(scroll:GetVerticalScroll())
     if not resetScroll then
         self:ClearFocusOutsideView(scroll:GetVerticalScroll())
     end
@@ -3200,15 +3379,20 @@ function card:ClearFocusOutsideView(top)
     local row = self.focused
     local bottom = top + scroll:GetHeight()
     if self.boss or self.expandedLootKey then return end
-    if row and row.y < bottom and row.y + row:GetHeight() > top then return end
-    if self.dungeons or self.lootDungeon or self.trackShelf or self.questList or self.dungeonFilterMenu
+    local function Visible(tile)
+        local y = tile == self.chainHeader and self.chainTop or tile.y
+        if self.chainHeader and tile.style == "prerequisite" and not tile:IsShown() then return false end
+        return y < bottom and y + tile:GetHeight() > top
+    end
+    if row and Visible(row) then return end
+    if self.dungeons or self.dungeon or self.lootDungeon or self.trackShelf or self.questList or self.dungeonFilterMenu
         or (self.chain and self.chain.accessIndex) then
         local step = row and row.y >= bottom and -1 or 1
         local first, last = 1, #focusRows
         if step < 0 then first, last = last, first end
         for index = first, last, step do
             local visible = focusRows[index]
-            if visible.y < bottom and visible.y + visible:GetHeight() > top then
+            if Visible(visible) then
                 self:SelectRow(visible)
                 return
             end
@@ -3220,6 +3404,7 @@ end
 scroll:HookScript("OnVerticalScroll", function(_, offset)
     if not lootScroll.updating then lootScroll:Hide() end
     if card:IsShown() and not card.refreshing then
+        card:PositionDungeonChain(offset)
         card:ClearFocusOutsideView(offset)
         card:UpdateVisibleArtwork()
     end
@@ -3241,6 +3426,9 @@ function card:ScrollToRow(row, lastRow, smooth)
     if lastRow then
         -- Reveal both rows, keeping the heading visible if the span exceeds the viewport.
         self:SetScroll(math.min(row.y, math.max(top, bottom - height)))
+    elseif self.chainHeader and row.style == "prerequisite" and self.chainHeader:GetHeight() + self.tallestStep <= height
+        and row.y < top + self.chainHeader:GetHeight() then
+        self:SetScroll(row.y - self.chainHeader:GetHeight())
     elseif row:GetHeight() > height or row.y < top then
         self:SetScroll(row.y, smooth)
     elseif bottom > top + height then
@@ -3272,7 +3460,14 @@ end
 
 function card:MoveSelection(step)
     local target = SelectionTarget(self.focused, step)
-    if target then
+    -- Up can reveal the banner even after a wheel scroll within the first
+    -- row. Refreshes and Back should keep the saved scroll position.
+    local first = focusRows[1]
+    if self.dungeonRowCount and step < 0 and first and (target == first or self.focused == first)
+        and first.y + first:GetHeight() <= scroll:GetHeight() then
+        self:SelectRow(first)
+        self:SetScroll(0)
+    elseif target then
         self:SelectRow(target, true)
     end
 end
@@ -3390,6 +3585,7 @@ function card:LoadQuest(id, name, previous)
         self:SetScroll(previous.scroll)
         if self.focused then self:ScrollToRow(self.focused) end
         self.refreshing = false
+        self:PositionDungeonChain(scroll:GetVerticalScroll())
         self:UpdateVisibleArtwork()
     end
     -- An outstanding request will deliver the same QUEST_DATA_LOAD_RESULT.
@@ -3413,14 +3609,59 @@ function card:FitToHeight(desired, top)
     self:UpdatePosition()
 end
 
+local function FitDungeonRows(self, dungeon, room)
+    -- The footer can trigger a second fit. Measure from the start of the list
+    -- each time, including the actual gaps after wrapped rows and chain steps.
+    local previous = self.dungeonRowInset
+    local total = content:GetHeight() - previous
+    local padded = total + self.bottomPadding
+    local function FitRows(space, trim)
+        if total <= space then return math.min(space, padded + 4) end
+        for i = self.dungeonRowCount, 1, -1 do
+            local edge = i == self.dungeonRowCount and padded or rows[i + 1].y - previous
+            if i == 1 or (edge <= space + trim and rows[i].style ~= "heading") then
+                -- A row that already fits does not need a shorter banner for its gap.
+                if rows[i].y - previous + rows[i]:GetHeight() <= space then return math.min(space, edge) end
+                return edge
+            end
+        end
+    end
+
+    -- Trim the artwork only to gain a complete row. On very short screens
+    -- prioritize the first row, dropping the banner if it would be a sliver.
+    local scale = content:GetEffectiveScale()
+    local full = SnapRowSize(dungeonBannerHeight + dungeonBannerGap + 10, scale)
+    local need = FitRows(room - full, 32)
+    local trim = math.max(0, need - (room - full))
+    local height = dungeonBannerHeight - trim
+    local inset = 0
+    if height >= 24 then dungeonBanner:SetHeight(height) end
+    if height >= 24 and addon.SetDungeonArtwork(dungeonBanner, dungeon) then
+        inset = SnapRowSize(full - trim, scale)
+    else
+        dungeonBanner:Hide()
+        need = FitRows(room, 0)
+    end
+    if inset ~= previous then
+        self.dungeonRowInset = inset
+        self.chainTop = nil
+        for i = 1, self.dungeonRowCount do
+            local row = rows[i]
+            row.y = row.y - previous + inset
+            row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -row.y)
+        end
+        content:SetHeight(total + inset)
+    end
+    return math.min(room, need + inset)
+end
+
 function card:FitToContent()
     local dungeon = self:GetSummaryDungeon()
     local cap = (self.dungeons or (self.chain and self.chain.accessIndex)) and dungeonListHeight
-        or self.dungeon and dungeonOverviewHeight
+        or dungeon and math.min(dungeonOverviewHeight, GetJournalScreenHeight(self) * 0.89, self:GetAvailableHeight())
         or dungeonQuestHeight
     local summaryTop = dungeonSummaryTop
     if dungeon then
-        local bannerSpace = 0
         dungeonLevels:SetText(dungeon.levels)
         dungeonLevels:SetTextColor(DungeonLevelColor(dungeon))
         local side = dungeon.faction
@@ -3433,25 +3674,8 @@ function card:FitToContent()
         local titleHeight = math.max(self.bossTitleHeight or 0, nameText:GetStringHeight())
         summaryTop = math.max(summaryTop, 24 + math.ceil(titleHeight))
         dungeonSummary:SetPoint("TOPLEFT", 20, -summaryTop)
-        -- Both tabs budget for the taller quest footer. Give any extra space
-        -- on the Bosses tab to its list so the artwork stays in place.
-        local footer = math.max(detailBottom, addon.ExtendedJournalFooterHeight + 10)
-        local available = math.min(self:GetAvailableHeight(), cap) - summaryTop - dungeonFactsHeight
-            - footer - 10 - 2 * dungeonBannerGap
-        local bannerHeight = math.min(dungeonBannerHeight, available - 100)
-        bannerHeight = math.floor(math.max(bannerHeight, math.min(48, available - 42)))
-        if bannerHeight >= 24 then
-            dungeonBanner:SetPoint("TOPLEFT", 0, -dungeonFactsHeight - dungeonBannerGap)
-            dungeonBanner:SetHeight(bannerHeight)
-            if addon.SetDungeonArtwork(dungeonBanner, dungeon) then
-                bannerSpace = bannerHeight + 2 * dungeonBannerGap
-            end
-        else
-            dungeonBanner:Hide()
-        end
-        dungeonSummary:SetHeight(dungeonFactsHeight + bannerSpace)
     end
-    local top = self.dungeons and dungeonListTop or dungeon and (summaryTop + dungeonSummary:GetHeight() + 10)
+    local top = self.dungeons and dungeonListTop or dungeon and (summaryTop + dungeonFactsHeight + dungeonBannerGap)
         or self.lootDungeon and 108 or self:UsesCompactHeader() and 48 or detailTop
     if self.boss or self.allLoot then
         bossMeta:SetPoint("TOPRIGHT", self.boss and -103 or -33, -64)
@@ -3466,11 +3690,13 @@ function card:FitToContent()
     scroll:SetPoint("TOPLEFT", 20, -top)
     local required = content:GetHeight() + top + detailBottom
     local desired = required + (self.bottomPadding or 0) + 4
-    if self.itemExtra then
+    if dungeon then
+        desired = top + detailBottom + FitDungeonRows(self, dungeon, cap - top - detailBottom)
+    elseif self.itemExtra then
         -- A long list can still scroll, but the selected item always fits as a unit.
         cap = math.max(dungeonOverviewHeight, self.focused:GetHeight() + top + detailBottom + 6)
     elseif not self.boss and not self:IsQuestPage() and not self.dungeons
-        and (not (self.dungeon or self.trackShelf) or #focusRows > 0) then
+        and (not self.trackShelf or #focusRows > 0) then
         desired = math.max(journalMinHeight, desired)
     end
     self:FitToHeight(math.min(cap, desired), top)

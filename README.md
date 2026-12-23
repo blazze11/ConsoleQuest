@@ -83,6 +83,8 @@ In Dungeon Overview or the boss list, press **X (Show entrance)** to open the ma
 
 Press **RT (Filter tracker)** to show only accepted quests with objectives in that dungeon. Press **RT (Clear filter)** to restore your tracker.
 
+Automatic and manual filters also pick up Dungeon Set upgrades and selected crafting, class and seasonal quests. For example, **Saving the Best for Last** appears in Scholomance while you need the helm and in Upper Blackrock Spire while you need the chest. These extra objectives leave the Dungeon Overview quest counts unchanged.
+
 During a run, the field tracker shows the timer and defeated bosses. Open **Keys & Attunements** in the Field Journal to follow quest chains for the Skeleton Key, the Seal of Ascension, or the Onyxia attunement.
 
 | Dungeon Overview | Boss loot |
