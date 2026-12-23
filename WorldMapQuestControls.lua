@@ -2992,6 +2992,7 @@ map:HookScript("OnUpdate", function(_, elapsed)
     if mapDragging then return end
     if not combat then
         panInput:UpdatePadFocus()
+        if panInput.listInput then panInput.listInput:UpdateFocus() end
         PollPanButton()
     end
     hintElapsed = hintElapsed + elapsed
@@ -3030,6 +3031,7 @@ if InputDeviceIconSetManager and InputDeviceIconSetManager.RegisterActiveInputDe
     end)
 end
 map:HookScript("OnHide", function()
+    if panInput.listInput then panInput.listInput:Hide() end
     padQuest:Clear()
     addon.MarkDungeonEntrance(nil)
     panButtonPeers.count = nil
@@ -3066,6 +3068,7 @@ panInput:SetScript("OnEvent", function(_, event)
         end
         return
     end
+    if panInput.listInput then panInput.listInput:Hide() end
     padQuest:Clear()
     panButtonDown, panEnteredOnPress = nil, nil
     StopMapPan(false)
@@ -3105,7 +3108,86 @@ mapCursorBindings:SetAttribute("_onstate-combat", [[
 ]])
 RegisterStateDriver(mapCursorBindings, "combat", "[combat] combat; nocombat")
 
-if not cursorAPI then return end
+if not cursorAPI then
+    if ConsolePort then return end
+
+    -- Keep SmartNavigation on the list. Only consume A when our panel opens,
+    -- leaving the native click, mouse input and saved bindings untouched.
+    local input = addon.CreateFrame("Frame", "MapQuestListInput", map)
+    panInput.listInput = input
+    input:Hide()
+    input:SetFrameStrata("HIGH")
+    input:EnableGamePadButton(true)
+    input:SetPropagateKeyboardInput(true)
+
+    function input:HasListFocus()
+        return not InCombatLockdown() and panInput:UsesNativePad() and map:IsShown()
+            and map.isFocused ~= false and map.IsQuestFocused and map:IsQuestFocused()
+            and not panInput:IsShown() and not panQuestPanel and not cursorState.panel
+            and SmartNavigation and SmartNavigation.GetActiveFrame and SmartNavigation:GetActiveFrame() == map
+            and SmartNavigation.GetCurrentButton and not GetCurrentKeyBoardFocus() and not GetOpenMenu()
+            and not (GameMenuFrame and GameMenuFrame:IsShown()) and not HasFreeMapCursor()
+            and not (SpellIsTargeting and SpellIsTargeting())
+    end
+
+    function input:QuestRow(id)
+        if not (IsMapValue(id, "number") and id > 0 and QuestLogQuests_GetQuestButton) then return end
+        local row = QuestLogQuests_GetQuestButton(id)
+        if IsQuestRow(row, GetQuestList()) and row.questID == id then return row end
+    end
+
+    function input:SelectedQuest()
+        if not self:HasListFocus() then return end
+        local row = SmartNavigation:GetCurrentButton()
+        if row and row == self:QuestRow(row.questID) and addon.IsQuestInLog(row.questID)
+            and (not SmartNavigation_IsCurrentButtonClickable or SmartNavigation_IsCurrentButtonClickable()) then
+            return row.questID
+        end
+    end
+
+    function input:OpenQuest(id)
+        local function OnClose(leavingForAction)
+            cursorState.panel = nil
+            if leavingForAction then return end
+            -- Rows can be recycled while reading details. Only restore the
+            -- original ID if Blizzard still owns this window and list.
+            C_Timer.After(0, function()
+                if not self:HasListFocus() then return end
+                local row = self:QuestRow(id)
+                if row and row ~= SmartNavigation:GetCurrentButton() and SmartNavigation.SetTargetButtonForFrame then
+                    SmartNavigation:SetTargetButtonForFrame(map, row)
+                end
+            end)
+        end
+        if addon.OpenWorldMapQuestDetails(id, nil, OnClose, false) then
+            cursorState.panel = true
+            local row = self:QuestRow(id)
+            if row and GameTooltip and not GameTooltip:IsForbidden() and GameTooltip:IsOwned(row) then
+                GameTooltip:Hide()
+            end
+            return true
+        end
+    end
+
+    input:SetScript("OnGamePadButtonDown", function(self, key)
+        if InCombatLockdown() then return end
+        self:SetPropagateKeyboardInput(true)
+        if key ~= questDetailsKey or IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown() then return end
+        local id = self:SelectedQuest()
+        if id and self:OpenQuest(id) then self:SetPropagateKeyboardInput(false) end
+    end)
+    function input:UpdateFocus()
+        if self:HasListFocus() then
+            if not self:IsShown() then
+                self:SetPropagateKeyboardInput(true)
+                self:Show()
+            end
+        elseif self:IsShown() then
+            self:Hide()
+        end
+    end
+    return
+end
 
 local function RestoreQuestCursor(list, questId)
     if not (list and questId) then return end
