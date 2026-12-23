@@ -930,7 +930,7 @@ local dungeonListTop, dungeonListHeight = 49, 500
 local dungeonSummaryTop, dungeonFactsHeight = 42, 52
 local dungeonBannerHeight, dungeonBannerGap = 120, 6
 local dungeonThumbnailWidth, dungeonThumbnailHeight = 76, 40
-local bossRowHeight = 40
+local listHeight = {step = 24, single = 32, double = 40, lootHeading = 26}
 local dungeonQuestHeight, dungeonOverviewHeight = 560, 680
 local sectionGap = 13
 addon.QuestDetails = card
@@ -1583,6 +1583,9 @@ end
 
 local stepMeasure = content:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
 stepMeasure:Hide()
+local lootHeadingMeasure = content:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+lootHeadingMeasure:SetWidth(detailContentWidth - 8)
+lootHeadingMeasure:Hide()
 
 local function MeasureStepColumns(entry)
     local columns = {numbers = entry.stepNumbers, numberWidth = 0, levelWidth = 0}
@@ -1839,6 +1842,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     local dungeon = quest and quest.dungeon
     local levelRange = dungeon or (quest and quest.accessLevelRange)
     local boss = quest and quest.boss
+    local lootItem = style == "item" and card.lootDungeon
     local bossDescription = boss and description and description ~= ""
     if boss and not row.showBossBorder then row.showBossBorder = CreateBossPortraitBorder(row.icon) end
     if row.showBossBorder then row.showBossBorder(not not boss) end
@@ -1902,7 +1906,8 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     row.text:ClearAllPoints()
     -- Both the quest log and the map's list of offers have title-only rows.
     local titleOnlyList = style == "quest" and (card.questList or card.followUpList)
-    if compactQuest or titleOnlyList or (boss and not bossDescription) or (quest and quest.followUps) then
+    if compactQuest or titleOnlyList or (boss and not bossDescription) or (lootItem and not description)
+        or (quest and quest.followUps) then
         row.text:SetPoint("LEFT", row, "LEFT", inset, 0)
     else
         row.text:SetPoint("TOPLEFT", row, "TOPLEFT", inset, prerequisite and -4 or tile and -7 or -headingInset)
@@ -1910,7 +1915,8 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     local factLabelWidth = 96
     local columnWidth = math.floor((width - 16) / 2)
     row.text:SetWidth(paired and columnWidth or fact and factLabelWidth or width - reserve)
-    row.text:SetMaxLines(boss and 1 or card.allLoot and 2 or 0)
+    -- Reserve one line for the slot when known. Expanded items show the full name.
+    row.text:SetMaxLines(boss and 1 or lootItem and (description and 1 or 2) or 0)
     row.text:SetFontObject(section and GameFontNormalLarge or subheading and GameFontNormal or GameFontHighlight)
     row.text:SetSpacing(reading and 3 or 0)
     local state
@@ -2008,7 +2014,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.progress:SetJustifyH("RIGHT")
     end
     row.description:SetShown(not not (fact or dungeon or bossDescription or (questRow and not prerequisite) or description and reward))
-    row.description:SetMaxLines((boss or card.allLoot) and 1 or 0)
+    row.description:SetMaxLines((boss or lootItem) and 1 or 0)
     local centeredStep
     row.canCompare = nil
     if fact then
@@ -2080,9 +2086,9 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.description:SetText(description or "")
         if description then height = height + 3 + math.ceil(row.description:GetStringHeight()) end
     end
-    local rowHeight = boss and bossRowHeight
-        or prerequisite and math.max(trackedChain and 26 or 24, height + 8)
-        or tile and math.max(32, height + 14) or math.max(14, height)
+    local rowHeight = (boss or lootItem) and listHeight.double
+        or prerequisite and math.max(trackedChain and 26 or listHeight.step, height + 8)
+        or tile and math.max(listHeight.single, height + 14) or math.max(14, height)
     rowHeight = SnapRowSize(rowHeight, scale)
     row:SetHeight(rowHeight)
     if showIcon then
@@ -2989,7 +2995,12 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         for _, entry in ipairs(self.allLoot) do
             entry.y = rowOffset
             entry.bound = nil
-            entry.height = SnapRowSize(entry.reward and 60 or 42, scale)
+            local height = listHeight.double
+            if not entry.reward then
+                lootHeadingMeasure:SetText(entry.boss.name)
+                height = math.max(listHeight.lootHeading, math.ceil(lootHeadingMeasure:GetStringHeight()))
+            end
+            entry.height = SnapRowSize(height, scale)
             rowOffset = rowOffset + entry.height + SnapRowSize(5, scale, 1)
             if entry.reward then
                 focusRows[#focusRows + 1] = entry
