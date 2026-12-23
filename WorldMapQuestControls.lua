@@ -504,18 +504,14 @@ function panInput:HasPadFilter()
         and addon.GetOpenMapDisplay(OpenMapAPI) == "pad"
 end
 
--- The tracking dropdown takes input away from the canvas, but OpenMap
--- still draws its gold diamond. Keep only that overlay hidden until the
--- filter closes. Blizzard owns the menu arrow and all menu input.
-panInput.padPointerHidden = false
+-- OpenMap keeps drawing its copy of SoftCursor while menus own focus.
+-- Follow the lifetime of the controller canvas, independent of pan input.
 function panInput:UpdatePadPointer(reset)
-    local hide = false
-    if not reset then
-        hide = (padPan and padPan.native) or self:HasPadFilter() or false
-    end
-    if hide ~= self.padPointerHidden then
-        self.padPointerHidden = hide
-        readouts.SuppressPadPointer(map, hide)
+    local canvas = not reset and self:UsesNativePad() and OpenMapAPI and OpenMapAPI.GetPadMap
+        and addon.GetOpenMapDisplay(OpenMapAPI) == "pad" and OpenMapAPI.GetPadMap() or nil
+    if canvas ~= self.padPointerCanvas then
+        self.padPointerCanvas = canvas
+        readouts.SuppressPadPointer(map, canvas ~= nil)
     end
 end
 
@@ -822,7 +818,6 @@ local function StopMapPan(restoreCursor)
         if panInput:HasPadFilter() then panInput.filterView = padPan end
     end
     padPan = nil
-    if native then panInput:UpdatePadPointer() end
     panZoneInfo = nil
     diamondCoordinates:Hide()
     panInput:EnableGamePadStick(false)
@@ -938,7 +933,6 @@ local function StartMapPan(useStartMode, held)
         if not (x and y and zoom) then return end
         padPan = {x = x, y = y, zoom = zoom, native = panInput:UsesNativePad()}
         if held then padPan.waitForNeutral = true end
-        if padPan.native then panInput:UpdatePadPointer() end
     elseif view.db and view.db.autoSwitch == true then
         -- Keep the host map and quest list stable until panning stops.
         panSettings = view.db
@@ -2993,7 +2987,6 @@ function panInput:UpdatePadFocus()
     -- the map's update script so Blizzard keeps exclusive menu navigation.
     if self:HasPadFilter() then
         if padPan and padPan.native then StopMapPan(false) end
-        self:UpdatePadPointer()
         local view, display = GetPanView()
         if display ~= "pad" then
             self.filterView = nil
@@ -3011,13 +3004,13 @@ function panInput:UpdatePadFocus()
     self.filterView = nil
     if not self:HasNativeMapFocus() then
         if padPan and padPan.native then StopMapPan(false) end
-        self:UpdatePadPointer()
         return
     end
     if not self:IsShown() and StartMapPan(not held, held) then UpdateHint() end
 end
 
 map:HookScript("OnUpdate", function(_, elapsed)
+    panInput:UpdatePadPointer()
     -- Native hover can start with the journal or menu covering the map.
     if QuestieGamepadMapTooltip ~= QuestieIcons.padTooltip
         and (panInput:IsShown() or (GameMenuFrame and GameMenuFrame:IsShown())) then
@@ -3050,7 +3043,10 @@ map:HookScript("OnUpdate", function(_, elapsed)
     if not combat then RefreshPanExitNode() end
     UpdateHint()
 end)
-map:HookScript("OnShow", UpdateHint)
+map:HookScript("OnShow", function()
+    panInput:UpdatePadPointer()
+    UpdateHint()
+end)
 local function CloseMapTooltip()
     QuestieIcons.HidePadTooltip()
     if not addon.HideMapTooltip then return end
@@ -3123,7 +3119,7 @@ panInput:SetScript("OnEvent", function(_, event)
     panButtonDown, panEnteredOnPress = nil, nil
     StopMapPan(false)
     panInput.filterView = nil
-    panInput:UpdatePadPointer(true)
+    if event == "PLAYER_LOGOUT" then panInput:UpdatePadPointer(true) end
     panShortcut:Hide()
     panButton:Hide()
     hint:Hide()
