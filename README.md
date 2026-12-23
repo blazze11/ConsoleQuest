@@ -1,26 +1,43 @@
+![Console Quest for World of Warcraft Forever — Built for Controller Gameplay](docs/screenshots/console-quest.png)
+
 # Console Quest
 
-Console Quest brings Questie quests, map pins, and dungeon information into a controller-friendly Field Journal for **WoW Forever**. Open the journal with `/cq` to choose a quest, follow its chain, or check which bosses and quests are waiting in a dungeon.
+Track quests, find objectives on the map and compare dungeon loot with your controller. Console Quest is built for **WoW Forever**.
 
-[Read the changelog](CHANGELOG.md)
+[CurseForge](https://www.curseforge.com/wow/addons/console-quest) · [Latest release](https://github.com/blazze11/ConsoleQuest/releases/latest) · [Changelog](CHANGELOG.md) · [Screenshots](docs/screenshots)
 
 ## Install
 
-Console Quest requires the **WoW Forever** versions of [Questie](https://www.curseforge.com/wow/addons/questie) and [QuestieDB](https://www.curseforge.com/wow/addons/questiedb). QuestieDB must support **contract 6**. We tested QuestieDB **1.1.15** on Forever. If you see a contract mismatch, check for updates to both QuestieDB and Console Quest.
+1. Select **WoW Forever** in CurseForge. Install [Console Quest](https://www.curseforge.com/wow/addons/console-quest), [Questie](https://www.curseforge.com/wow/addons/questie) and [QuestieDB](https://www.curseforge.com/wow/addons/questiedb).
+2. Use **[ConsolePort](https://www.curseforge.com/wow/addons/console-port)** (recommended) or Blizzard’s built-in **Gamepad UI**.
+3. Type `/cq` to open the Field Journal. Under **Key Bindings → Console Quest**, assign buttons to **Open Field Journal** and **Tracker**.
 
-Install both addons, then choose one way to install Console Quest.
+<details>
+<summary>Install with WowUp or a ZIP</summary>
+
+Enable **Console Quest**, **Questie** and **QuestieDB** in the AddOns list after installation.
 
 - **WowUp.** Select your WoW Forever installation, open **Get Addons → Install from URL**, and paste the repository URL `https://github.com/blazze11/ConsoleQuest`. Using the repository URL lets WowUp check for updates.
 - **Manual install.** Open the [latest GitHub release](https://github.com/blazze11/ConsoleQuest/releases/latest). Under **Assets**, download the ZIP ending in `-forever.zip`. Extract it into `_forever_/Interface/AddOns/`. The ZIP already contains the `ConsoleQuest` folder. You should see `_forever_/Interface/AddOns/ConsoleQuest/ConsoleQuest.toc`.
-- **CurseForge app.** Select WoW Forever and search for **Console Quest** by **blazze_tv**. If it does not appear yet, use WowUp or the GitHub release above.
 
-Start WoW and enable **Console Quest**, **Questie**, and **QuestieDB** in the AddOns list. Type `/cq` in game to open the Field Journal. **ConsolePort**, **OpenMap**, **TomTom**, and **Immersion** are optional. You can check which addons are loaded under **Settings → AddOns → Console Quest**.
+</details>
 
-![The Field Journal beside the on-screen quest tracker](docs/screenshots/tracker.png)
+## Controls
+
+Open the **Quest Log** and choose a quest with the D-pad. Press **Y** to show it on the tracker or **A** to open Quest Details. In **Quest Details**, press **X** to find the objective or turn-in on the map.
+
+![Quest Log grouped by zone, with controller actions for the selected quest](docs/screenshots/quest_log.png)
 
 ## Quest Log and tracker
 
-Under **Key Bindings → Console Quest**, bind **Open Field Journal** to open the main menu and **Tracker** to go straight to Tracker Controls. The button hints at the bottom of each panel show the actions available for your selection.
+Choose which quests appear on your tracker, share them with your group and follow a chain through its final turn-in. Expand a timed quest to see the countdown.
+
+<details>
+<summary>Quest Log buttons, tracker settings and quest chains</summary>
+
+The **Tracker** binding opens Tracker Controls directly.
+
+![The Field Journal beside the on-screen quest tracker](docs/screenshots/tracker.png)
 
 | In the Quest Log | Action |
 | --- | --- |
@@ -45,19 +62,29 @@ Expand a timed quest in the tracker to see the countdown below its title. A deli
 
 Open **Quest Chains** to see chains **In Progress**. Press Y to track or untrack the selected chain. D-pad left or right switches between **In Progress** and **Tracked**. In **Tracked**, Y removes the selected chain from the tracker. Expand a chain to see its steps. From **Addon Settings**, you can change the tracker’s size, text, mouse bindings, and behavior in combat.
 
-![Quest Log grouped by zone, with the selected quest and controller actions](docs/screenshots/quest_log.png)
+</details>
 
-## Quest object nameplates
+<details>
+<summary>Quest object nameplates and tooltips</summary>
+
+### Quest object nameplates
 
 When you target a quest object, its nameplate shows your objective progress. During a timed interaction, it also shows how much time is left.
 
 ![Gunther's Books with 0/1 collected and 1.9 seconds left on the interaction](docs/screenshots/quest_obj_nameplate.png)
 
-## NPC and map tooltips
+### NPC and map tooltips
 
 Open **Field Journal → Addon Settings** and choose **NPC Tooltips** or **Map Tooltips**. Highlight a setting on either page to preview the tooltip. Each page has its own **Quest XP** setting. It adds XP to quest titles when you hover over an NPC or open the expanded map tooltip.
 
+</details>
+
 ## Map controls
+
+In pan mode, use the left stick to move and the right stick to zoom. With **ConsolePort**, press **R3** to switch between the cursor and pan mode. With **Gamepad UI**, press **RB** from the world map quest list to open the Field Journal.
+
+<details>
+<summary>Blizzard map, OpenMap, Questie markers and waypoints</summary>
 
 In Forever’s **Gamepad UI**, highlight a quest or header in the World Map quest list. Press **RB (Console Quest)** to open the Field Journal, then **B (Close)** from its main menu to return to the same selection. The RB prompt appears beside Blizzard’s footer. This works with or without OpenMap, outside combat.
 
@@ -89,7 +116,14 @@ In ConsolePort cursor mode, select an OpenMap dungeon entrance and press **Y (Du
 
 ![World map with a quest under the reticle and pan controls along the bottom](docs/screenshots/map_controls.png)
 
+</details>
+
 ## Dungeons and attunements
+
+Open **Dungeon Overview** with `/cq dungeon` to find quests, look for a group or compare boss loot. During a run, the tracker shows defeated bosses, time, loot value and reputation gains.
+
+<details>
+<summary>Dungeon shortcuts, boss sorting, loot and attunements</summary>
 
 Open **Dungeon Overview** from the journal, or type `/cq dungeon`. Each dungeon shows available quests **!**, active quests **…**, quests ready to turn in **?**, and quests handed in **✓** out of the total.
 
@@ -113,6 +147,49 @@ During a run, the field tracker shows the timer and defeated bosses. Open **Keys
 
 [Browse all screenshots](docs/screenshots)
 
+</details>
+
+## Required addons
+
+- **[Questie](https://www.curseforge.com/wow/addons/questie)** — Adds quest markers and tracks objective progress.
+- **[QuestieDB](https://www.curseforge.com/wow/addons/questiedb)** — Supplies quest requirements, chain steps and NPC locations.
+
+## Controller support
+
+- **[ConsolePort](https://www.curseforge.com/wow/addons/console-port)** (recommended) — Customize button bindings and switch between cursor and pan mode on the map.
+- **Blizzard’s Gamepad UI** — Use WoW Forever’s built-in controls to open the journal and interact with quest markers without ConsolePort.
+
+## Optional addons
+
+- **[OpenMap](https://www.curseforge.com/wow/addons/openmap)** — Pan and zoom across zones and select Questie markers with the reticle.
+- **[TomTom](https://www.curseforge.com/wow/addons/tomtom)** — Follow a directional arrow to your quest waypoint.
+- **[Immersion](https://www.curseforge.com/wow/addons/immersion)** — See quest chain steps and dungeon abbreviations in NPC dialogue.
+
+## Troubleshooting
+
+<details>
+<summary>The journal reports a QuestieDB contract mismatch</summary>
+
+Console Quest requires **QuestieDB contract 6**. Update the WoW Forever versions of Questie, QuestieDB and Console Quest. Check which addons loaded under **Settings → AddOns → Console Quest**.
+
+</details>
+
+<details>
+<summary>The map stutters while panning</summary>
+
+In **Questie → Icons**, set **Objective Icon Theme** to **Blizzard**. Keep **Enable Map Icons** on for pickup and turn-in markers. If OpenMap pauses after you stop moving, try turning off **More → Moving about → Load the zone in view**. Some pins may then stay tied to the zone where you opened the map.
+
+</details>
+
+<details>
+<summary>A waypoint is missing after Clear All</summary>
+
+With OpenMap and Blizzard’s Gamepad UI, a new waypoint may show the TomTom arrow without a Blizzard pin after you use Clear All.
+
+</details>
+
 ## License
 
 Console Quest is licensed under the [GNU General Public License, version 3](LICENSE).
+
+Header background © [Blizzard Entertainment](https://blizzard.gamespress.com/de/World-of-Warcraft-Forever-Classic).
