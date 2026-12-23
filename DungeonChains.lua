@@ -909,7 +909,9 @@ function addon.GetDungeonObjectiveIDs(dungeon)
             if override and override.pickupDungeon == dungeon.id then ids[root] = true end
         end
         for _, id in ipairs(trackingQuests[dungeon.id] or {}) do
-            if CharacterMatches(id) then ids[id] = true end
+            -- An accepted quest overrides stale eligibility data. QuestieDB
+            -- marks even the Alliance hunter's Hyjal token quest as Horde.
+            if CharacterMatches(id) or IsOnQuest(id) then ids[id] = true end
         end
         for _, id in ipairs(outdoorQuests[dungeon.id] or {}) do ids[id] = nil end
     end
