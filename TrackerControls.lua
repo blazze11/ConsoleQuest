@@ -886,12 +886,17 @@ do
             end
             local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
             row.labelInset = 10
-            if choice.icon then
+            local art = choice.icon
+            if art then
                 local icon = row:CreateTexture(nil, "ARTWORK")
                 icon:SetSize(22, 22)
-                icon:SetPoint("LEFT", 13 + choice.icon.offset, 0)
-                icon:SetTexture(choice.icon.path)
-                icon:SetTexCoord(unpack(choice.icon.coords))
+                icon:SetPoint("LEFT", 13 + (art.offset or 0), 0)
+                if art.symbol then
+                    addon.SetJournalIconTexture(icon, addon.GetJournalIcon(art.symbol))
+                else
+                    icon:SetTexture(art.path)
+                    if art.coords then icon:SetTexCoord(unpack(art.coords)) end
+                end
                 addon.SnapJournalTexture(icon)
                 row.labelInset = 46
             end
@@ -988,13 +993,14 @@ do
     local function JournalSprite(path, x, y, offset, height)
         height = height or 256
         -- Center asymmetric artwork by shifting the texture, not the crop.
-        return {path = path, offset = offset or 0, coords = {x / 512, (x + 32) / 512, y / height, (y + 32) / height}}
+        return {path = path, offset = offset, coords = {x / 512, (x + 32) / 512, y / height, (y + 32) / height}}
     end
+    local trackerIcon = JournalSprite(crosshair .. "UICampaignQuestCrosshair2x", 135, 363, 0, 512)
+    local mapIcon = JournalSprite("Interface\\Crosshair\\UIDirectionsCrosshair2x", 261, 67)
     mainMenu = CreatePanelMenu("Field Journal", {
         {"Restore quest tracker", "restore", value = addon.GetDungeonTrackingScope,
             hideWhenEmpty = true, action = "Confirm"},
-        {BINDING_NAME_QUESTIE_CONTROLLER_TRACKER, opensPage = true, xpForecastAbove = true,
-            icon = JournalSprite(crosshair .. "UICampaignQuestCrosshair2x", 135, 363, 0, 512)},
+        {BINDING_NAME_QUESTIE_CONTROLLER_TRACKER, opensPage = true, xpForecastAbove = true, icon = trackerIcon},
         {journalTitles.questLog, "quests", opensPage = true,
             icon = JournalSprite(crosshair .. "UICrosshairWorkOrders2x", 261, 101, -2)},
         {journalTitles.dungeons, "dungeon", opensPage = true, value = GetCurrentDungeonName,
@@ -1002,8 +1008,7 @@ do
         {"Dungeon Run", "run", opensPage = true,
             icon = JournalSprite(crosshair .. "UIAttackCrosshair2x", 261, 67),
             value = function() return addon.GetDungeonRunStatus() or "No tracked run" end},
-        {journalTitles.questChains, "chains", opensPage = true,
-            icon = JournalSprite("Interface\\Crosshair\\UIDirectionsCrosshair2x", 261, 67)},
+        {journalTitles.questChains, "chains", opensPage = true, icon = mapIcon},
         {"Keys & Attunements", "attunements", opensPage = true,
             icon = JournalSprite(crosshair .. "UILockCrosshair2x", 261, 67, -2)},
         {journalTitles.settings, "settings", opensPage = true,
@@ -1037,8 +1042,8 @@ do
         return menu
     end
 
-    local function SettingsPageChoice(page)
-        return {page.title, page, opensPage = true}
+    local function SettingsPageChoice(page, icon)
+        return {page.title, page, opensPage = true, icon = icon}
     end
 
     local trackerCategory, mouseCategory = categories[1], categories[2]
@@ -1156,6 +1161,16 @@ do
         mouseCategory.choices[#mouseCategory.choices + 1] = SettingsPageChoice(scope)
     end
 
+    local categoryIcons = {
+        ["Tracker"] = trackerIcon,
+        ["Mouse Bindings"] = {path = crosshair .. "Point"},
+        ["Dungeons"] = {symbol = "dungeon"},
+        ["Journal & Map"] = mapIcon,
+        ["NPC Tooltips"] = {path = crosshair .. "Speak"},
+        ["Map Tooltips"] = {path = crosshair .. "MapPinCursor"},
+        ["Quest Object Nameplates"] = JournalSprite(crosshair .. "UIInspectCrosshair2x", 261, 67),
+        ["XP Tracker"] = {path = "Interface\\Icons\\Garr_CurrencyIcon-Xp"},
+    }
     local categoryChoices = {}
     for _, category in ipairs(categories) do
         AddCategoryReset(category)
@@ -1170,7 +1185,7 @@ do
                 if self.preview then self.preview:Hide() end
             end)
         end
-        categoryChoices[#categoryChoices + 1] = SettingsPageChoice(category)
+        categoryChoices[#categoryChoices + 1] = SettingsPageChoice(category, categoryIcons[category.title])
     end
     categoryChoices[#categoryChoices + 1] = {
         "Reset all window positions", "reset", action = "Reset positions", gapBefore = true,
