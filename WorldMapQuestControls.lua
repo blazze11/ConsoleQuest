@@ -2386,8 +2386,7 @@ hint.panel:SetAllPoints(hint)
 addon.StyleQuestPanel(hint.panel, 28)
 function hint:SetPadStyle(enabled)
     if enabled and not self.padBase then
-        -- Blizzard's slot art is translucent. Cover the underlying prompts
-        -- on our own frame, without hiding or modifying the active legend.
+        -- Keep the translucent slot artwork readable over the map.
         self.padBase = self:CreateTexture(nil, "BACKGROUND")
         self.padBase:SetAllPoints()
         self.padBase:SetColorTexture(0.09, 0.075, 0.065, 1)
@@ -2514,34 +2513,43 @@ local function SetMapPrompts(prompts, layout)
     local availableHeight = math.max(1, canvasHeight - (panZoneLabel.headerDepth or 0) - 6)
     local fields = {width, edge, availableHeight, room or "unknown", layout}
     local pad = layout == "padPan"
-    local fullscreen, legendWidth
+    local fullscreen, legend, legendWidth, legendHeight
     if pad then
         fullscreen = map.IsMaximized and map:IsMaximized()
-        local legend = map.worldMapFooter and map.worldMapFooter.inputLegend
-        legendWidth = legend and legend:GetWidth() * legend:GetEffectiveScale() / scale or 0
+        legend = map.worldMapFooter and map.worldMapFooter.inputLegend
+        local legendScale = legend and legend:GetEffectiveScale() / scale or 1
+        legendWidth = legend and legend:GetWidth() * legendScale or 0
+        -- Reserve a standard 24-unit icon plus padding while Blizzard builds its legend.
+        legendHeight = math.max(44, legend and legend:GetHeight() or 0) * legendScale
         fields[#fields + 1] = fullscreen and "full" or "window"
         fields[#fields + 1] = legendWidth
+        fields[#fields + 1] = legendHeight
     end
     for _, prompt in ipairs(prompts) do
         fields[#fields + 1] = table.concat({prompt[1], prompt[2], prompt[3], prompt.slot or "",
             prompt.disabled and "1" or "0", prompt.reserve or ""}, "\031")
     end
     local signature = table.concat(fields, "\030")
-    if signature == mapPromptSignature then return end
+    if signature == mapPromptSignature and hint.padLegend == legend then return end
     mapPromptSignature = signature
+    hint.padLegend = legend
     hint:SetPadStyle(pad)
     if pad then
-        -- Follow the two WorldMap input legend anchors. Keep both rows together
-        -- on narrow maps and move up only as far as the screen edge requires.
+        -- Stack our frame outside Blizzard's legend, which can move when clamped
+        -- to the screen. Only change CQ anchors, never the active input legend.
         local rowsHeight, naturalWidth = mapFooter:SetPrompts(prompts, legendWidth, layout)
-        local fit = math.min(1, math.max(1, width, legendWidth) / naturalWidth)
+        local fit = math.min(1, math.max(1, width) / naturalWidth)
         local height = (rowsHeight + 7) * fit
         mapFooter:SetScale(fit)
         hint:SetSize(naturalWidth * fit, height)
-        if fullscreen then
-            AnchorMapFrame(hint, "BOTTOM", map, "BOTTOM", 0, 20)
+        local gap = 6
+        if not fullscreen and room and room >= legendHeight + gap + height then
+            AnchorMapFrame(hint, "TOPLEFT", legend or map, "BOTTOMLEFT", 0, legend and -gap or -legendHeight - gap)
+        elseif legend then
+            AnchorMapFrame(hint, "BOTTOM", legend, "TOP", 0, gap)
         else
-            AnchorMapFrame(hint, "TOPLEFT", map, "BOTTOMLEFT", 0, math.max(0, height - (room or height)))
+            local offset = fullscreen and 20 + legendHeight or math.max(0, legendHeight - (room or 0))
+            AnchorMapFrame(hint, "BOTTOM", map, "BOTTOM", 0, offset + gap)
         end
         return
     end
@@ -2550,8 +2558,8 @@ local function SetMapPrompts(prompts, layout)
         mapFooter:SetScale(1)
         hint:SetHeight(height)
         -- Let the frame anchors track both map edges during the sidebar animation.
-        local anchor, _, _, _, offsetY = hint:GetPoint(1)
-        if anchor ~= "TOPLEFT" or offsetY ~= -6 then
+        local anchor, relative, _, _, offsetY = hint:GetPoint(1)
+        if anchor ~= "TOPLEFT" or relative ~= map or offsetY ~= -6 then
             hint:ClearAllPoints()
             hint:SetPoint("TOPLEFT", map, "BOTTOMLEFT", 0, -6)
             hint:SetPoint("TOPRIGHT", map, "BOTTOMRIGHT", 0, -6)
