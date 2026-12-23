@@ -481,6 +481,13 @@ function panInput:UsesNativePad()
         and InputUtil and InputUtil.IsGamepadUIEnabled and InputUtil.IsGamepadUIEnabled()
 end
 
+function panInput:HasPadCanvasFocus()
+    -- Select leaves Blizzard's currentFocus on MAP_FOCUS for the next visit.
+    -- EndFocus and ClearBindings release the window and canvas independently.
+    return map:IsCanvasGamepadFocus() and map.isFocused ~= false
+        and not (map.ScrollContainer and map.ScrollContainer.gamepadCursorLinesActive == false)
+end
+
 local function ShowPanButtonTooltip(self)
     if InCombatLockdown() or not GameTooltip or GameTooltip:IsForbidden() then return end
     local active = panInput:IsShown()
@@ -1100,8 +1107,7 @@ panInput:SetScript("OnUpdate", function(self, elapsed)
     end
     local view, display = GetPanView()
     if not view or (display == "pad") ~= (padPan ~= nil) or GetOpenMenu() or GetCurrentKeyBoardFocus()
-        or (padPan and padPan.native and (not panInput:UsesNativePad()
-            or (map.IsCanvasGamepadFocus and not map:IsCanvasGamepadFocus()))) then
+        or (padPan and padPan.native and (not self:UsesNativePad() or not self:HasPadCanvasFocus())) then
         return StopMapPan(false)
     end
     if clearHold.readyAt and not clearHold.complete then clearHold:Update(GetTime()) end
@@ -2113,7 +2119,8 @@ OpenPanPanel = function(open)
         -- The quest panel releases its own controls as it closes.
         C_Timer.After(0, function()
             if panQuestPanel ~= request then return end
-            if leavingForAction or not GetPanView() or GetOpenMenu() or GetCurrentKeyBoardFocus() then
+            if leavingForAction or not GetPanView() or GetOpenMenu() or GetCurrentKeyBoardFocus()
+                or (padPan and padPan.native and (not panInput:UsesNativePad() or not panInput:HasPadCanvasFocus())) then
                 return StopMapPan(false)
             end
             panQuestPanel = nil
@@ -2511,6 +2518,7 @@ local function GetMapPointerMode()
         -- Forever leaves the soft cursor visible while focus is on the quest list.
         if SoftCursor and SoftCursor:IsShown() and InputUtil and InputUtil.IsGamepadUIEnabled
             and InputUtil.IsGamepadUIEnabled() and map.IsCanvasGamepadFocus and map:IsCanvasGamepadFocus() then
+            if panInput:UsesNativePad() and not panInput:HasPadCanvasFocus() then return end
             return "soft"
         end
         return
@@ -2806,7 +2814,7 @@ local hintElapsed = 0
 -- Match the lifetime of the controller cursor. Blizzard handles Back and
 -- focus changes. A journal opened from a pin keeps its own Back action.
 function panInput:HasNativeMapFocus()
-    return self:UsesNativePad() and map:IsCanvasGamepadFocus()
+    return self:UsesNativePad() and self:HasPadCanvasFocus()
         and (not SoftCursor or SoftCursor:IsShown()) and not HasFreeMapCursor()
         and not (map.IsQuestFocused and map:IsQuestFocused()) and not (map.IsQuestDetailsFocused and map:IsQuestDetailsFocused())
         and not (SpellIsTargeting and SpellIsTargeting()) and not GetCurrentKeyBoardFocus() and not GetOpenMenu()
