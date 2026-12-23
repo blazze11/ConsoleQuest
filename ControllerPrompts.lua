@@ -104,11 +104,11 @@ local directionPairs = {
     DIRPADHORIZONTAL = {"PADDLEFT", "PADDRIGHT"},
 }
 
-local function AtlasGlyph(atlas)
+local function AtlasGlyph(atlas, iconSize)
     if type(atlas) ~= "string" or not C_Texture or not C_Texture.GetAtlasInfo(atlas) then return end
     -- The combined D-pad art has more transparent padding than the buttons.
     local combined = atlas:match("dpad%-?updown") or atlas:match("dpad%-?leftright")
-    local size = combined and combinedDpadSize or glyphSize
+    local size = iconSize or (combined and combinedDpadSize or glyphSize)
     return CreateAtlasMarkup(atlas, size, size)
 end
 
@@ -128,14 +128,17 @@ local function ResizeBindingGlyph(text)
     if atlasCount > 0 or textureCount > 0 then return resized end
 end
 
+local function ActiveButtonAtlas(key)
+    local icons = InputIconTextureSetUtility
+    return icons and icons.GetNormalActiveInputIconButtonTexture
+        and icons.GetActiveInputIconButtonTextures and icons.GetActiveInputIconButtonTextures(key)
+        and icons.GetNormalActiveInputIconButtonTexture(key)
+end
+
 local function NativeGlyph(key)
     local glyph = ResizeBindingGlyph(GetBindingText and GetBindingText(key))
     if glyph then return glyph end
-    local icons = InputIconTextureSetUtility
-    local atlas = icons and icons.GetNormalActiveInputIconButtonTexture
-        and icons.GetActiveInputIconButtonTextures and icons.GetActiveInputIconButtonTextures(key)
-        and icons.GetNormalActiveInputIconButtonTexture(key)
-    return AtlasGlyph(atlas)
+    return AtlasGlyph(ActiveButtonAtlas(key))
 end
 
 -- Some icon sets expose movement atlases without a matching binding.
@@ -201,6 +204,11 @@ local mapGrid = {
     {"PAD1", "PAD3", "PAD4", "PAD2"},
     maxColumnWidth = 178, -- Keep the four columns together on wide maps.
 }
+local padGrid = {
+    {"PADLSTICKAXIS", "PADRSTICKAXIS", "PADLSTICK", "PADLSHOULDER", "PADRSHOULDER"},
+    {"PAD1", "PAD3", "PADLTRIGGER", "PADRTRIGGER", "PAD2"},
+}
+local padIconSize, padPadding, padRowGap, padIconGap = 24, 10, 11, 4
 local directionSlots = {
     PADDUP = "DIRPADVERTICAL", PADDDOWN = "DIRPADVERTICAL",
     PADDLEFT = "DIRPADHORIZONTAL", PADDRIGHT = "DIRPADHORIZONTAL",
@@ -274,6 +282,7 @@ end
 
 local function PrepareSlots(footer, slots, rows, prompts, activate)
     local cells = {}
+    local pad = rows == padGrid
     for _, prompt in ipairs(prompts) do
         local key = prompt.slot or directionSlots[prompt[1]] or prompt[1]
         cells[key] = prompt
@@ -286,7 +295,12 @@ local function PrepareSlots(footer, slots, rows, prompts, activate)
             if prompt then
                 local slot = slots[key] or CreatePromptSlot(footer, activate)
                 slots[key], slot.prompt = slot, prompt
-                slot.glyph:SetText(PromptGlyph(prompt[1], prompt[2]))
+                if pad ~= (slot.pad or false) then
+                    slot.label:SetFontObject(pad and "GameFontNormal" or "GameFontHighlight")
+                    slot.pad = pad
+                end
+                local icon = pad and AtlasGlyph(ActiveButtonAtlas(prompt[1]), padIconSize)
+                slot.glyph:SetText(icon or PromptGlyph(prompt[1], prompt[2]))
                 slot.label:SetText(prompt[3])
             end
         end
@@ -312,7 +326,7 @@ local function ShowPrompt(slot, footer, x, y, width, height, labelOffset, conten
         end
     end
     x = x + (contentInset or 0)
-    local alpha = prompt.disabled and 0.4 or 1
+    local alpha = prompt.disabled and (slot.pad and 0.5 or 0.4) or 1
     local center = -y - height / 2
     slot.glyph:ClearAllPoints()
     slot.glyph:SetPoint("LEFT", footer, "TOPLEFT", x, center)
@@ -323,6 +337,42 @@ local function ShowPrompt(slot, footer, x, y, width, height, labelOffset, conten
     slot.label:SetPoint("LEFT", footer, "TOPLEFT", x + labelOffset, center)
     slot.label:SetAlpha(alpha)
     slot.label:Show()
+end
+
+-- Match Blizzard's input legend spacing without creating any navigation controls.
+-- Size each column for both rows and for alternate captions such as Release to clear.
+local function LayoutPadLegend(footer, slots, parentWidth, inset, measure)
+    local widths, offsets, total = {}, {}, 0
+    for column = 1, #padGrid[1] do
+        local icon, label = padIconSize, 0
+        for _, row in ipairs(padGrid) do
+            local slot = slots[row[column]]
+            icon = math.max(icon, math.ceil(slot.glyph:GetUnboundedStringWidth()))
+            label = math.max(label, slot.label:GetUnboundedStringWidth(),
+                ReservedSize(measure, slot.prompt.reserve, measure.GetUnboundedStringWidth))
+        end
+        offsets[column] = icon + padIconGap
+        widths[column] = offsets[column] + math.ceil(label)
+        total = total + widths[column]
+    end
+    local spacing = math.max(gap, (parentWidth - 2 * padPadding - total) / (#widths - 1))
+    local y = padPadding - bottomPadding
+    for index, row in ipairs(padGrid) do
+        if index > 1 then y = y + padRowGap end
+        local x, height = padPadding - inset, padIconSize
+        for column, key in ipairs(row) do
+            local slot = slots[key]
+            slot.glyph:SetWidth(offsets[column] - padIconGap)
+            slot.label:SetWidth(widths[column] - offsets[column])
+            height = math.max(height, slot.glyph:GetStringHeight(), slot.label:GetStringHeight())
+        end
+        for column, key in ipairs(row) do
+            ShowPrompt(slots[key], footer, x, y, widths[column], height, offsets[column])
+            x = x + widths[column] + spacing
+        end
+        y = y + height
+    end
+    return y + padPadding - bottomPadding, total + (#widths - 1) * spacing + 2 * padPadding
 end
 
 -- While browsing the map, center just the available shortcuts in the same
@@ -455,6 +505,11 @@ local function CreatePromptFooter(parent, inset, divider, activate)
     local function Layout(prompts, parentWidth, rows, compact)
         local width = math.max(1, parentWidth - 2 * inset)
         PrepareSlots(footer, slots, rows, prompts, activate)
+        if rows == padGrid then
+            local height, legendWidth = LayoutPadLegend(footer, slots, parentWidth, inset, measure)
+            footer:SetHeight(height)
+            return height + bottomPadding, legendWidth
+        end
         local height = compact and LayoutMapShortcuts(footer, slots, width)
             or LayoutGrid(footer, rows, slots, width, measure)
         if footer:GetHeight() ~= math.max(1, height) then footer:SetHeight(math.max(1, height)) end
@@ -486,7 +541,7 @@ end
 function addon.CreateMapFooter(parent)
     local footer, layout = CreatePromptFooter(parent, 14)
     function footer:SetPrompts(prompts, mapWidth, mode)
-        return layout(prompts, mapWidth, mapGrid, mode == "compact")
+        return layout(prompts, mapWidth, mode == "padPan" and padGrid or mapGrid, mode == "compact")
     end
     return footer
 end
