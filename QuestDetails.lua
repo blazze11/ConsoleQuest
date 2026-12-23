@@ -1882,7 +1882,9 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     if not row.usesJournalCard then
         row.bg:SetColorTexture(0.23, 0.16, 0.08, 0.55)
     end
-    row.bg:SetShown(tile and not prerequisite)
+    -- Recycled steps keep the same rounded bounds as their full-strength selector.
+    row.bg:SetAlpha(prerequisite and 0.6 or 1)
+    row.bg:SetShown(tile)
     local filterRow = quest and quest.dungeonFilter
     local dungeon = quest and quest.dungeon
     local levelRange = dungeon or (quest and quest.accessLevelRange)
