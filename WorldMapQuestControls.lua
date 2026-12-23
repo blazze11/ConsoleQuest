@@ -1080,8 +1080,24 @@ local function ZoomPanView(view, worldX, worldY, zoom, elapsed)
     return newWorldX, newWorldY, newZoom
 end
 
-panInput:SetScript("OnUpdate", function(_, elapsed)
-    if panQuestPanel then return end
+-- OpenMap polls the physical sticks independently of our input frame. Keep
+-- the same center and zoom while a panel owns the controls, even on Back.
+function panInput:ApplyPadView(view, x, y, zoom)
+    local currentX, currentY, currentZoom = view.ViewNow()
+    if x ~= currentX or y ~= currentY or zoom ~= currentZoom then
+        view.ShowNow(x, y, zoom)
+        padPan.x, padPan.y, padPan.zoom = view.ViewNow()
+    end
+end
+
+panInput:SetScript("OnUpdate", function(self, elapsed)
+    if panQuestPanel then
+        if padPan and padPan.native and self:UsesNativePad() then
+            local view, display = GetPanView()
+            if display == "pad" then self:ApplyPadView(view, padPan.x, padPan.y, padPan.zoom) end
+        end
+        return
+    end
     local view, display = GetPanView()
     if not view or (display == "pad") ~= (padPan ~= nil) or GetOpenMenu() or GetCurrentKeyBoardFocus()
         or (padPan and padPan.native and (not panInput:UsesNativePad()
@@ -1096,6 +1112,10 @@ panInput:SetScript("OnUpdate", function(_, elapsed)
         -- OpenMap also polls the native sticks. Keep the reticle's center and zoom
         -- between frames so native edge scrolling and zoom are not applied twice.
         local x, y, zoom = padPan.x, padPan.y, padPan.zoom
+        if padPan.waitForNeutral then
+            if not moving and zoomTilt == 0 then padPan.waitForNeutral = nil end
+            return self:ApplyPadView(view, x, y, zoom)
+        end
         local dt = math.min(elapsed, 0.05)
         if moving then
             local halfWidth, halfHeight = view.ViewHalfExtents(zoom)
@@ -1103,12 +1123,7 @@ panInput:SetScript("OnUpdate", function(_, elapsed)
             y = math.max(0, math.min(1, y - panStickY * halfHeight * dt))
         end
         zoom = zoom * math.exp(zoomTilt * zoomRate * dt)
-        local currentX, currentY, currentZoom = view.ViewNow()
-        if x ~= currentX or y ~= currentY or zoom ~= currentZoom then
-            view.ShowNow(x, y, zoom)
-            padPan.x, padPan.y, padPan.zoom = view.ViewNow()
-        end
-        return
+        return self:ApplyPadView(view, x, y, zoom)
     end
     if not moving and zoomTilt == 0 then return end
     if panDestinationQuest then
@@ -2102,6 +2117,7 @@ OpenPanPanel = function(open)
                 return StopMapPan(false)
             end
             panQuestPanel = nil
+            if padPan and padPan.native then padPan.waitForNeutral = true end
             SetPanButtonsEnabled(true)
             UpdatePanPreview(true)
         end)
