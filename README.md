@@ -61,8 +61,6 @@ Open **Field Journal → Addon Settings** and choose **NPC Tooltips** or **Map T
 
 In Forever’s **Gamepad UI**, select a quest in the World Map quest list and press **A (Open Quest Details)** to open Console Quest’s details. **B (Back)** returns to that quest. In combat or while Questie loads, Blizzard handles A.
 
-On that list, **X (Toggle Focus on Quest)** also asks Questie to follow Blizzard’s focus. Questie needs objective or turn-in locations to focus a quest. Press **Y (More)** and select **Console Quest Actions** to open the quest’s action menu.
-
 With **OpenMap** and Forever’s **Gamepad UI**, press **D-pad Left** from the quest list to move to the map. Outside combat, Console Quest uses its centered reticle whenever the map has focus. Press **RB (Field Journal)** anywhere on the map, even without a quest pin. Press **B (Close)** in the main journal menu to return to the reticle. On the map, **B** performs the game’s normal Back action.
 
 For quest actions in Gamepad UI, center the reticle on a quest pin and press **A (Details)**. Select a quest if several overlap. In Quest Details, press **RB (Actions)** when available or **B (Back)** to go back.

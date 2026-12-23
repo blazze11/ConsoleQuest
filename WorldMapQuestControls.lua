@@ -3145,7 +3145,7 @@ if not cursorAPI then
         end
     end
 
-    function input:OpenQuest(id, actions)
+    function input:OpenQuest(id)
         local function OnClose(leavingForAction)
             cursorState.panel = nil
             if leavingForAction then return end
@@ -3159,7 +3159,7 @@ if not cursorAPI then
                 end
             end)
         end
-        if addon.OpenWorldMapQuestDetails(id, nil, OnClose, false, actions) then
+        if addon.OpenWorldMapQuestDetails(id, nil, OnClose, false) then
             cursorState.panel = true
             local row = self:QuestRow(id)
             if row and GameTooltip and not GameTooltip:IsForbidden() and GameTooltip:IsOwned(row) then
@@ -3169,60 +3169,12 @@ if not cursorAPI then
         end
     end
 
-    -- Let Blizzard toggle its own focus. Only mirror a confirmed change
-    -- from this X press, never a tracker update or a map pin selection.
-    function input:FollowFocus(id)
-        local api = Questie.API
-        if not (api and api.isReady and api.SetFocusQuest and api.ClearFocusQuest) then return end
-        local before = GetQuestFocusState(id, true)
-        if before == nil then return end
-        C_Timer.After(0, function()
-            if self:SelectedQuest() ~= id or Questie.API ~= api or not api.isReady then return end
-            local ok, current = pcall(C_SuperTrack.GetSuperTrackedQuestID)
-            if not ok or (issecretvalue and issecretvalue(current)) then return end
-            if before and (current == 0 or current == nil) then
-                -- CQ's existing unfocus command verifies this exact owner
-                -- before calling Questie's untargeted ClearFocusQuest.
-                addon.ToggleQuestieFocus(id, true)
-            elseif not before and current == id then
-                -- The public command checks locations even without a CQ pin.
-                local called, focused = pcall(api.SetFocusQuest, id)
-                if called and IsMapValue(focused, "boolean") and focused then addon.CancelPendingAutoFocus() end
-            end
-        end)
-    end
-
-    if Menu and Menu.ModifyMenu and Menu.GetManager then
-        -- Blizzard also uses this tag for waypoints and mouse right-clicks.
-        -- Match only the quest row whose Y press opened this menu.
-        Menu.ModifyMenu("MENU_QUEST_MAP_LOG_TITLE", function(owner, description)
-            local id = input.moreQuest
-            if not id or input:SelectedQuest() ~= id or input:QuestRow(id) ~= owner
-                or not addon.IsQuestieReady() then return end
-            input.moreQuest = nil
-            description:CreateButton("Console Quest Actions", function()
-                -- Let More close and give the quest list its input back.
-                C_Timer.After(0, function()
-                    if input:SelectedQuest() == id then input:OpenQuest(id, true) end
-                end)
-            end)
-        end)
-    end
-
     input:SetScript("OnGamePadButtonDown", function(self, key)
         if InCombatLockdown() then return end
         self:SetPropagateKeyboardInput(true)
-        if key ~= questDetailsKey and key ~= questFocusKey and key ~= "PAD4" then return end
-        if IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown() then return end
+        if key ~= questDetailsKey or IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown() then return end
         local id = self:SelectedQuest()
-        if not id then return end
-        if key == questFocusKey then return self:FollowFocus(id) end
-        if key == "PAD4" then
-            self.moreQuest = id
-            C_Timer.After(0, function() self.moreQuest = nil end)
-            return
-        end
-        if self:OpenQuest(id) then self:SetPropagateKeyboardInput(false) end
+        if id and self:OpenQuest(id) then self:SetPropagateKeyboardInput(false) end
     end)
     function input:UpdateFocus()
         if self:HasListFocus() then
