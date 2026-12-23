@@ -1487,30 +1487,31 @@ local dungeonStepIcon = SymbolMarkup(symbols.dungeon, 16)
 local foreverClasses = {"Warrior", "Paladin", "Hunter", "Rogue", "Priest", false,
     "Shaman", "Mage", "Warlock", false, "Druid"}
 
-local function ClassIcon(class)
+local function ClassIcon(class, size)
     local groupFinder = "groupfinder-icon-class-" .. class:lower()
     if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(groupFinder) then
-        return ("|A:%s:24:24|a"):format(groupFinder)
+        return ("|A:%s:%d:%d|a"):format(groupFinder, size or 24, size or 24)
     end
+    size = size or 17
     local atlas = "classicon-" .. class:lower()
     if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
-        return ("|A:%s:17:17|a"):format(atlas)
+        return ("|A:%s:%d:%d|a"):format(atlas, size, size)
     end
     local coords = CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[class:upper()]
     if coords then
-        return ("|TInterface\\Glues\\CharacterCreate\\UI-CharacterCreate-Classes:17:17:0:0:256:256:%d:%d:%d:%d|t")
-            :format(coords[1] * 256, coords[2] * 256, coords[3] * 256, coords[4] * 256)
+        return ("|TInterface\\Glues\\CharacterCreate\\UI-CharacterCreate-Classes:%d:%d:0:0:256:256:%d:%d:%d:%d|t")
+            :format(size, size, coords[1] * 256, coords[2] * 256, coords[3] * 256, coords[4] * 256)
     end
-    return ("|TInterface\\Icons\\ClassIcon_%s:17:17|t"):format(class)
+    return ("|TInterface\\Icons\\ClassIcon_%s:%d:%d|t"):format(class, size, size)
 end
 
-function addon.GetQuestClassRequirements(mask, includeNames, separator)
+function addon.GetQuestClassRequirements(mask, includeNames, separator, size)
     if not mask or mask == 0 then return end
     local classes = {}
     for id, class in ipairs(foreverClasses) do
         local flag = 2 ^ (id - 1)
         if class and mask % (flag * 2) >= flag then
-            local icon = ClassIcon(class)
+            local icon = ClassIcon(class, size)
             local name = LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[class:upper()] or class
             classes[#classes + 1] = includeNames and (icon .. " " .. name) or icon
         end
@@ -1674,6 +1675,13 @@ local function LayoutChainRow(row, width, prefixWidth, description, badges, prer
             inline:SetWidth(available)
             badgeTop = hasDescription and height + 3 or 0
         end
+    end
+    -- Single-line dungeon steps share one height. WoW adds extra leading
+    -- when measuring inline textures, even for a single small badge.
+    if prerequisite and card.dungeon and not hasDescription and (not badges or badgeTop == 0)
+        and row.text:GetUnboundedStringWidth() <= row.text:GetWidth() then
+        if badges then row.badges:SetPoint("RIGHT", row, "RIGHT", -8, 0) end
+        return height, true
     end
     if hasDescription then height = height + 3 + math.ceil(row.description:GetStringHeight()) end
     if badges then
@@ -2001,6 +2009,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     end
     row.description:SetShown(not not (fact or dungeon or bossDescription or (questRow and not prerequisite) or description and reward))
     row.description:SetMaxLines((boss or card.allLoot) and 1 or 0)
+    local centeredStep
     row.canCompare = nil
     if fact then
         local columnGap = 8
@@ -2036,9 +2045,15 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         height = math.max(height + 5 + math.ceil(row.description:GetStringHeight()) + 16, dungeonThumbnailHeight)
     elseif compactQuest then
         row.description:Hide()
-        if badges then height = math.max(height, math.ceil(row.badges:GetStringHeight())) end
+        if badges and row.badges:GetUnboundedStringWidth() > row.badges:GetWidth() then
+            height = math.max(height, math.ceil(row.badges:GetStringHeight()))
+        end
     elseif chainLayout then
-        height = LayoutChainRow(row, width, prefixWidth, description, badges, prerequisite, not prerequisite and color)
+        height, centeredStep = LayoutChainRow(row, width, prefixWidth, description, badges, prerequisite, not prerequisite and color)
+        if centeredStep then
+            row.text:ClearAllPoints()
+            row.text:SetPoint("LEFT", row, "LEFT", inset, 0)
+        end
     elseif boss or questRow then
         local statusGap = wrapsTitle and 5 or 3
         row.description:ClearAllPoints()
@@ -2074,7 +2089,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         row.icon:ClearAllPoints()
         local iconLeft = hasArtwork and 7 + (dungeonThumbnailWidth - 24) / 2
             or dungeonStep and 10 or prerequisite and 22 or logIcon and 7 or 5
-        if prerequisite then
+        if prerequisite and not centeredStep then
             row.icon:SetPoint("TOPLEFT", row, "TOPLEFT", iconLeft, -4)
         else
             row.icon:SetPoint("LEFT", row, "LEFT", iconLeft, 0)
@@ -2799,7 +2814,11 @@ local function LinkDungeonRow(row, header)
         row.chainDivider:SetHeight(1)
         row.chainDivider:SetColorTexture(0.36, 0.25, 0.10)
     end
+    -- Inset the selector inside the three-unit rail. AddRow restores the
+    -- full background bounds on reuse. The button keeps its full hit area.
     row.bg:Hide()
+    row.bg:SetPoint("TOPLEFT", row, "TOPLEFT", 5, -2)
+    row.bg:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -2, 2)
     row.chainBand:SetPoint("BOTTOMRIGHT")
     if header then
         row.chainBand:SetColorTexture(0.21, 0.14, 0.055)
@@ -2920,7 +2939,8 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         elseif step.stepPosition then
             badges[#badges + 1] = ("%d/%d"):format(step.stepNumbers[step.currentStepId], step.stepCount)
         end
-        badges[#badges + 1] = addon.GetQuestClassRequirements(step.requiredClasses)
+        local classSize = self.dungeon and (style == "prerequisite" and 16 or 18)
+        badges[#badges + 1] = addon.GetQuestClassRequirements(step.requiredClasses, false, nil, classSize)
         if step.pickupDungeon or (style == "quest" and step.chainPickup) then
             badges[#badges + 1] = style == "prerequisite" and dungeonStepIcon or dungeonPickupIcon
         end
