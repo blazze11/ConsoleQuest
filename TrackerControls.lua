@@ -50,25 +50,99 @@ title:SetJustifyH("LEFT")
 title:SetMaxLines(1)
 title:SetTextColor(unpack(colors.heading))
 title:SetText("Tracker controls")
-local sortLabel = chrome:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-sortLabel:SetPoint("TOPRIGHT", -34, -16)
-sortLabel:SetWidth(104)
-sortLabel:SetJustifyH("RIGHT")
-sortLabel:SetMaxLines(1)
-sortLabel:SetTextColor(unpack(colors.secondary))
-local selection = chrome:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-selection:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -titleGap)
-selection:SetWidth(panelWidth - 2 * headerInset)
-selection:SetJustifyH("LEFT")
-selection:SetJustifyV("TOP")
-selection:SetMaxLines(2)
-selection:SetSpacing(3)
-local selectionLineHeight = select(2, GameFontHighlight:GetFont()) + 4
+local selection = addon.CreateFrame("Frame", "TrackerSummary", chrome)
+do
+    local width = panelWidth - 2 * headerInset
+    local sizes = addon.JournalRowSizes
+    local function Label(parent, align, color)
+        local text = parent:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        text:SetJustifyH(align)
+        text:SetMaxLines(1)
+        text:SetTextColor(unpack(color))
+        return text
+    end
+
+    local position = Label(chrome, "RIGHT", colors.secondary)
+    position:SetPoint("TOPRIGHT", -34, -16)
+    position:SetWidth(104)
+    local strip = addon.CreateFrame("Frame", "TrackerContext", chrome)
+    strip:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -titleGap)
+    strip:SetSize(width, sizes.step)
+    for _, edge in ipairs({"TOP", "BOTTOM"}) do
+        addon.CreateQuestSectionDivider(strip, width):SetPoint(edge)
+    end
+    local mode, zone = Label(strip, "LEFT", colors.secondary), Label(strip, "RIGHT", colors.secondary)
+    mode:SetPoint("LEFT")
+    zone:SetPoint("LEFT", mode, "RIGHT", 12, 0)
+    zone:SetPoint("RIGHT")
+
+    selection:SetPoint("TOPLEFT", strip, "BOTTOMLEFT", 0, -sizes.gap)
+    selection:SetWidth(width)
+    addon.CreateJournalSelection(selection)
+    local icon = selection:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(22, 22)
+    icon:SetPoint("LEFT", 6, 0)
+    addon.SnapJournalTexture(icon)
+    local name = Label(selection, "LEFT", colors.questTitle)
+    local hint = Label(selection, "LEFT", colors.secondary)
+    name:SetWidth(width - 44)
+    name:SetMaxLines(2)
+    hint:SetWidth(width - 44)
+    hint:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -2)
+
+    local function Summary(entry)
+        if entry.id then
+            if entry.state == "ready" then return "ready", "Ready to turn in" end
+            if entry.state == "locked" then return "locked", "Failed" end
+            for _, objective in ipairs(entry.objectives or {}) do
+                if not objective.completed and objective.text then return "active", objective.text end
+            end
+            return "active", "In progress"
+        elseif entry.bossDungeon then
+            if entry.state == "completed" then return "completed", "Defeated" end
+            return "boss", entry.spotted and "Spotted alive" or entry.possible and "Possible sighting" or "Not defeated"
+        elseif entry.chain then
+            local current = entry.chain.current
+            return "chain", current and current.name or entry.chain.status
+        end
+        return entry.runAreas and "dungeon" or "journal", entry.body or (entry.isCollapsed and "Collapsed")
+    end
+
+    function selection:Update(entry, sort, entries, questCount)
+        local boss = entry and entry.bossDungeon
+        local run = boss or entry and (entry.runAreas or entry.key == "field:run")
+        mode:SetText(run and "Dungeon Run" or "Sort · " .. sort)
+        zone:SetText(boss and boss.name or entry and entry.groupName or "")
+        local index, total = entry and entry.questPosition, questCount
+        if boss then
+            total = 0
+            for _, other in ipairs(entries) do
+                if other.bossDungeon then total = total + 1 end
+                if other == entry then index = total end
+            end
+        end
+        position:SetText(index and ("%d / %d"):format(index, total) or entry and (entry.stepProgress or entry.count) or "")
+        addon.SetJournalSelected(self, entry ~= nil)
+        local marker, detail
+        if entry then marker, detail = Summary(entry) end
+        icon:SetShown(entry ~= nil)
+        if marker then addon.SetJournalIconTexture(icon, addon.GetJournalIcon(marker), entry.id) end
+        name:SetText(entry and entry.text or "No tracked quests")
+        hint:SetText(detail or "")
+        hint:SetShown(not not detail)
+        local height = math.ceil(name:GetStringHeight()) + (detail and math.ceil(hint:GetStringHeight()) + 2 or 0)
+        local rowHeight = math.max(sizes.double, height + 8)
+        name:SetPoint("TOPLEFT", self, "TOPLEFT", entry and 34 or 0, -math.floor((rowHeight - height) / 2))
+        self:SetHeight(rowHeight)
+        return sizes.step + sizes.gap + rowHeight
+    end
+end
 
 local Render
 local lootPreview = addon.CreateFrame("Frame", "JournalLootPreview", chrome)
 do
-    local pageSize, rowHeight, headingHeight, gap = 4, 22, 19, 8
+    local maxRows, rowHeight, headingHeight, gap = 4, addon.JournalRowSizes.step, 19, 8
+    local stride = rowHeight + addon.JournalRowSizes.gap
     local width = panelWidth - 2 * headerInset
     lootPreview:SetPoint("TOPLEFT", selection, "BOTTOMLEFT", 0, -gap)
     lootPreview:SetWidth(width)
@@ -90,9 +164,9 @@ do
 
     lootPreview:EnableMouseWheel(true)
     lootPreview:SetScript("OnMouseWheel", OnLootMouseWheel)
-    for i = 1, pageSize do
+    for i = 1, maxRows do
         local row = addon.CreateFrame("Frame", "JournalLootRow", lootPreview)
-        row:SetPoint("TOPLEFT", 0, -headingHeight - (i - 1) * rowHeight)
+        row:SetPoint("TOPLEFT", 0, -headingHeight - (i - 1) * stride)
         row:SetSize(width, rowHeight)
         addon.EnableJournalBack(row)
         row.icon = row:CreateTexture(nil, "ARTWORK")
@@ -101,7 +175,13 @@ do
         addon.SnapJournalTexture(row.icon)
         row.label = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
         row.label:SetPoint("LEFT", 24, 0)
-        row.label:SetPoint("RIGHT")
+        row.slot = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        row.slot:SetPoint("RIGHT")
+        row.slot:SetTextColor(unpack(colors.secondary))
+        row.slot:SetJustifyH("RIGHT")
+        row.slot:SetMaxLines(1)
+        row.slot:SetWidth(math.floor(width * 0.32))
+        row.label:SetPoint("RIGHT", row.slot, "LEFT", -8, 0)
         row.label:SetJustifyH("LEFT")
         row.label:SetWordWrap(false)
         row.label:SetMaxLines(1)
@@ -150,9 +230,10 @@ do
         local item, name = addon.GetBossLootItem(id)
         row.icon:SetTexture(item.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
         row.label:SetText(name)
+        row.slot:SetText(item.typeText or "")
     end
 
-    function lootPreview:Update(entry)
+    function lootPreview:Update(entry, room)
         if not (entry and entry.bossDungeon) then
             self.entryKey = nil
             self:Hide()
@@ -162,12 +243,17 @@ do
             self.entryKey, self.page = entry.key, 1
             self.items, self.emptyText = CollectDrops(entry)
         end
+        local pageSize = math.max(1, math.min(maxRows, math.floor((room - gap - headingHeight) / stride)))
+        if self.pageSize ~= pageSize then
+            local first = (self.page - 1) * (self.pageSize or maxRows)
+            self.page, self.pageSize = math.floor(first / pageSize) + 1, pageSize
+        end
         local total = #self.items
         local offset = math.min((self.page - 1) * pageSize, math.max(0, total - pageSize))
         heading:SetText(total == 0 and self.emptyText or total > pageSize
             and ("Loot %d–%d of %d"):format(offset + 1, math.min(total, offset + pageSize), total) or "Loot")
-        for i, row in ipairs(rows) do SetItem(row, self.items[offset + i]) end
-        local height = headingHeight + math.min(pageSize, total - offset) * rowHeight
+        for i, row in ipairs(rows) do SetItem(row, i <= pageSize and self.items[offset + i] or nil) end
+        local height = headingHeight + math.min(pageSize, total - offset) * stride
         self:SetHeight(height)
         self:Show()
         return height + gap
@@ -175,7 +261,7 @@ do
 
     function lootPreview:CanPage(direction)
         return self:IsShown() and (direction < 0 and self.page > 1
-            or direction > 0 and self.page * pageSize < #self.items)
+            or direction > 0 and self.page * self.pageSize < #self.items)
     end
 
     function lootPreview:ChangePage(direction)
@@ -307,8 +393,7 @@ local function TooltipCategory(title, preview, choices)
         for _, key in ipairs(keys) do settings[key] = nil end
         Refresh()
     end
-    return {title = title, choices = choices, reset = Reset, preview = preview,
-        layout = #choices > 9 and "compact" or nil}
+    return {title = title, choices = choices, reset = Reset, preview = preview}
 end
 
 local function FieldSettingChoice(title, key, group, previewBackdrop)
@@ -544,6 +629,45 @@ local function GetCurrentDungeonName()
     return dungeon and dungeon.name
 end
 
+-- Keep the heading, help text and prompts fixed when a menu outgrows the screen.
+local function CreateMenuList(menu)
+    local scroll = addon.CreateFrame("ScrollFrame", "JournalMenuScroll", menu)
+    local list = addon.CreateFrame("Frame", "JournalMenuList", scroll)
+    local width = panelWidth - 34
+    list:SetWidth(width)
+    scroll:SetScrollChild(list)
+    scroll:SetScript("OnMouseWheel", function(_, delta)
+        if delta ~= 0 then addon.ActivateJournalPrompt(delta > 0 and "PADDUP" or "PADDDOWN") end
+    end)
+
+    function list:Reveal(row)
+        if not self.overflow then return end
+        local offset = scroll:GetVerticalScroll()
+        local bottom = row.listTop + row:GetHeight() + addon.JournalRowSizes.gap
+        local target = math.max(bottom - scroll:GetHeight(), math.min(row.revealTop, offset))
+        target = math.max(0, math.min(target, self:GetHeight() - scroll:GetHeight()))
+        if offset ~= target then scroll:SetVerticalScroll(target) end
+    end
+
+    function list:Fit(top, height, bottom)
+        local screenHeight = UIParent:GetHeight() * UIParent:GetEffectiveScale() / menu:GetEffectiveScale()
+        local available = math.floor(screenHeight - 24 - top - bottom)
+        local visible = math.min(height, math.max(addon.JournalRowSizes.single + addon.JournalRowSizes.gap, available))
+        if self.viewTop == top and scroll:GetHeight() == visible and self:GetHeight() == height then
+            return top + visible
+        end
+        self.viewTop, self.overflow = top, visible < height
+        scroll:SetPoint("TOPLEFT", 17, -top)
+        scroll:SetSize(width, visible)
+        self:SetHeight(height)
+        scroll:UpdateScrollChildRect()
+        scroll:EnableMouseWheel(self.overflow)
+        if not self.overflow then scroll:SetVerticalScroll(0) end
+        return top + visible
+    end
+    return list
+end
+
 do
     local function PositionPreview(menu)
         local tip = menu.preview
@@ -596,7 +720,9 @@ do
         menu.heading, menu.back = heading, close
         local rows, visibleRows = {}, {}
         local selected = 1
-        local rowStep = layout == "compact" and 26 or 36
+        local sizes = addon.JournalRowSizes
+        local list = CreateMenuList(menu)
+        menu.list = list
         local singleLineLabels = layout == "singleLine"
         local hintAction, hintAdjust, hintRestore, hintHeight
         local actionLabels, hasAdjust
@@ -628,10 +754,14 @@ do
                 hintHeight = footer:SetPrompts(prompts, self == mainMenu and "mainMenu" or "menu")
                 hintAction, hintAdjust, hintRestore = action, adjust, restore
             end
-            local height = self.rowsBottom + noteHeight + 11 + hintHeight
+            local bottom = noteHeight + 11 + hintHeight
+            local rowsBottom = list:Fit(45, self.rowsHeight, bottom)
+            if self.note then self.note:SetPoint("TOPLEFT", menu, "TOPLEFT", 20, -rowsBottom - 5) end
+            local height = rowsBottom + bottom
             if self:IsShown() and panel:GetHeight() ~= height then
                 panel:SetHeight(height)
             end
+            list:Reveal(row)
             if self.drawPreview then
                 self.previewChoice = choice
                 DrawPreview(self)
@@ -671,7 +801,7 @@ do
                 seen[text] = true
                 actionLabels[#actionLabels + 1] = text
             end
-            local rowOffset = 45
+            local rowOffset = 0
             for _, row in ipairs(rows) do
                 local choice = row.choice
                 local value = choice.value and choice.value()
@@ -679,21 +809,23 @@ do
                 row:SetShown(show)
                 if row.groupLabel then row.groupLabel:SetShown(show) end
                 if show then
+                    row.revealTop = rowOffset
                     if choice.xpForecastAbove and self.xpForecast:IsShown() then
-                        self.xpForecast:SetPoint("TOPLEFT", self, "TOPLEFT", 17, -rowOffset)
+                        self.xpForecast:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -rowOffset)
                         rowOffset = rowOffset + self.xpForecast:GetHeight() + 8
                     end
                     local index = #visibleRows + 1
                     visibleRows[index], row.index = row, index
                     if row.groupLabel then
                         if index > 1 then rowOffset = rowOffset + 8 end
-                        row.groupLabel:SetPoint("TOPLEFT", menu, "TOPLEFT", 20, -rowOffset)
+                        row.groupLabel:SetPoint("TOPLEFT", list, "TOPLEFT", 3, -rowOffset)
                         rowOffset = rowOffset + 19
                     elseif choice.gapBefore then
                         rowOffset = rowOffset + 8
                     end
-                    row:SetPoint("TOPLEFT", 17, -rowOffset)
-                    rowOffset = rowOffset + rowStep
+                    row.listTop = rowOffset
+                    row:SetPoint("TOPLEFT", 0, -rowOffset)
+                    rowOffset = rowOffset + sizes.single + sizes.gap
                     if row == previous then selected = index end
                     if choice.label then row.label:SetText(choice.label()) end
                     row.settingValue = value
@@ -736,22 +868,19 @@ do
                     end
                 end
             end
-            if self.note then
-                self.note:SetPoint("TOPLEFT", menu, "TOPLEFT", 20, -rowOffset - 5)
-            end
-            self.rowsBottom = rowOffset
+            self.rowsHeight = rowOffset
             self:MoveSelection(0)
         end
 
         for i, choice in ipairs(choices) do
-            local row = addon.CreateFrame("Button", "JournalMenuRow", menu)
+            local row = addon.CreateFrame("Button", "JournalMenuRow", list)
             row.choice = choice
-            row:SetSize(panelWidth - 34, rowStep - 4)
+            row:SetSize(panelWidth - 34, sizes.single)
             row:RegisterForClicks("LeftButtonUp")
             addon.EnableJournalBack(row)
             addon.StyleJournalChoice(row)
             if choice.group then
-                row.groupLabel = menu:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+                row.groupLabel = list:CreateFontString(nil, "ARTWORK", "GameFontNormal")
                 row.groupLabel:SetText(choice.group)
                 row.groupLabel:SetTextColor(unpack(colors.heading))
             end
@@ -868,6 +997,7 @@ do
         end
     end, function() panel:Hide() end, "Close", "singleLine")
     mainMenu.xpForecast = addon.CreateQuestXPForecast(mainMenu, panelWidth - 34, function() return GetJournalSettings() end)
+    mainMenu.xpForecast:SetParent(mainMenu.list)
 
     local function CreateSettingsMenu(...)
         local menu = CreatePanelMenu(...)
@@ -975,7 +1105,7 @@ do
     bindingMenu = CreateSettingsMenu("Mouse Bindings", bindingChoices, function(binding)
         mouse.SetActionBinding(bindingScope, bindingAction, binding)
         BackToBindingScope()
-    end, BackToBindingScope, "Back", "compact")
+    end, BackToBindingScope, "Back")
 
     local dropdownAtlas = "common-dropdown-c-button-hover-arrow"
     local dropdownArrow = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(dropdownAtlas)
@@ -1006,7 +1136,7 @@ do
     local categoryChoices = {}
     for _, category in ipairs(categories) do
         AddCategoryReset(category)
-        category.menu = CreateSettingsMenu(category.title, category.choices, ChooseSetting, BackToSettings, "Back", category.layout)
+        category.menu = CreateSettingsMenu(category.title, category.choices, ChooseSetting, BackToSettings, "Back")
         category.menu.GetValue = function(_, key) return GetSettingValue(key) end
         if category.preview then
             local menu = category.menu
@@ -1550,10 +1680,17 @@ local function UpdateTrackerHighlight(reveal)
 end
 
 local partyRows = {}
-local partyTopGap, partyBottomGap = 10, 4
-local function LayoutPartyRows(progress, available)
+local partyTopGap, partyBottomGap = addon.JournalRowSizes.gap, addon.JournalRowSizes.gap
+local partyHeading = chrome:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+partyHeading:SetPoint("TOPLEFT", selection, "BOTTOMLEFT", 0, -partyTopGap)
+partyHeading:SetText("Party progress")
+partyHeading:Hide()
+local function LayoutPartyRows(progress, available, omitHeading)
     local width = panelWidth - 2 * headerInset
-    local used, height = 0, 0
+    local sizes = addon.JournalRowSizes
+    local stride = sizes.step + sizes.gap
+    local heading = progress and not omitHeading and available >= 3 * stride and sizes.step or 0
+    local used, height = 0, heading
     local function Add(left, right)
         used = used + 1
         local row = partyRows[used]
@@ -1569,14 +1706,11 @@ local function LayoutPartyRows(progress, available)
             end
             partyRows[used] = row
         end
-        local y = -partyTopGap - height
-        row.LEFT:SetPoint("TOPLEFT", selection, "BOTTOMLEFT", 0, y)
         row.LEFT:SetWidth(right and (width - 16) / 2 or width)
         row.LEFT:SetText(left)
         row.LEFT:Show()
         local h = row.LEFT:GetStringHeight()
         if right then
-            row.RIGHT:SetPoint("TOPRIGHT", selection, "BOTTOMRIGHT", 0, y)
             row.RIGHT:SetWidth((width - 16) / 2)
             row.RIGHT:SetText(right)
             row.RIGHT:Show()
@@ -1584,11 +1718,15 @@ local function LayoutPartyRows(progress, available)
         else
             row.RIGHT:Hide()
         end
-        height = height + math.max(selectionLineHeight, math.ceil(h) + 3)
+        local rowHeight = math.max(sizes.step, math.ceil(h))
+        local y = -partyTopGap - height - math.floor((rowHeight - h) / 2)
+        row.LEFT:SetPoint("TOPLEFT", selection, "BOTTOMLEFT", 0, y)
+        if right then row.RIGHT:SetPoint("TOPRIGHT", selection, "BOTTOMRIGHT", 0, y) end
+        height = height + rowHeight + sizes.gap
     end
 
     -- Bound the preview to about two five-player objectives and a hint.
-    local limit = math.min(available, 13 * selectionLineHeight + 16)
+    local limit = math.min(available, heading + 13 * stride + 16)
     local function TryGroup(group, reserve)
         local before, start = used, height
         if used > 0 then height = height + 8 end
@@ -1605,13 +1743,15 @@ local function LayoutPartyRows(progress, available)
     -- Keep absent and completed players visible below a shortened list.
     local statuses = progress and progress[progress.objectiveCount + 1]
     for i, group in ipairs(progress or {}) do
-        local reserve = i < #progress and selectionLineHeight + 8 or 0
+        local reserve = i < #progress and stride + 8 or 0
         if statuses and i < progress.objectiveCount then
-            reserve = reserve + #statuses * selectionLineHeight + 8
+            reserve = reserve + #statuses * stride + 8
         end
         if not TryGroup(group, reserve) then
+            -- On short screens keep a complete objective ahead of the heading.
+            if used == 0 and heading > 0 then return LayoutPartyRows(progress, available, true) end
             local gap = used > 0 and 8 or 0
-            if height + gap + selectionLineHeight <= limit then
+            if height + gap + stride <= limit then
                 height = height + gap
                 Add(colorCodes.secondary .. field:PartyOverflowText(progress, i) .. "|r")
             end
@@ -1623,7 +1763,8 @@ local function LayoutPartyRows(progress, available)
         partyRows[i].LEFT:Hide()
         partyRows[i].RIGHT:Hide()
     end
-    return height
+    partyHeading:SetShown(used > 0 and heading > 0)
+    return used > 0 and height or 0
 end
 
 local controlsHeight, partyKey, partyTicker
@@ -1668,25 +1809,19 @@ end)
 
 Render = function(reveal)
     local sort = sorts[GetSortIndex()]
-    sortLabel:SetText("Sort: " .. (sort and sort[2] or "Custom"))
-
     local entry = entries[index]
-    local lootHeight = lootPreview:Update(entry)
+    local selectionHeight = selection:Update(entry, sort and sort[2] or "Custom", entries, questCount)
+    local headerHeight = titleTop + math.ceil(title:GetStringHeight()) + titleGap + selectionHeight + 17
+    local room = UIParent:GetHeight() * UIParent:GetEffectiveScale() / panel:GetEffectiveScale() - 24 - headerHeight
+    local footerHeight = controlsFooter:GetHeight()
+    local lootHeight = lootPreview:Update(entry, room - footerHeight)
     RefreshLegend(entry)
-    if not entry then
-        selection:SetText("No tracked quests")
-    elseif entry.portraitRow and entry.state == "completed" then
-        selection:SetText(entry.text .. " · Defeated")
-    else
-        selection:SetText(entry.questPosition and questCount > 1 and ("%d / %d    %s"):format(entry.questPosition, questCount, entry.text)
-            or entry.text)
+    if lootHeight > 0 and controlsFooter:GetHeight() ~= footerHeight then
+        -- A glyph change can alter the available page size and shoulder prompts.
+        lootHeight = lootPreview:Update(entry, room - controlsFooter:GetHeight())
+        RefreshLegend(entry)
     end
-
-    selection:SetHeight(0)
-    local selectionHeight = math.min(2 * selectionLineHeight, math.ceil(selection:GetStringHeight()))
-    selection:SetHeight(selectionHeight)
-    controlsHeight = titleTop + math.ceil(title:GetStringHeight()) + titleGap + selectionHeight
-        + lootHeight + controlsFooter:GetHeight() + 17
+    controlsHeight = headerHeight + lootHeight + controlsFooter:GetHeight()
     RefreshPartyProgress(true)
     UpdateTrackerHighlight(reveal ~= false)
 end
@@ -2698,6 +2833,7 @@ local function SelectQuestAction(index)
         local row = questActions.rows[i]
         addon.SetJournalSelected(row, i == questActions.index)
     end
+    questActions.list:Reveal(questActions.rows[questActions.index])
     ShowQuestActionDescription(questActions.index)
 end
 
@@ -2751,14 +2887,20 @@ local function LayoutQuestActions(self)
         end
     end
     if inline then heights[2] = math.max(heights[2], heights[3]) end
-    local baseHeight = top + 50 + #self.options * 31 + gap + self.footerHeight
+    local sizes = addon.JournalRowSizes
+    local rowStep = sizes.single + sizes.gap
+    local bottom = 42 + self.footerHeight
+    local baseHeight = top + 8 + #self.options * rowStep + gap + bottom
     if heights[2] then
         local screenHeight = UIParent:GetHeight() * UIParent:GetEffectiveScale() / self:GetEffectiveScale()
         local available = math.floor(screenHeight - 24 - baseHeight - fixedPreviewHeight - 10)
         if heights[2] > available then
             local _, fontSize = objectives:GetFont()
-            local maxLines = math.floor(available / (math.ceil(fontSize) + 2))
-            heights[2] = maxLines > 0 and available or nil
+            local lineHeight = math.ceil(fontSize) + 2
+            -- On short screens, scroll the actions before losing the objective preview.
+            available = math.max(available, math.min(2 * lineHeight, available + (#self.options - 1) * rowStep))
+            local maxLines = math.floor(available / lineHeight)
+            heights[2] = maxLines > 0 and math.min(available, heights[2]) or nil
             if heights[2] then objectives:SetMaxLines(maxLines) end
         end
     end
@@ -2777,12 +2919,18 @@ local function LayoutQuestActions(self)
         end
     end
     self.headerRule:SetPoint("TOPLEFT", 17, -offset)
-    offset = offset + 8
+    local rowOffset = 0
     for i = 1, #self.options do
-        if self.options[i].danger then offset = offset + gap end
-        self.rows[i]:SetPoint("TOPLEFT", 17, -offset - (i - 1) * 31)
+        local row = self.rows[i]
+        row.revealTop = rowOffset
+        if self.options[i].danger then rowOffset = rowOffset + gap end
+        row.listTop = rowOffset
+        row:SetPoint("TOPLEFT", 0, -rowOffset)
+        rowOffset = rowOffset + rowStep
     end
-    self:SetSize(panelWidth, offset + 42 + #self.options * 31 + self.footerHeight)
+    local rowsBottom = self.list:Fit(offset + 8, rowOffset, bottom)
+    self:SetSize(panelWidth, rowsBottom + bottom)
+    self.list:Reveal(self.rows[self.index])
     return needsRewardData
 end
 
@@ -2816,6 +2964,7 @@ end
 SetQuestActionRows = function(options, selected)
     questActions.pressed = nil
     questActions.options = options
+    questActions.index = selected
     questActions.page = (questActions.page or 0) + 1
     if questActions.parentOptions then
         questActions:RegisterEvent("GROUP_ROSTER_UPDATE")
@@ -2831,8 +2980,8 @@ SetQuestActionRows = function(options, selected)
     for i, action in ipairs(questActions.options) do
         local row = questActions.rows[i]
         if not row then
-            row = addon.CreateFrame("Button", "QuestActionRow", questActions)
-            row:SetSize(panelWidth - 34, 27)
+            row = addon.CreateFrame("Button", "QuestActionRow", questActions.list)
+            row:SetSize(panelWidth - 34, addon.JournalRowSizes.single)
             row:RegisterForClicks("LeftButtonUp")
             addon.EnableJournalBack(row)
             addon.StyleJournalChoice(row)
@@ -2876,6 +3025,7 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
         questActions:SetPoint("TOPLEFT", panel, "TOPLEFT")
         questActions:SetFrameStrata("DIALOG")
         questActions:SetClampedToScreen(true)
+        questActions.list = CreateMenuList(questActions)
         -- A missed row OnEnter must not leave the previous action selected.
         -- Only pointer movement can override the D-pad or a new page's selection.
         questActions:SetScript("OnUpdate", function(self)
@@ -2883,6 +3033,7 @@ local function ShowQuestActions(entry, options, fromMap, closePanel)
             if x == self.mouseX and y == self.mouseY then return end
             self.mouseX, self.mouseY = x, y
             if self.pressed or InCombatLockdown() or not self:IsMouseOver() then return end
+            if self.list.overflow and not self.list:GetParent():IsMouseOver() then return end
             local focus = GetMouseFoci and GetMouseFoci()[1]
             for i = 1, #self.options do
                 local row = self.rows[i]
@@ -3798,7 +3949,9 @@ panel:SetScript("OnEvent", function(self, event, id)
     elseif (event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED") and self:IsShown() then
         if panel.fieldTracking and chrome:IsVisible() then Render(false) end
         if panelMap then AnchorMapPanel(panelMap) else AnchorTrackerPanel() end
-        if questActions and questActions:IsShown() and questActions.pinEntry then LayoutQuestActions(questActions) end
+        local menu = GetActiveMenu()
+        if menu then menu:UpdateHint() end
+        if questActions and questActions:IsShown() then LayoutQuestActions(questActions) end
     elseif event == "WORLD_MAP_OPEN" and mapCenterRequest and mapCenterRequest.mapId == id then
         mapCenterRequest.opened = true
     end

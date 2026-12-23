@@ -19,6 +19,12 @@ end
 addon.JournalColors = colors
 addon.JournalColorCodes = colorCodes
 
+-- Minimum row heights in UI units. Wrapped text can grow beyond these.
+addon.JournalRowSizes = {
+    step = 24, single = 32, double = 40, art = 56,
+    gap = 4, stepGap = 0, lootHeading = 26,
+}
+
 local defaultCardAtlas, selectedCardAtlas = "friends-card-default", "friends-card-selected"
 local hasJournalCardAtlases = C_Texture and C_Texture.GetAtlasInfo
     and C_Texture.GetAtlasInfo(defaultCardAtlas) and C_Texture.GetAtlasInfo(selectedCardAtlas)
