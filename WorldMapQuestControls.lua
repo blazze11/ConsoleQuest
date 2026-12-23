@@ -2663,6 +2663,59 @@ if log then
     log:HookScript("OnSizeChanged", QueueMapLayout)
 end
 
+-- OpenMap glides to its entrance pin. On the plain Blizzard map, mark the
+-- same point on the canvas without replacing a user's waypoint or focus.
+do
+    local entrancePoint, entranceMarker
+    function addon.MarkDungeonEntrance(point)
+        if entranceMarker then entranceMarker:Hide() end
+        entrancePoint = point and {mapID = point.mapID, x = point.x, y = point.y}
+        if entrancePoint then
+            local request = entrancePoint
+            -- The map can open asynchronously. Do not mark an unrelated later visit.
+            C_Timer.After(1, function()
+                if entrancePoint == request and not (entranceMarker and entranceMarker:IsShown()) then
+                    entrancePoint = nil
+                end
+            end)
+        end
+    end
+
+    function addon.UpdateDungeonEntrance()
+        local point = entrancePoint
+        if not point then return end
+        if InCombatLockdown() or addon.GetOpenMapDisplay(OpenMapAPI) or not map.GetCanvas then
+            return addon.MarkDungeonEntrance(nil)
+        end
+        local id = map:GetMapID()
+        if not IsMapValue(id, "number") or id ~= point.mapID then
+            if entranceMarker and entranceMarker:IsShown() then addon.MarkDungeonEntrance(nil) end
+            return
+        end
+        local canvas = map:GetCanvas()
+        if not canvas then return end
+        local width, height = canvas:GetWidth(), canvas:GetHeight()
+        if not IsMapValue(width, "number") or not IsMapValue(height, "number") or width <= 0 or height <= 0 then return end
+        if not entranceMarker then
+            entranceMarker = addon.CreateFrame("Frame", "DungeonEntrance", canvas)
+            entranceMarker:EnableMouse(false)
+            entranceMarker:SetFrameLevel(canvas:GetFrameLevel() + 20)
+            local icon = entranceMarker:CreateTexture(nil, "OVERLAY")
+            icon:SetAllPoints()
+            addon.SetJournalIconTexture(icon, addon.GetJournalIcon("dungeon"))
+        end
+        local scale, canvasScale = map:GetEffectiveScale(), canvas:GetEffectiveScale()
+        if not IsMapValue(scale, "number") or not IsMapValue(canvasScale, "number") or canvasScale <= 0 then return end
+        local size = 28 * scale / canvasScale
+        if entranceMarker:IsShown() and point.width == width and point.height == height and point.size == size then return end
+        point.width, point.height, point.size = width, height, size
+        entranceMarker:SetSize(size, size)
+        entranceMarker:ClearAllPoints()
+        entranceMarker:SetPoint("CENTER", canvas, "TOPLEFT", width * point.x, -height * point.y)
+        entranceMarker:Show()
+    end
+end
+
 local hintElapsed = 0
 map:HookScript("OnUpdate", function(_, elapsed)
     -- Native hover can start with the journal or menu covering the map.
@@ -2689,6 +2742,7 @@ map:HookScript("OnUpdate", function(_, elapsed)
     hintElapsed = hintElapsed + elapsed
     if hintElapsed < 0.1 then return end
     hintElapsed = 0
+    addon.UpdateDungeonEntrance()
     if not combat then RefreshPanExitNode() end
     UpdateHint()
 end)
@@ -2721,6 +2775,7 @@ if InputDeviceIconSetManager and InputDeviceIconSetManager.RegisterActiveInputDe
     end)
 end
 map:HookScript("OnHide", function()
+    addon.MarkDungeonEntrance(nil)
     panButtonPeers.count = nil
     readouts.SuppressOpenMap(false)
     playerCoordinates:Hide()

@@ -206,7 +206,7 @@ details:HookScript("OnHide", function()
 end)
 
 local entries, index, questCount = {}, 1, 0
-local pendingRefresh, closeOnRelease, menuKey, showOnMapKey
+local pendingRefresh, closeOnRelease, menuKey, pendingMapAction
 local restoreOnRelease
 local resumeState, resumeTimer
 local mapReturn
@@ -621,7 +621,7 @@ do
                     {"PAD2", "B", backLabel},
                 }
                 if self == mainMenu then
-                    prompts[#prompts + 1] = {"PADRTRIGGER", "RT", "Restore tracker", disabled = not restore}
+                    prompts[#prompts + 1] = {"PADRTRIGGER", "RT", "Clear filter", disabled = not restore}
                 elseif hasAdjust then
                     prompts[#prompts + 1] = {"DIRPADHORIZONTAL", "←→", "Adjust", disabled = not adjust}
                 end
@@ -1380,7 +1380,12 @@ local function DetailsHint(action, destination, canScroll, canSelect)
     local function AddDungeonTracking()
         local tracking = details.dungeonTracking
         local trackingAction = tracking and tracking.action
-        Add("PADRTRIGGER", "RT", trackingAction or "Track quests", not trackingAction, {"Track quests", "Restore tracker"})
+        Add("PADRTRIGGER", "RT", trackingAction or "Filter tracker", not trackingAction, {"Filter tracker", "Clear filter"})
+    end
+    local function AddDungeonShortcuts()
+        local dungeon = details:GetEntranceDungeon()
+        Add("PADLSHOULDER", "LB", "Looking for Group", not (dungeon and addon.OpenDungeonGroupBrowser))
+        Add("PAD3", "X", "Show entrance", not (dungeon and addon.GetDungeonEntrancePoint(dungeon)))
     end
     local function AddItemControls()
         local binding = DetailsLeftShoulder()
@@ -1399,11 +1404,13 @@ local function DetailsHint(action, destination, canScroll, canSelect)
         Add("DIRPADHORIZONTAL", "←→", "Change boss")
         AddItemControls()
     elseif details.lootDungeon then
-        layout = "triggerMenu"
+        layout = "extended"
         Add("DIRPADVERTICAL", "↑↓", "Select", not canSelect)
         Add("DIRPADHORIZONTAL", "←→", "Change dungeon")
+        Add("PADLTRIGGER", "LT", "Quests")
         AddDungeonTracking()
         Add("PAD1", "A", action or "Loot", not action)
+        AddDungeonShortcuts()
     elseif details.questList then
         local id = DetailsActionQuestID()
         local pinList = type(details.questList) == "table"
@@ -1447,12 +1454,13 @@ local function DetailsHint(action, destination, canScroll, canSelect)
             Add("PAD1", "A", label, nil, {"Clear all", "Turn off", "Turn on"})
         end
     elseif details.dungeons then
-        layout = details.filterDungeonList and "actions" or "menu"
+        layout = details.filterDungeonList and "standard" or "menu"
         Add("DIRPADVERTICAL", "↑↓", "Select", not canSelect)
         Add("DIRPADHORIZONTAL", "←→", "Page", not (canSelect and action))
         Add("PAD1", "A", "Open", not action)
         if details.filterDungeonList then
-            Add("PAD3", "X", "Looking for Group", not (action and addon.OpenDungeonGroupBrowser))
+            Add("PADRSHOULDER", "RB", "Bosses", not details:GetBossDungeon())
+            AddDungeonShortcuts()
             local count = details:GetDungeonFilterCount()
             Add("PAD4", "Y", count > 0 and ("Filters (%d)"):format(count) or "Filters")
         end
@@ -2067,7 +2075,7 @@ end
 
 field.OnHoverRow = function(row)
     if not (row and panel.fieldTracking and chrome:IsVisible())
-        or menuKey or showOnMapKey or details:IsShown() or (questActions and questActions:IsShown()) then return end
+        or menuKey or pendingMapAction or details:IsShown() or (questActions and questActions:IsShown()) then return end
     for i, entry in ipairs(entries) do
         if entry.key == row.key then
             if i ~= index then
@@ -2330,6 +2338,17 @@ local function OpenJournalMap(mapId, id, quest, spawn)
     panel:Hide()
     if id then SelectQuestInMapLog(id) end
     if quest then HighlightQuestPins(id, quest, request or opening) end
+    return true
+end
+
+function addon.ShowDungeonEntrance(dungeon)
+    if InCombatLockdown() or not panel:IsShown() then return end
+    local point = addon.GetDungeonEntrancePoint(dungeon)
+    if point and IsMapPoint(point.x, point.y)
+        and OpenJournalMap(point.mapID, nil, nil, {point.x * 100, point.y * 100}) then
+        if addon.MarkDungeonEntrance then addon.MarkDungeonEntrance(point) end
+        return true
+    end
 end
 
 function QuestieControllerDetails_ShowQuestOnMap(questId)
@@ -3217,8 +3236,8 @@ local function HandleDetailsButton(button)
     StopDetailScroll()
     if button == "PAD1" then
         details:Activate(details.chain ~= nil)
-    elseif button == "PADLTRIGGER" and details:GetBossDungeon() then
-        details:OpenDungeonBosses()
+    elseif button == "PADLTRIGGER" and details:GetSummaryDungeon() then
+        details:SwitchDungeonTab()
     elseif button == "PADLSHOULDER" and details.trackShelf then
         details:ChangeTrackedChain("expansion")
     elseif button == "PADLSHOULDER" and details.chain then
@@ -3337,11 +3356,10 @@ local function HandleDungeonListButton(button)
         closeOnRelease = true
     elseif details.dungeonFilterMenu then
         return
+    elseif button == "PADRSHOULDER" and details.filterDungeonList then
+        details:OpenDungeonBosses()
     elseif button == "PADDLEFT" or button == "PADDRIGHT" then
         details:MoveDungeonPage(button == "PADDLEFT" and -1 or 1)
-    elseif button == "PAD3" and details.filterDungeonList and addon.OpenDungeonGroupBrowser then
-        local row = details.focused
-        dungeonGroupSearch = row and row.quest and row.quest.dungeon
     elseif button == "PAD4" and details.filterDungeonList then
         details:OpenDungeonFilters()
     end
@@ -3364,13 +3382,13 @@ panel:SetScript("OnGamePadButtonDown", function(self, button, fromFooter)
     if questActions and questActions:IsShown() then
         questActions.mouseX, questActions.mouseY = mouseX, mouseY
     end
-    if button ~= "PAD3" then dungeonGroupSearch = nil end
+    if button ~= "PADLSHOULDER" then dungeonGroupSearch = nil end
     local menu = GetActiveMenu()
     self:SetPropagateKeyboardInput(false)
     if not fromFooter and IsGameMenuInput(button) then
         StopDetailScroll()
         menuKey = button
-    elseif menuKey or showOnMapKey or not AllowsJournalButton(button, menu) then
+    elseif menuKey or pendingMapAction or not AllowsJournalButton(button, menu) then
         return false
     elseif menu then
         if button == "PADDUP" or button == "PADDDOWN" then
@@ -3392,6 +3410,14 @@ panel:SetScript("OnGamePadButtonDown", function(self, button, fromFooter)
         elseif button == "PAD2" or (button == "PAD1" and not questActions.pressed) then
             questActions.pressed = button
         end
+    elseif details:IsShown() and (button == "PAD3" or button == "PADLSHOULDER")
+        and (details.filterDungeonList or (details.lootDungeon and not details.boss)) then
+        local dungeon = details:GetEntranceDungeon()
+        if dungeon and button == "PAD3" then
+            pendingMapAction = {key = button, entrance = dungeon}
+        elseif dungeon and not dungeonGroupSearch then
+            dungeonGroupSearch = {dungeon = dungeon, overview = details.filterDungeonList}
+        end
     elseif details:IsShown() and (details.dungeonFilterMenu or details.dungeons) then
         HandleDungeonListButton(button)
     elseif button == "PADRTRIGGER" and details:IsShown() and details:GetSummaryDungeon()
@@ -3400,7 +3426,7 @@ panel:SetScript("OnGamePadButtonDown", function(self, button, fromFooter)
     elseif button == "PAD3" and details:IsShown() and not details.trackShelf and details.questList ~= true
         and QuestMapDestination(SelectedQuestID()) then
         StopDetailScroll()
-        showOnMapKey = button
+        pendingMapAction = {key = button}
     elseif button == "PAD2" then
         StopDetailScroll()
         closeOnRelease = true
@@ -3436,8 +3462,8 @@ panel:SetScript("OnGamePadButtonUp", function(self, button)
     end
     local restore = button == "PADRTRIGGER" and restoreOnRelease
     if button == "PADRTRIGGER" then restoreOnRelease = nil end
-    local dungeon = button == "PAD3" and dungeonGroupSearch
-    if button == "PAD3" then dungeonGroupSearch = nil end
+    local search = button == "PADLSHOULDER" and dungeonGroupSearch
+    if button == "PADLSHOULDER" then dungeonGroupSearch = nil end
     local menu = GetActiveMenu()
     self:SetPropagateKeyboardInput(false)
     if button == menuKey then
@@ -3449,19 +3475,26 @@ panel:SetScript("OnGamePadButtonUp", function(self, button)
         else
             DismissQuestActions()
         end
-    elseif button == showOnMapKey and not menuKey then
-        showOnMapKey = nil
-        if details:IsShown() and AllowsJournalButton(button, menu) then QuestieControllerDetails_ShowQuestOnMap() end
-    elseif dungeon and not menuKey and details:IsShown() and details.dungeons and details.filterDungeonList then
-        local row = details.focused
-        if row and row.quest and row.quest.dungeon == dungeon and AllowsJournalButton(button, menu) then
-            local opened, message = addon.OpenDungeonGroupBrowser(dungeon)
+    elseif pendingMapAction and button == pendingMapAction.key and not menuKey then
+        local entrance = pendingMapAction.entrance
+        pendingMapAction = nil
+        if details:IsShown() and AllowsJournalButton(button, menu) then
+            if not entrance then
+                QuestieControllerDetails_ShowQuestOnMap()
+            elseif entrance == details:GetEntranceDungeon() then
+                addon.ShowDungeonEntrance(entrance)
+            end
+        end
+    elseif search and not menuKey and not menu and details:IsShown() and addon.OpenDungeonGroupBrowser then
+        if search.overview == details.filterDungeonList and search.dungeon == details:GetEntranceDungeon()
+            and AllowsJournalButton(button, menu) then
+            local opened, message = addon.OpenDungeonGroupBrowser(search.dungeon)
             if opened then panel:Hide() end
             if message then print("Console Quest: " .. message) end
         end
-    elseif restore and not menuKey and not showOnMapKey and menu == mainMenu and AllowsJournalButton(button, menu) then
+    elseif restore and not menuKey and not pendingMapAction and menu == mainMenu and AllowsJournalButton(button, menu) then
         RestoreDungeonTracker()
-    elseif not menuKey and not showOnMapKey and button == "PAD2" and closeOnRelease then
+    elseif not menuKey and not pendingMapAction and button == "PAD2" and closeOnRelease then
         NavigateBack()
     end
     return false
@@ -3511,7 +3544,7 @@ panel:SetScript("OnHide", function(self)
     field:Select(nil)
     details:Close()
     CloseQuestActions()
-    closeOnRelease, menuKey, showOnMapKey = false, nil, nil
+    closeOnRelease, menuKey, pendingMapAction = false, nil, nil
     restoreOnRelease = nil
     dungeonGroupSearch = nil
     self.directJournal, self.returnToMenu, self.fieldTracking = nil, nil, nil

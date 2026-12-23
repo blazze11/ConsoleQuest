@@ -803,7 +803,7 @@ local function ListPrerequisites(quest, steps, byId)
     return prerequisites
 end
 
-local function ListCataloguePrerequisites(quest, byId)
+local function ListCataloguePrerequisites(quest, byId, countsOnly)
     local prerequisites, seen = {}, {}
     local function Visit(id)
         local step = byId[math.abs(id)]
@@ -827,6 +827,7 @@ local function ListCataloguePrerequisites(quest, byId)
         if step ~= quest then prerequisites[#prerequisites + 1] = step end
     end
     Visit(quest.id)
+    if countsOnly then return prerequisites end -- Optional breadcrumbs never decide the current step.
     local steps = {}
     local function AddBreadcrumbs(target)
         for _, id in ipairs(GetBreadcrumbs(target.id) or {}) do
@@ -918,22 +919,25 @@ function addon.GetDungeonObjectiveIDs(dungeon)
     return ids
 end
 
+local function IsRegularDungeonQuest(id)
+    local override = questOverrides[id]
+    return not weeklyQuests[id] and not (override and override.repeatable) and not IsRepeatable(id)
+end
+
 local function CountDungeonQuestsInLog(dungeon)
     local count = 0
     for id in pairs(addon.GetDungeonObjectiveIDs(dungeon)) do
-        local override = questOverrides[id]
-        if not weeklyQuests[id] and IsOnQuest(id) and not (override and override.repeatable)
-            and not IsRepeatable(id) and not IsTurnedIn(id) then
+        if IsOnQuest(id) and IsRegularDungeonQuest(id) and not IsTurnedIn(id) then
             count = count + 1
         end
     end
     return count
 end
 
-local function GroupDungeonSteps(route, steps, dungeon)
+local function GroupDungeonSteps(route, steps, dungeon, countsOnly)
     local quests, byId = {}, {}
-    local completed, total, inLog = 0, 0, 0
-    local countedObjectives = {}
+    local progress = {quests = quests, completed = 0, total = 0, available = 0, active = 0, ready = 0, inLog = 0}
+    local countedObjectives, countedSteps = {}, {}
     local parentId = dungeon and dungeon.parent and dungeon.parent.id
     for _, step in ipairs(steps) do byId[step.id] = step end
     local function AddEntry(entry, prerequisites, objectiveId)
@@ -948,6 +952,25 @@ local function GroupDungeonSteps(route, steps, dungeon)
         entry.expandable = count > 0
         entry.dungeonObjective = stepNumbers[objectiveId] and byId[objectiveId]
         local current, blocked = GetCurrentChainStep(entry, prerequisites, entry.dungeonObjective)
+        -- Count each normal ending once, but a shared prerequisite is only one
+        -- action. Tracker eligibility still depends on actual dungeon objectives.
+        if IsRegularDungeonQuest(entry.id) then
+            progress.total = progress.total + 1
+            if entry.state == "completed" then
+                progress.completed = progress.completed + 1
+            elseif current and current.state ~= "locked" and not countedSteps[current.id]
+                and (current == entry or IsRegularDungeonQuest(current.id)) then
+                countedSteps[current.id] = true
+                local state = current.state or "available"
+                progress[state] = progress[state] + 1
+            end
+            local objective = entry.dungeonObjective or entry
+            if not dungeon and IsStepInLog(objective) and not countedObjectives[objective.id] then
+                countedObjectives[objective.id] = true
+                progress.inLog = progress.inLog + 1
+            end
+        end
+        if countsOnly then return end
         if current then
             entry.currentStepId = current.id
             entry.currentStepStatus = IsStepInLog(current) and current.status or nil
@@ -960,17 +983,7 @@ local function GroupDungeonSteps(route, steps, dungeon)
         if route.area == 719 and entry.state ~= "completed" and addon.GetDungeonPickupReminder(objectiveId) then
             entry.summary = entry.summary .. "\nBefore you enter · Pick up Seeking the Kor Gem."
         end
-        if entry.repeatable then
-            entry.summary = entry.summary .. " · Repeatable"
-        else
-            total = total + 1
-            if entry.state == "completed" then completed = completed + 1 end
-            local objective = entry.dungeonObjective or entry
-            if not dungeon and IsStepInLog(objective) and not countedObjectives[objective.id] then
-                countedObjectives[objective.id] = true
-                inLog = inLog + 1
-            end
-        end
+        if entry.repeatable then entry.summary = entry.summary .. " · Repeatable" end
         if not entry.pickupDungeon then
             for _, step in ipairs(prerequisites) do
                 local pickupId = step.pickupDungeon and step.pickupDungeon.id
@@ -986,7 +999,7 @@ local function GroupDungeonSteps(route, steps, dungeon)
         for _, id in ipairs(route.entries) do
             local entry = byId[id]
             if entry then
-                AddEntry(entry, ListCataloguePrerequisites(entry, byId), GetCatalogueObjectiveId(id, route.area))
+                AddEntry(entry, ListCataloguePrerequisites(entry, byId, countsOnly), GetCatalogueObjectiveId(id, route.area))
             end
         end
     else
@@ -997,8 +1010,8 @@ local function GroupDungeonSteps(route, steps, dungeon)
             end
         end
     end
-    return {quests = quests, completed = completed, total = total,
-        inLog = dungeon and CountDungeonQuestsInLog(dungeon) or inLog}
+    if dungeon then progress.inLog = CountDungeonQuestsInLog(dungeon) end
+    return progress
 end
 
 -- Keep Questie's difficulty color on the level prefix and retain its optional quest ID.
@@ -1104,7 +1117,7 @@ local function GetMissingPrerequisiteText(any, all)
     return FormatPrerequisiteText(unmet, false)
 end
 
-local function GetQuestStatus(id, level, races, classes, any, all, override)
+local function GetQuestStatus(id, level, races, classes, any, all, override, countsOnly)
     local inLog = IsOnQuest(id)
     local repeating = inLog and (override and override.repeatable or IsRepeatable(id))
     if not repeating and IsTurnedIn(id) then return "Turned in", "completed" end
@@ -1120,6 +1133,10 @@ local function GetQuestStatus(id, level, races, classes, any, all, override)
     if level and level > 1 and addon.GetPlayerLevel() < level then return "Requires level " .. level, "locked" end
     local requirement = GetRequirementStatus(id, override)
     if requirement then return requirement, "locked" end
+    if countsOnly then
+        if not HasCompletedPrerequisites(any, all) then return nil, "locked" end
+        return "Available"
+    end
     local missing = GetMissingPrerequisiteText(any, all)
     if missing then return missing, "locked" end
     return "Available"
@@ -1140,7 +1157,7 @@ function addon.GetQuestListState(id)
     return state
 end
 
-function addon.GetDungeonChainSteps(route)
+function addon.GetDungeonChainSteps(route, countsOnly)
     local steps, activeId, nextId, firstVisibleId = {}, nil, nil, nil
     local _, areas = addon.GetDungeonCatalogue()
     for _, id in ipairs(route) do
@@ -1151,7 +1168,7 @@ function addon.GetDungeonChainSteps(route)
             local races = questData.Quest(id, "requiredRaces")
             local classes = RequiredClasses(id)
             local any, all = ReadPrerequisites(id, route)
-            local status, state = GetQuestStatus(id, level, races, classes, any, all, override)
+            local status, state = GetQuestStatus(id, level, races, classes, any, all, override, countsOnly)
             if status ~= unavailableStatus then firstVisibleId = firstVisibleId or id end
             if state == "ready" or state == "active" then
                 activeId = activeId or id
@@ -1160,10 +1177,11 @@ function addon.GetDungeonChainSteps(route)
             end
             local objectiveArea = override and override.objectiveDungeon
             local objectiveDungeon = areas[objectiveArea]
-            local text, levelText = QuestTitle(id, name, route.grouped)
+            local text, levelText
+            if not countsOnly then text, levelText = QuestTitle(id, name, route.grouped) end
             steps[#steps + 1] = {
                 id = id, name = name, text = text, levelText = levelText, state = state,
-                requires = any or all, pickupDungeon = route.grouped and GetPickupDungeon(id),
+                requires = any or all, pickupDungeon = not countsOnly and route.grouped and GetPickupDungeon(id),
                 objectiveDungeon = objectiveDungeon and objectiveDungeon.name,
                 grouped = route.grouped, any = any, requiredClasses = classes,
                 repeatable = override and override.repeatable,
@@ -1171,8 +1189,18 @@ function addon.GetDungeonChainSteps(route)
             }
         end
     end
-    local grouped = route.grouped and GroupDungeonSteps(route, steps, areas[route.area])
+    local grouped = route.grouped and GroupDungeonSteps(route, steps, areas[route.area], countsOnly)
     return steps, activeId or nextId or firstVisibleId, grouped
+end
+
+-- Reuse the quest page's route and current-step rules without building row
+-- text, looking up item pickups or walking optional breadcrumbs for every row.
+function addon.GetDungeonQuestSummary(dungeon)
+    if not questData.IsReady() or not addon.IsDungeonCharacterReady() then return end
+    local route = addon.GetDungeonRoute(dungeon)
+    if not route.grouped then return end
+    local _, _, progress = addon.GetDungeonChainSteps(route, true)
+    return progress
 end
 
 function addon.GetDungeonQuestCount(dungeon)
@@ -1184,15 +1212,14 @@ function addon.GetDungeonQuestProgress(dungeon)
     if dungeon.id == "drowned" then
         local route = GetDrownedRoute()
         if not route then return end
-        local _, _, groups = addon.GetDungeonChainSteps(route)
+        local _, _, groups = addon.GetDungeonChainSteps(route, true)
         return groups.completed, groups.total, groups.inLog
     end
     local entries = GetCatalogueEntries(dungeon.id)
     if not entries then return end
     local completed, total = 0, 0
     for _, id in ipairs(entries) do
-        local override = questOverrides[id]
-        if not (override and override.repeatable) then
+        if IsRegularDungeonQuest(id) then
             total = total + 1
             if IsTurnedIn(id) then completed = completed + 1 end
         end

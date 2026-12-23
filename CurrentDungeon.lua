@@ -240,7 +240,7 @@ local function FindDungeonActivity(dungeon)
     local aliasMatch, mapMatch
     for _, id in ipairs(C_LFGList.GetAvailableActivities(dungeonCategoryID) or {}) do
         local info = C_LFGList.GetActivityInfoTable(id)
-        if info then
+        if info and info.categoryID == dungeonCategoryID then
             local full, short = NormalizeDungeonName(info.fullName), NormalizeDungeonName(info.shortName)
             if name and (full == name or short == name) then return id end
             if not aliasMatch and (aliases[full] or aliases[short]) then aliasMatch = id end
@@ -269,12 +269,18 @@ if addon.isForever then
                 return false, "Couldn't open the Group Browser."
             end
         end
-        if C_LFGList and C_LFGList.GetAvailableActivities and C_LFGList.GetActivityInfoTable and C_LFGList.Search then
+        local browser = LFGBrowseFrame
+        if browser.searching then
+            return true, "The Group Browser is already searching. Try again when it finishes."
+        end
+        if browser.CategoryDropdown and browser.ActivityDropdown and browser.SetSelectedSearchActivities
+            and C_LFGList and C_LFGList.GetAvailableActivities and C_LFGList.GetActivityInfoTable and C_LFGList.Search then
             local found, activity = pcall(FindDungeonActivity, dungeon)
             if found and activity then
-                -- Search on the user's press and let Blizzard display the results through its native event.
-                local ok, accepted = pcall(C_LFGList.Search, dungeonCategoryID, 0, 0, nil, false, nil, {activity})
-                if ok and accepted ~= false then return true, "Searching for groups for " .. dungeon.name .. "." end
+                -- Forever's selector sets both dropdowns and starts the search itself.
+                -- Refresh then uses the same activity, including the selected wing.
+                local ok = pcall(browser.SetSelectedSearchActivities, browser, {activity})
+                if ok and browser.searching then return true, "Searching for groups for " .. dungeon.name .. "." end
             elseif found then
                 return true, "The Group Browser has no matching activity for " .. dungeon.name .. "."
             end
