@@ -3163,8 +3163,8 @@ RegisterStateDriver(mapCursorBindings, "combat", "[combat] combat; nocombat")
 if not cursorAPI then
     if ConsolePort then return end
 
-    -- Keep SmartNavigation on the list. Only consume A or RB when our panel opens,
-    -- leaving the native click, mouse input and saved bindings untouched.
+    -- Keep Blizzard's focus on the list or canvas. Consume a button only
+    -- when our panel opens, without changing native clicks or bindings.
     local input = addon.CreateFrame("Frame", "MapQuestListInput", map)
     panInput.listInput = input
     input:Hide()
@@ -3172,14 +3172,24 @@ if not cursorAPI then
     input:EnableGamePadButton(true)
     input:SetPropagateKeyboardInput(true)
 
-    function input:HasListFocus()
-        return not InCombatLockdown() and panInput:UsesNativePad() and map:IsShown()
-            and map.isFocused ~= false and map.IsQuestFocused and map:IsQuestFocused()
-            and not panInput:IsShown() and not panQuestPanel and not cursorState.panel
-            and SmartNavigation and SmartNavigation.GetActiveFrame and SmartNavigation:GetActiveFrame() == map
-            and SmartNavigation.GetCurrentButton and not GetCurrentKeyBoardFocus() and not GetOpenMenu()
-            and not (GameMenuFrame and GameMenuFrame:IsShown()) and not HasFreeMapCursor()
-            and not (SpellIsTargeting and SpellIsTargeting())
+    function input:MapFocus()
+        if InCombatLockdown() or not panInput:UsesNativePad() or not map:IsShown() or map.isFocused == false
+            or panInput:IsShown() or panQuestPanel or cursorState.panel or GetCurrentKeyBoardFocus() or GetOpenMenu()
+            or (GameMenuFrame and GameMenuFrame:IsShown()) or HasFreeMapCursor()
+            or (SpellIsTargeting and SpellIsTargeting()) then return end
+        if not (map.IsQuestFocused and SmartNavigation and SmartNavigation.GetCurrentButton
+            and SmartNavigation.GetActiveFrame and SmartNavigation:GetActiveFrame() == map) then return end
+        if map:IsQuestFocused() then return "list" end
+        local log = GetQuestLog()
+        if map.GetHoveredPin and panInput:HasPadCanvasFocus() and (not SoftCursor or SoftCursor:IsShown())
+            and not (map.IsQuestDetailsFocused and map:IsQuestDetailsFocused())
+            and not (log and log.DetailsFrame and log.DetailsFrame:IsShown())
+            and not addon.GetOpenMapDisplay(OpenMapAPI) then
+            -- Match Blizzard's GamepadMapUp target exactly. X on other pins
+            -- or empty space keeps its waypoint and map navigation actions.
+            local pin = map:GetHoveredPin()
+            if pin and pin.pinTemplate == "QuestPinTemplate" then return "pin", pin end
+        end
     end
 
     function input:QuestRow(id)
@@ -3215,7 +3225,6 @@ if not cursorAPI then
     end
 
     function input:OpenPanel(journal)
-        if not self:HasListFocus() then return end
         local selected, title = self:SelectedRow()
         if not selected or (title and not journal) then return end
         local id = selected.questID
@@ -3225,7 +3234,7 @@ if not cursorAPI then
             if leavingForAction then return end
             -- The list can recycle buttons while a panel is open.
             C_Timer.After(0, function()
-                if not self:HasListFocus() then return end
+                if self:MapFocus() ~= "list" then return end
                 local row
                 if title then row = self:HeaderRow(title) else row = self:QuestRow(id) end
                 if row and row ~= SmartNavigation:GetCurrentButton() and SmartNavigation.SetTargetButtonForFrame then
@@ -3245,12 +3254,27 @@ if not cursorAPI then
         return true
     end
 
+    function input:OpenHoveredQuest(pin)
+        local id = GetPinQuest(pin)
+        if not id then return end
+        local function OnClose()
+            cursorState.panel = nil
+        end
+        -- Use logged-quest details so a stale pin cannot open an offer.
+        if not addon.OpenWorldMapQuestDetails(id, nil, OnClose, false) then return end
+        cursorState.panel = true
+        if GameTooltip and not GameTooltip:IsForbidden() and GameTooltip:IsOwned(pin) then
+            GameTooltip:Hide()
+        end
+        return true
+    end
+
     -- A separate visual legend follows Blizzard's footer without registering
     -- bindings or changing the buttons SmartNavigation visits.
-    function input:UpdateJournalPrompt()
+    function input:UpdateJournalPrompt(onList)
         local footer = map.questLogFooter and map.questLogFooter.inputLegend
         local legend = self.journalLegend
-        if not (footer and footer:IsVisible() and self:SelectedRow()) then
+        if not (onList and footer and footer:IsVisible() and self:SelectedRow()) then
             if legend and legend:IsShown() then legend:Hide() end
             return
         end
@@ -3281,17 +3305,23 @@ if not cursorAPI then
     input:SetScript("OnGamePadButtonDown", function(self, key)
         if InCombatLockdown() then return end
         self:SetPropagateKeyboardInput(true)
-        if key ~= questDetailsKey and key ~= questActionsKey then return end
+        if key ~= questDetailsKey and key ~= questActionsKey and key ~= questFocusKey then return end
         if IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown() then return end
-        if self:OpenPanel(key == questActionsKey) then self:SetPropagateKeyboardInput(false) end
+        local focus, pin = self:MapFocus()
+        if focus == "pin" and key == questFocusKey then
+            if self:OpenHoveredQuest(pin) then self:SetPropagateKeyboardInput(false) end
+        elseif focus == "list" and key ~= questFocusKey then
+            if self:OpenPanel(key == questActionsKey) then self:SetPropagateKeyboardInput(false) end
+        end
     end)
     function input:UpdateFocus()
-        if self:HasListFocus() then
+        local focus = self:MapFocus()
+        if focus then
             if not self:IsShown() then
                 self:SetPropagateKeyboardInput(true)
                 self:Show()
             end
-            self:UpdateJournalPrompt()
+            self:UpdateJournalPrompt(focus == "list")
         elseif self:IsShown() then
             self:Hide()
         end
