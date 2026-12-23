@@ -3163,7 +3163,7 @@ RegisterStateDriver(mapCursorBindings, "combat", "[combat] combat; nocombat")
 if not cursorAPI then
     if ConsolePort then return end
 
-    -- Keep SmartNavigation on the list. Only consume A when our panel opens,
+    -- Keep SmartNavigation on the list. Only consume A or RB when our panel opens,
     -- leaving the native click, mouse input and saved bindings untouched.
     local input = addon.CreateFrame("Frame", "MapQuestListInput", map)
     panInput.listInput = input
@@ -3188,45 +3188,95 @@ if not cursorAPI then
         if IsQuestRow(row, GetQuestList()) and row.questID == id then return row end
     end
 
-    function input:SelectedQuest()
-        if not self:HasListFocus() then return end
-        local row = SmartNavigation:GetCurrentButton()
-        if row and row == self:QuestRow(row.questID) and addon.IsQuestInLog(row.questID)
-            and (not SmartNavigation_IsCurrentButtonClickable or SmartNavigation_IsCurrentButtonClickable()) then
-            return row.questID
+    function input:HeaderTitle(row, list)
+        if row and row.buttonContext == "ButtonContext_QuestLogHeader" and row:IsVisible()
+            and list and IsWithin(row, list) then
+            local title = row:GetText()
+            if IsMapValue(title, "string") and title ~= "" then return title end
         end
     end
 
-    function input:OpenQuest(id)
+    function input:HeaderRow(title)
+        local list = GetQuestList()
+        local pool = list and list.headerFramePool
+        if not pool then return end
+        for row in pool:EnumerateActive() do
+            if self:HeaderTitle(row, list) == title then return row end
+        end
+    end
+
+    function input:SelectedRow()
+        if SmartNavigation_IsCurrentButtonClickable and not SmartNavigation_IsCurrentButtonClickable() then return end
+        local row = SmartNavigation:GetCurrentButton()
+        local list = GetQuestList()
+        if IsQuestRow(row, list) then return row end
+        local title = self:HeaderTitle(row, list)
+        if title then return row, title end
+    end
+
+    function input:OpenPanel(journal)
+        if not self:HasListFocus() then return end
+        local selected, title = self:SelectedRow()
+        if not selected or (title and not journal) then return end
+        local id = selected.questID
+        if not title and (selected ~= self:QuestRow(id) or not addon.IsQuestInLog(id)) then return end
         local function OnClose(leavingForAction)
             cursorState.panel = nil
             if leavingForAction then return end
-            -- Rows can be recycled while reading details. Only restore the
-            -- original ID if Blizzard still owns this window and list.
+            -- The list can recycle buttons while a panel is open.
             C_Timer.After(0, function()
                 if not self:HasListFocus() then return end
-                local row = self:QuestRow(id)
+                local row
+                if title then row = self:HeaderRow(title) else row = self:QuestRow(id) end
                 if row and row ~= SmartNavigation:GetCurrentButton() and SmartNavigation.SetTargetButtonForFrame then
                     SmartNavigation:SetTargetButtonForFrame(map, row)
                 end
             end)
         end
-        if addon.OpenWorldMapQuestDetails(id, nil, OnClose, false) then
-            cursorState.panel = true
-            local row = self:QuestRow(id)
-            if row and GameTooltip and not GameTooltip:IsForbidden() and GameTooltip:IsOwned(row) then
-                GameTooltip:Hide()
-            end
-            return true
+        if journal then
+            if not addon.OpenWorldMapJournal(OnClose) then return end
+        elseif not addon.OpenWorldMapQuestDetails(id, nil, OnClose, false) then
+            return
         end
+        cursorState.panel = true
+        if GameTooltip and not GameTooltip:IsForbidden() and GameTooltip:IsOwned(selected) then
+            GameTooltip:Hide()
+        end
+        return true
+    end
+
+    -- A separate visual legend follows Blizzard's footer without registering
+    -- bindings or changing the buttons SmartNavigation visits.
+    function input:UpdateJournalPrompt()
+        local footer = map.questLogFooter and map.questLogFooter.inputLegend
+        local legend = self.journalLegend
+        if not (footer and footer:IsVisible() and self:SelectedRow()) then
+            if legend and legend:IsShown() then legend:Hide() end
+            return
+        end
+        if not legend then
+            if not (InputPromptLegends and InputPromptLegends.CreateInputLegend) then return end
+            legend = InputPromptLegends.CreateInputLegend(self, "journalLegend", false)
+            local prompt = legend:GetOrCreatePromptFrameUsingTemplateAndInputs("StandardOneIcon", {questActionsKey})
+            prompt:SetPromptText("Field Journal")
+            prompt:EnablePrompt()
+            prompt:Show()
+            legend:InitializePrompts()
+        end
+        if self.journalAnchor ~= footer then
+            legend:ClearAllPoints()
+            legend:SetPoint("RIGHT", footer, "LEFT", -4, 0)
+            self.journalAnchor = footer
+        end
+        if not legend:IsShown() then legend:Show() end
     end
 
     input:SetScript("OnGamePadButtonDown", function(self, key)
         if InCombatLockdown() then return end
         self:SetPropagateKeyboardInput(true)
-        if key ~= questDetailsKey or IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown() then return end
-        local id = self:SelectedQuest()
-        if id and self:OpenQuest(id) then self:SetPropagateKeyboardInput(false) end
+        if key ~= questDetailsKey and key ~= questActionsKey then return end
+        if IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown() then return end
+        if self:OpenPanel(key == questActionsKey) then self:SetPropagateKeyboardInput(false) end
     end)
     function input:UpdateFocus()
         if self:HasListFocus() then
@@ -3234,6 +3284,7 @@ if not cursorAPI then
                 self:SetPropagateKeyboardInput(true)
                 self:Show()
             end
+            self:UpdateJournalPrompt()
         elseif self:IsShown() then
             self:Hide()
         end
