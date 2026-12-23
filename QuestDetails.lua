@@ -1819,6 +1819,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     local scale = row:GetEffectiveScale()
     rowOffset = SnapRowSize(rowOffset, scale)
     row.key, row.y, row.style, row.reward, row.quest = key, rowOffset, style, reward, quest
+    row.guideBottom = nil
     row.lootEntry = nil
     row:EnableMouse(reward ~= nil or quest ~= nil)
     row.text:Show()
@@ -1875,7 +1876,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
         addon.SetJournalIconTexture(row.icon, icon, quest and quest.id)
     end
     -- Detail prose spans the same edges as the header and cards. Tiles keep their internal padding.
-    local edgeInset = reading and not tile and 0 or 4
+    local edgeInset = (reading and not tile or style == "accessNote") and 0 or 4
     local inset = hasArtwork and dungeonThumbnailWidth + 17 or filterRow and 10 or tile and 35 or edgeInset
     inset = inset + LayoutStepColumns(row, stepColumns, quest)
     local grouped = quest and quest.grouped
@@ -1935,7 +1936,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     -- Reserve one line for the slot when known. Expanded items show the full name.
     row.text:SetMaxLines(boss and 1 or lootItem and (description and 1 or 2) or 0)
     row.text:SetFontObject(groupHeading and GameFontNormal or section and GameFontNormalLarge or GameFontHighlight)
-    row.text:SetSpacing(reading and 3 or 0)
+    row.text:SetSpacing((reading or style == "accessNote") and 3 or 0)
     local state
     if questRow then
         state = quest.state
@@ -3013,6 +3014,16 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             -- still show their length next to the final quest.
             if not entry or step.state == "completed" then chainProgress = AccessStepCount(step) end
             if entry and step.listState ~= "locked" then summary = nil end
+            -- The key and both quests can share a name (Seal of Ascension).
+            -- Keep the actual quests selectable and distinguish the final hand-in.
+            if entry and step.name == accessItem.name then
+                for _, required in ipairs(step.prerequisites) do
+                    if required.name == step.name then
+                        text = (step.levelText and step.levelText .. " " or "") .. "Final step"
+                        break
+                    end
+                end
+            end
         elseif self.dungeon and step.expandable and not step.optional then
             -- A turned-in chain no longer has a current step. Keep it
             -- identifiable without replacing the state or pickup icons.
@@ -3026,25 +3037,37 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         end
         local classSize = style == "prerequisite" and 16 or 18
         badges[#badges + 1] = addon.GetQuestClassRequirements(step.requiredClasses, false, nil, classSize)
-        if step.pickupDungeon or (style == "quest" and step.chainPickup) then
+        local accessParent = accessItem and style == "quest"
+        local namedPickup = accessItem and style == "prerequisite" and step.pickupDungeon and step.objectiveDungeon
+            and step.pickupDungeon.name == step.objectiveDungeon and entry.pickupDungeon == step.pickupDungeon
+        if not namedPickup and (step.pickupDungeon or (style == "quest" and step.chainPickup)) then
             badges[#badges + 1] = style == "prerequisite" and dungeonStepIcon or dungeonPickupIcon
         end
-        local accessParent = accessItem and style == "quest"
-        if step.objectiveDungeon and (not self.dungeon or step.objectiveDungeon ~= self.dungeon.name)
+        local guide = accessParent and not entry
+        local notes = guide and {}
+        if guide then summary = DungeonQuestHint(summary) end
+        if namedPickup then
+            text = text .. colorCodes.muted .. "  ·  " .. step.objectiveDungeon .. "|r"
+        elseif step.objectiveDungeon and (not self.dungeon or step.objectiveDungeon ~= self.dungeon.name)
             and not (accessParent and entry) then
             local requirement = "Requires " .. step.objectiveDungeon
             if accessItem then requirement = colorCodes.questTitle .. requirement .. "|r" end
-            summary = summary and (summary .. "\n" .. requirement) or requirement
-        end
-        if accessParent and not entry and not accessItem.raid then
-            summary = summary .. "\n" .. colorCodes.questTitle .. accessItem.source .. "|r"
+            if guide then
+                notes[#notes + 1] = requirement
+            else
+                summary = summary and (summary .. "\n" .. requirement) or requirement
+            end
         end
         local current = accessItem and (entry or step).currentStepId
         if current and (not entry or step.id == current) then
             local field = (accessParent and step.listState or step.state) == "ready" and "finishedBy" or "startedBy"
             local location = addon.GetQuestLocation(current, field)
             if location and accessParent then location = colorCodes.secondary .. location .. "|r" end
-            if location then summary = summary and (summary .. "\n" .. location) or location end
+            if location and guide then
+                notes[#notes + 1] = location
+            elseif location then
+                summary = summary and (summary .. "\n" .. location) or location
+            end
         end
         if self.dungeon then summary = DungeonQuestHint(summary) end
         if step.optional then
@@ -3068,7 +3091,17 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             icon = self.dungeon and symbols.breadcrumb or symbols.note
         end
         local badgeText = #badges > 0 and table.concat(badges, "  ") or nil
-        Add(text, style, icon, key, nil, rowQuest, summary, badgeText, style == "prerequisite" and stepColumns or nil, chainProgress)
+        local row = Add(text, style, icon, key, nil, rowQuest, summary, badgeText,
+            style == "prerequisite" and stepColumns or nil, chainProgress)
+        if guide then
+            -- Keep prose outside the clickable card. Scroll both as one reading area.
+            if not accessItem.raid then notes[#notes + 1] = colorCodes.questTitle .. accessItem.source .. "|r" end
+            for _, note in ipairs(notes) do
+                rowOffset = rowOffset + 5
+                Add(note, "accessNote")
+                row.guideBottom = lastBottom
+            end
+        end
     end
     if self.allLoot then
         zone:SetText(self.lootDungeon.name)
@@ -3272,7 +3305,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         rows[i]:Hide()
     end
     -- Keep the final gap when sizing the panel, but stop scrolling at the last quest row.
-    local contentHeight = (reading or summaryDungeon) and lastBottom or rowOffset
+    local contentHeight = (reading or summaryDungeon or self.accessTop) and lastBottom or rowOffset
     self.bottomPadding = rowOffset - contentHeight
     if not summaryDungeon and self.dungeonRowCount then addon.SetDungeonArtwork(dungeonBanner, nil) end
     self.dungeonRowCount, self.dungeonRowInset = summaryDungeon and index or nil, 0
@@ -3382,7 +3415,8 @@ function card:UpdateKeyHint()
         -- A single row can still be activated, but once focused it has no neighbour.
         local canSelect = #focusRows > 1 or (#focusRows == 1 and not row)
         local guide = self.accessTop and #focusRows == 1 and row
-        if guide then canSelect = guide:GetHeight() > scroll:GetHeight() end
+        local guideHeight = guide and (guide.guideBottom and guide.guideBottom - guide.y or guide:GetHeight())
+        if guide then canSelect = guideHeight > scroll:GetHeight() end
         if self.expandedLootKey then canSelect = self.itemCount > 1 end
         local bottom = detailFooter:SetPrompts(self.hint(action, destination, canScroll, canSelect)) + 10
         if bottom ~= detailBottom then
@@ -3395,7 +3429,7 @@ function card:UpdateKeyHint()
             if scrollBar then scrollBar:SetShown(nowScrollable) end
             if nowScrollable ~= canScroll or guide then
                 -- Entering from a shorter footer can make the first page scrollable.
-                if guide then canSelect = guide:GetHeight() > scroll:GetHeight() end
+                if guide then canSelect = guideHeight > scroll:GetHeight() end
                 detailFooter:SetPrompts(self.hint(action, destination, nowScrollable, canSelect))
             end
             self.refreshing = refreshing
@@ -3477,7 +3511,7 @@ function card:ClearFocusOutsideView(top)
     local function Visible(tile)
         local y = tile == self.chainHeader and self.chainTop or tile.y
         if self.chainHeader and tile.style == "prerequisite" and not tile:IsShown() then return false end
-        return y < bottom and y + tile:GetHeight() > top
+        return y < bottom and (tile.guideBottom or y + tile:GetHeight()) > top
     end
     if row and Visible(row) then return end
     if self.dungeons or self.dungeon or self.lootDungeon or self.trackShelf or self.questList or self.dungeonFilterMenu
@@ -3517,7 +3551,7 @@ function card:ScrollToRow(row, lastRow, smooth)
         lastRow, row = row, row.quest.zoneHeading
     end
     local bottomRow = lastRow or row
-    local bottom = bottomRow.y + bottomRow:GetHeight()
+    local bottom = bottomRow.guideBottom or bottomRow.y + bottomRow:GetHeight()
     if lastRow then
         -- Reveal both rows, keeping the heading visible if the span exceeds the viewport.
         self:SetScroll(math.min(row.y, math.max(top, bottom - height)))
@@ -3527,7 +3561,7 @@ function card:ScrollToRow(row, lastRow, smooth)
     elseif self.accessTop and row.y <= top and bottom >= top + height then
         -- Back already restored the reading position inside this guide.
         return
-    elseif row:GetHeight() > height or row.y < top then
+    elseif bottom - row.y > height or row.y < top then
         self:SetScroll(row.y, smooth)
     elseif bottom > top + height then
         self:SetScroll(bottom - height, smooth)
@@ -3559,9 +3593,10 @@ end
 function card:MoveSelection(step)
     -- Read the remainder of an oversized key guide before leaving its row.
     local row = self.accessTop and self.focused
-    if row and row:GetHeight() > scroll:GetHeight() then
+    local bottom = row and (row.guideBottom or row.y + row:GetHeight())
+    if row and bottom - row.y > scroll:GetHeight() then
         local top = scroll:GetVerticalScroll()
-        local last = row.y + row:GetHeight() - scroll:GetHeight()
+        local last = bottom - scroll:GetHeight()
         local distance = math.min(42, scroll:GetHeight() * 0.75)
         if step > 0 and top < last - 0.5 then
             self:SetScroll(math.min(last, top + distance))
