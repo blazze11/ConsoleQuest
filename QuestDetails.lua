@@ -1883,7 +1883,7 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     local width = detailContentWidth - inset - edgeInset
     local reserve = dungeon and (hasArtwork and 62 or 90) or levelRange and 62 or boss and 68 or filterRow and 45 or 0
     if row.badges then row.badges:Hide() end
-    local compactQuest = card.dungeon and style == "quest" and questRow and not description
+    local compactQuest = (card.dungeon or card.accessTop) and style == "quest" and questRow and not description
     -- Reserve the top right for progress. Extra icons can share a short
     -- title, otherwise they flow with the hint below the full quest name.
     if chainProgress then
@@ -2831,6 +2831,7 @@ function card:UpdateChainViews()
         .. (current and colorCodes.muted or colorCodes.heading) .. "Tracked|r")
 end
 
+do -- Keep the row and header helpers local to Refresh.
 -- The marker already conveys the state. Preserve any repeat or pickup hint
 -- that follows it, and leave the full status available to other views.
 local function DungeonQuestHint(summary)
@@ -2842,6 +2843,61 @@ local function DungeonQuestHint(summary)
         return hint
     end
     return summary
+end
+
+local function AccessStepCount(quest)
+    if not quest.expandable then return end
+    local position = quest.state == "completed" and quest.stepCount or quest.stepNumbers[quest.currentStepId]
+    if position then return ("%d / %d"):format(position, quest.stepCount) end
+end
+
+local function LayoutAccessHeader(self, item, quest)
+    local header = self.accessHeader
+    if not header then
+        header = addon.CreateFrame("Frame", "QuestAccessHeader", self)
+        self.accessHeader = header
+        header:SetPoint("TOPLEFT", 20, -16)
+        header:SetWidth(detailContentWidth)
+        header.range = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        header.progress = header:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        header.place = header:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        header.place:SetJustifyH("LEFT")
+        header.place:SetTextColor(unpack(colors.secondary))
+        header.rule = addon.CreateQuestSectionDivider(header, detailContentWidth)
+        header.usage = header:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        header.usage:SetPoint("TOPLEFT", header.rule, "BOTTOMLEFT", 0, -7)
+        header.usage:SetWidth(detailContentWidth)
+        header.usage:SetJustifyH("LEFT")
+        header.usage:SetTextColor(unpack(colors.questTitle))
+    end
+    header:Show()
+    local _, areas = addon.GetDungeonCatalogue()
+    local range = item.raid or areas[item.areas[1]]
+    header.range:SetText(range and range.levels or "")
+    if range then header.range:SetTextColor(DungeonLevelColor(range)) end
+    nameText:SetPoint("TOPRIGHT", -34 - math.ceil(header.range:GetUnboundedStringWidth()) - 8, -16)
+    local titleHeight = math.ceil(nameText:GetStringHeight())
+    header.range:SetPoint("RIGHT", header, "TOPRIGHT", 0, -titleHeight / 2)
+
+    local expanded = quest and quest.expandable and self.expandedQuest == quest.id
+    local count = expanded and AccessStepCount(quest)
+    local progress = expanded and (quest.state == "completed" and "Turned in" or count and "Step " .. count)
+    header.progress:SetText(progress or "")
+    header.progress:SetShown(not not progress)
+    if progress then header.progress:SetTextColor(unpack(colors[quest.listState] or colors.secondary)) end
+    local place = item.place
+    if item.raid then place = ("%s  ·  %s  ·  Level %d+"):format(place, self.chain.faction, self.chain.minimum) end
+    header.place:SetText(place)
+    local reserve = progress and math.ceil(header.progress:GetUnboundedStringWidth()) + 8 or 0
+    header.place:SetWidth(detailContentWidth - reserve)
+    header.place:SetPoint("TOPLEFT", 0, -titleHeight - 7)
+    header.progress:SetPoint("TOPRIGHT", 0, -titleHeight - 7)
+    local ruleTop = titleHeight + 14 + math.ceil(header.place:GetStringHeight())
+    header.rule:SetPoint("TOPLEFT", 0, -ruleTop)
+    header.usage:SetText(self.chain.access or item.use)
+    local height = ruleTop + 8 + math.ceil(header.usage:GetStringHeight())
+    header:SetHeight(height)
+    self.accessTop = 16 + height + 8
 end
 
 -- Only move the button's anchor. Its original y remains the address for
@@ -2879,8 +2935,15 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
     if self.trackShelf then self:UpdateChainViews() end
     local accessIndex = self.chain and self.chain.accessIndex
     local accessItem = self.chain and self.chain.accessItem
+    if self.chain and self.chain.area == "onyxia" then
+        for _, item in ipairs(addon.dungeonAccessItems) do
+            if item.raid then accessItem = item break end
+        end
+    end
+    self.accessTop = nil
+    if self.accessHeader then self.accessHeader:Hide() end
     questLogStrip:SetShown(self.questList == true)
-    questLogSummary:SetShown(self.questList == true or self.trackShelf ~= nil or accessIndex ~= nil or accessItem ~= nil)
+    questLogSummary:SetShown(self.questList == true or self.trackShelf ~= nil or accessIndex ~= nil)
     questLogSummary:SetTextColor(unpack(colors.secondary))
     local rowPool = self.trackShelf == "tracked" and trackedChainRows or defaultRows
     if rows ~= rowPool then
@@ -2945,6 +3008,11 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
             end
             text = step.name
             summary = nil
+        elseif accessItem then
+            -- The expanded heading carries the current position. Finished chains
+            -- still show their length next to the final quest.
+            if not entry or step.state == "completed" then chainProgress = AccessStepCount(step) end
+            if entry and step.listState ~= "locked" then summary = nil end
         elseif self.dungeon and step.expandable and not step.optional then
             -- A turned-in chain no longer has a current step. Keep it
             -- identifiable without replacing the state or pickup icons.
@@ -2961,18 +3029,21 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         if step.pickupDungeon or (style == "quest" and step.chainPickup) then
             badges[#badges + 1] = style == "prerequisite" and dungeonStepIcon or dungeonPickupIcon
         end
-        if step.objectiveDungeon and (not self.dungeon or step.objectiveDungeon ~= self.dungeon.name) then
+        local accessParent = accessItem and style == "quest"
+        if step.objectiveDungeon and (not self.dungeon or step.objectiveDungeon ~= self.dungeon.name)
+            and not (accessParent and entry) then
             local requirement = "Requires " .. step.objectiveDungeon
+            if accessItem then requirement = colorCodes.questTitle .. requirement .. "|r" end
             summary = summary and (summary .. "\n" .. requirement) or requirement
         end
-        if style == "quest" and accessItem then
-            summary = summary .. "\n" .. accessItem.source
-        elseif style == "quest" and self.chain and self.chain.access then
-            summary = summary .. "\n" .. self.chain.access
+        if accessParent and not entry and not accessItem.raid then
+            summary = summary .. "\n" .. colorCodes.questTitle .. accessItem.source .. "|r"
         end
-        if accessItem and step.id == (entry or step).currentStepId then
-            local field = step.state == "ready" and "finishedBy" or "startedBy"
-            local location = addon.GetQuestLocation(step.id, field)
+        local current = accessItem and (entry or step).currentStepId
+        if current and (not entry or step.id == current) then
+            local field = (accessParent and step.listState or step.state) == "ready" and "finishedBy" or "startedBy"
+            local location = addon.GetQuestLocation(current, field)
+            if location and accessParent then location = colorCodes.secondary .. location .. "|r" end
             if location then summary = summary and (summary .. "\n" .. location) or location end
         end
         if self.dungeon then summary = DungeonQuestHint(summary) end
@@ -3119,11 +3190,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         local steps, _, groups = addon.GetDungeonChainSteps(self.chain)
         self.dungeonProgress = groups
         if accessItem then
-            local _, areas = addon.GetDungeonCatalogue()
-            local range = accessItem.raid or areas[accessItem.areas[1]]
-            questLogSummary:SetText(range and range.levels or "")
-            if range then questLogSummary:SetTextColor(DungeonLevelColor(range)) end
-            zone:SetText(accessItem.place)
+            LayoutAccessHeader(self, accessItem, groups and groups.quests[1])
         elseif self.chain.faction then
             zone:SetText(("%s  ·  Starts at level %d"):format(self.chain.faction, self.chain.minimum))
         elseif self.chain.area ~= "quest" then
@@ -3281,6 +3348,8 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
     self:UpdateVisibleArtwork()
 end
 
+end
+
 function card:UsesCompactHeader()
     return self.trackShelf or self.questList or self.dungeonFilterMenu
         or self.chain and self.chain.area == "quest" and not self.chain.accessItem
@@ -3289,8 +3358,8 @@ end
 function card:UpdateKeyHint()
     local dungeon = self:GetSummaryDungeon()
     local reading = self:IsQuestPage()
-    zone:SetShown(not (self.dungeons or dungeon or self:UsesCompactHeader()))
-    if reading or self.chain and self.chain.accessItem then
+    zone:SetShown(not (self.dungeons or dungeon or self.accessTop or self:UsesCompactHeader()))
+    if reading then
         zone:SetPoint("TOPLEFT", nameText, "BOTTOMLEFT", 0, -9)
     else
         zone:SetPoint("TOPLEFT", 20, self.lootDungeon and -49 or -58)
@@ -3312,6 +3381,8 @@ function card:UpdateKeyHint()
             or row.quest and (row.quest.boss and "Loot" or row.quest.followUps and "Open" or "Details"))
         -- A single row can still be activated, but once focused it has no neighbour.
         local canSelect = #focusRows > 1 or (#focusRows == 1 and not row)
+        local guide = self.accessTop and #focusRows == 1 and row
+        if guide then canSelect = guide:GetHeight() > scroll:GetHeight() end
         if self.expandedLootKey then canSelect = self.itemCount > 1 end
         local bottom = detailFooter:SetPrompts(self.hint(action, destination, canScroll, canSelect)) + 10
         if bottom ~= detailBottom then
@@ -3322,8 +3393,9 @@ function card:UpdateKeyHint()
             scroll:UpdateScrollChildRect()
             local nowScrollable = scroll:GetVerticalScrollRange() > 0
             if scrollBar then scrollBar:SetShown(nowScrollable) end
-            if nowScrollable ~= canScroll then
+            if nowScrollable ~= canScroll or guide then
                 -- Entering from a shorter footer can make the first page scrollable.
+                if guide then canSelect = guide:GetHeight() > scroll:GetHeight() end
                 detailFooter:SetPrompts(self.hint(action, destination, nowScrollable, canSelect))
             end
             self.refreshing = refreshing
@@ -3452,6 +3524,9 @@ function card:ScrollToRow(row, lastRow, smooth)
     elseif self.chainHeader and row.style == "prerequisite" and self.chainHeader:GetHeight() + self.tallestStep <= height
         and row.y < top + self.chainHeader:GetHeight() then
         self:SetScroll(row.y - self.chainHeader:GetHeight())
+    elseif self.accessTop and row.y <= top and bottom >= top + height then
+        -- Back already restored the reading position inside this guide.
+        return
     elseif row:GetHeight() > height or row.y < top then
         self:SetScroll(row.y, smooth)
     elseif bottom > top + height then
@@ -3482,6 +3557,20 @@ local function SelectionTarget(current, step)
 end
 
 function card:MoveSelection(step)
+    -- Read the remainder of an oversized key guide before leaving its row.
+    local row = self.accessTop and self.focused
+    if row and row:GetHeight() > scroll:GetHeight() then
+        local top = scroll:GetVerticalScroll()
+        local last = row.y + row:GetHeight() - scroll:GetHeight()
+        local distance = math.min(42, scroll:GetHeight() * 0.75)
+        if step > 0 and top < last - 0.5 then
+            self:SetScroll(math.min(last, top + distance))
+            return
+        elseif step < 0 and top > row.y + 0.5 then
+            self:SetScroll(math.max(row.y, top - distance))
+            return
+        end
+    end
     local target = SelectionTarget(self.focused, step)
     -- Up can reveal the banner even after a wheel scroll within the first
     -- row. Refreshes and Back should keep the saved scroll position.
@@ -3709,7 +3798,9 @@ function card:FitToContent()
         top = ruleTop + 10
     elseif self.questList == true then
         top = 84
-    elseif self:IsQuestPage() or self.chain and self.chain.accessItem then
+    elseif self.accessTop then
+        top = self.accessTop
+    elseif self:IsQuestPage() then
         top = 36 + math.ceil(nameText:GetStringHeight()) + math.ceil(zone:GetStringHeight())
     end
     self.contentTop = top
