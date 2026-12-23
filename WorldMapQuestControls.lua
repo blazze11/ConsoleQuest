@@ -1861,6 +1861,19 @@ function QuestieIcons.PrepareMapHover(node, mode, cursor, previous)
     return hover
 end
 
+-- OpenMap's controller view uses the stitched pin buttons for its own hover.
+-- Limit LT to those buttons. Quest pins have a separate renderer above.
+local function GetPadPinEnter(node)
+    if not (node and node.look and IsMapValue(node.u, "number") and IsMapValue(node.v, "number")
+        and not node:IsForbidden() and node:IsVisible() and node:IsMouseEnabled() and IsWithin(node, map)
+        and GameTooltip and not GameTooltip:IsForbidden()) then return end
+    return node:GetScript("OnEnter")
+end
+
+local function OwnsPadTooltip(node)
+    return GameTooltip and not GameTooltip:IsForbidden() and GameTooltip:IsShown() and GameTooltip:IsOwned(node)
+end
+
 local function SetPanHover(node, mode)
     local cursor = ConsolePortCursor
     local old = panHover
@@ -1868,6 +1881,10 @@ local function SetPanHover(node, mode)
     if old then
         if old.tooltip then
             if old.node ~= node or InCombatLockdown() then old.tooltip:Hide() end
+        elseif old.padEnter then
+            -- OpenMap's non-quest leave handlers hide the shared tooltip.
+            -- Never dismiss one that has since moved to another owner.
+            if OwnsPadTooltip(old.node) then GameTooltip:Hide() end
         elseif InCombatLockdown() then
             -- Do not run a map provider's hover scripts in combat.
             local tooltip = GameTooltip
@@ -1885,6 +1902,15 @@ local function SetPanHover(node, mode)
         hover.tooltip = hover.questie and panQuestieTooltip or panLogTooltip
         hover.anchor = panCrosshair
         addon.ShowPanQuestTooltip(hover)
+    elseif padPan and padPan.native then
+        local enter = GetPadPinEnter(node)
+        if not enter or not panInput:HasNativeMapFocus() then return end
+        -- Mark this as explicit before OnEnter calls GameTooltip:Show().
+        hover = {node = node, mode = mode, padEnter = enter, anchor = node.anchor}
+        panHover = hover
+        if not pcall(enter, node, false) or not OwnsPadTooltip(node) then
+            return SetPanHover(nil)
+        end
     elseif cursor and cursor.OnEnterNode then
         hover = {node = node, mode = mode}
         panHover = hover
@@ -1899,7 +1925,11 @@ end
 local function RefreshPanHover(now)
     local hover = panHover
     if not hover then return end
-    if not hover.tooltip then
+    if hover.padEnter then
+        -- A pooled OpenMap button can be reused even when both pins lack data.
+        if not OwnsPadTooltip(hover.node) or hover.node.anchor ~= hover.anchor
+            or GetPadPinEnter(hover.node) ~= hover.padEnter then SetPanHover(nil) end
+    elseif not hover.tooltip then
         AnchorPanTooltip(hover.node)
     elseif GetPinQuest(hover.node) ~= hover.id then
         -- A pooled button can be reassigned without replacing its data table.
@@ -2335,6 +2365,7 @@ local function UpdatePanHints(view, freshZone)
     local focused = GetQuestFocusState(id)
     local dungeon = not id and addon.IsQuestieReady() and GetPinDungeons(panTargetNode)
     local hasTarget = panTargetNode ~= nil
+    local canTooltip = hasTarget and (id or not (padPan and padPan.native) or GetPadPinEnter(panTargetNode))
     local prompts = {
         {"PADLSTICKAXIS", "LS", "Pan"},
         {"PADRSTICKAXIS", "RS", "Zoom"},
@@ -2345,7 +2376,7 @@ local function UpdatePanHints(view, freshZone)
         padPan and padPan.native and {questActionsKey, "RB", "Field Journal"}
             or {questActionsKey, "RB", "Actions", disabled = not CanOpenPinQuestPanel(id)},
         {panTooltipKey, "LT", panHover and panHover.mode == "normal" and "Hide tooltip" or "Tooltip",
-            reserve = "Hide tooltip", disabled = not hasTarget},
+            reserve = "Hide tooltip", disabled = not canTooltip},
         {panExpandedTooltipKey, "RT", panHover and panHover.mode == "expanded" and "Hide expanded" or "Expanded tooltip",
             reserve = "Expanded tooltip", disabled = not id},
         {questDetailsKey, "A", dungeon and journalTitles.dungeons or "Details",
