@@ -60,6 +60,24 @@ function readouts.SuppressOpenMap(enable)
     muteCoords(bar and bar:IsShown() and bar or nil)
 end
 
+-- OpenMap draws a copy of the native cursor above its controller canvas.
+-- Match only that overlay. SoftCursor itself still belongs to Blizzard.
+local mutePointer = AlphaOverride()
+function readouts.SuppressPadPointer(map, enabled)
+    local canvas = enabled and OpenMapAPI and OpenMapAPI.GetPadMap and OpenMapAPI.GetPadMap()
+    local view = canvas and canvas:GetParent()
+    if view and view:GetParent() == map then
+        for _, frame in ipairs({map:GetChildren()}) do
+            if not frame:IsForbidden() and frame:GetNumRegions() == 6 and select(2, frame:GetPoint(1)) == view
+                and type(frame.lines) == "table" and #frame.lines == 4
+                and type(frame.diamond) == "table" and frame.diamond.GetParent and frame.diamond:GetParent() == frame then
+                return mutePointer(frame)
+            end
+        end
+    end
+    mutePointer(nil)
+end
+
 -- OpenMap uses the map's area-label provider in its mouse view. Its separate
 -- pad view has an unnamed frame with two font strings for the place and fishing.
 local muteArea, mutePad = AlphaOverride(), AlphaOverride()

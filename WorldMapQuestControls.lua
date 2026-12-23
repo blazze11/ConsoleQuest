@@ -116,6 +116,13 @@ local function AddMapMenuCancel(description, restoreCursor)
 end
 
 local padPan
+local padQuest = {}
+
+function padQuest:Clear()
+    self.id, self.point, self.offer = nil, nil, nil
+    if self.marker then self.marker:Hide() end
+end
+
 function QuestieIcons.LiveIndex()
     local read, icons = QuestieIcons.placed
     if padPan then read, icons = QuestieIcons.registered, QuestieIcons.legacy end
@@ -187,6 +194,9 @@ end
 
 local function GetPinQuest(node)
     if not node or not node:IsVisible() then return end
+    if node == padQuest.marker and padQuest.id then
+        return padQuest.id, nil, nil, node, nil, padQuest.offer
+    end
     local pin = node
     while pin and pin ~= map do
         local id, name, questiePin, openMapKind, nativeOffer
@@ -476,13 +486,44 @@ local function CanOpenPanSettings()
         and CreateAnchor and MenuResponse
 end
 
+function panInput:UsesNativePad()
+    return not ConsolePort and not cursorAPI and map.IsCanvasGamepadFocus
+        and InputUtil and InputUtil.IsGamepadUIEnabled and InputUtil.IsGamepadUIEnabled()
+end
+
+function panInput:HasPadCanvasFocus()
+    -- Select leaves Blizzard's currentFocus on MAP_FOCUS for the next visit.
+    -- EndFocus and ClearBindings release the window and canvas independently.
+    return map:IsCanvasGamepadFocus() and map.isFocused ~= false
+        and not (map.ScrollContainer and map.ScrollContainer.gamepadCursorLinesActive == false)
+end
+
+function panInput:HasPadFilter()
+    local filter = map.WorldMapTrackingOptionsButton
+    return self:UsesNativePad() and filter and filter.IsMenuOpen and filter:IsMenuOpen()
+        and addon.GetOpenMapDisplay(OpenMapAPI) == "pad"
+end
+
+-- OpenMap keeps drawing its copy of SoftCursor while menus own focus.
+-- Follow the lifetime of the controller canvas, independent of pan input.
+function panInput:UpdatePadPointer(reset)
+    local canvas = not reset and self:UsesNativePad() and OpenMapAPI and OpenMapAPI.GetPadMap
+        and addon.GetOpenMapDisplay(OpenMapAPI) == "pad" and OpenMapAPI.GetPadMap() or nil
+    if canvas ~= self.padPointerCanvas then
+        self.padPointerCanvas = canvas
+        readouts.SuppressPadPointer(map, canvas ~= nil)
+    end
+end
+
 local function ShowPanButtonTooltip(self)
     if InCombatLockdown() or not GameTooltip or GameTooltip:IsForbidden() then return end
     local active = panInput:IsShown()
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:ClearLines()
     GameTooltip:AddLine("Map panning")
-    GameTooltip:AddLine(addon.ControlPrompt(panKey, "R3", active and "Exit pan" or "Pan mode"), 1, 1, 1)
+    if not (panInput:UsesNativePad() and addon.GetOpenMapDisplay(OpenMapAPI) == "pad") then
+        GameTooltip:AddLine(addon.ControlPrompt(panKey, "R3", active and "Exit pan" or "Pan mode"), 1, 1, 1)
+    end
     if CanOpenPanSettings() then GameTooltip:AddLine("Right-click for " .. journalTitles.settings, 1, 1, 1) end
     GameTooltip:Show()
 end
@@ -533,6 +574,7 @@ local function GetOpenMapPinWaypoint(pin)
 end
 
 local function GetPinWaypoint(node)
+    if node and node == padQuest.marker then return padQuest.point end
     local _, _, questiePin, pin, openMapKind = GetPinQuest(node)
     if not pin then return end
     local mapID, mapX, mapY
@@ -768,6 +810,13 @@ local function StopMapPan(restoreCursor)
         and panTargetNode
     if panDestinationQuest then addon.CancelCenteredQuestPin() end
     panDestinationQuest = nil
+    local native = padPan and padPan.native
+    if native then
+        padQuest:Clear()
+        -- Either update script can see the dropdown first. Save the last
+        -- pan position before releasing the buttons and both sticks.
+        if panInput:HasPadFilter() then panInput.filterView = padPan end
+    end
     padPan = nil
     panZoneInfo = nil
     diamondCoordinates:Hide()
@@ -872,16 +921,18 @@ local function GetSelectedMapPin(view, display)
 end
 
 local SetMapCursorBindings
-local function StartMapPan(useStartMode)
+local function StartMapPan(useStartMode, held)
     local view, display = GetPanView()
     if not view or GetOpenMenu() or GetCurrentKeyBoardFocus() then return end
     if panInput:IsShown() then return true end
-    local mode = useStartMode and not addon.IsQuestMapCenterPending() and addon.GetPanStartMode()
+    local mode = useStartMode and not padQuest.id and not addon.IsQuestMapCenterPending() and addon.GetPanStartMode()
     local selectedPin = mode == "pin" and GetSelectedMapPin(view, display)
     if display == "pad" then
+        if held then panInput:ApplyPadView(view, held.x, held.y, held.zoom) end
         local x, y, zoom = view.ViewNow()
         if not (x and y and zoom) then return end
-        padPan = {x = x, y = y, zoom = zoom}
+        padPan = {x = x, y = y, zoom = zoom, native = panInput:UsesNativePad()}
+        if held then padPan.waitForNeutral = true end
     elseif view.db and view.db.autoSwitch == true then
         -- Keep the host map and quest list stable until panning stops.
         panSettings = view.db
@@ -919,6 +970,7 @@ end
 
 local function ToggleMapPan()
     if InCombatLockdown() or panQuestPanel then return end
+    if padPan and padPan.native then return end
     if panInput:IsShown() then return StopMapPan(true) end
     StartMapPan(true)
 end
@@ -950,6 +1002,7 @@ end)
 local function CanUsePanShortcut()
     local view, display = GetPanView()
     if panInput:IsShown() or not view or GetOpenMenu() or GetCurrentKeyBoardFocus() then return end
+    if display == "pad" and panInput:UsesNativePad() then return end
     if not cursorAPI then
         return display ~= "pad" or not map.IsCanvasGamepadFocus or map:IsCanvasGamepadFocus()
             or (HasFreeMapCursor() and map.ScrollContainer and map.ScrollContainer:IsMouseOver())
@@ -990,7 +1043,7 @@ local function UpdatePanButtonState(down, fromEvent)
 end
 
 local function PollPanButton()
-    if panQuestPanel or GetOpenMenu() or GetCurrentKeyBoardFocus()
+    if (padPan and padPan.native) or panQuestPanel or GetOpenMenu() or GetCurrentKeyBoardFocus()
         or not (panInput:IsShown() or CanUsePanShortcut()) then
         panButtonDown, panEnteredOnPress = nil, nil
         return
@@ -1069,10 +1122,27 @@ local function ZoomPanView(view, worldX, worldY, zoom, elapsed)
     return newWorldX, newWorldY, newZoom
 end
 
-panInput:SetScript("OnUpdate", function(_, elapsed)
-    if panQuestPanel then return end
+-- OpenMap polls the physical sticks independently of our input frame. Keep
+-- the same center and zoom while a panel owns the controls, even on Back.
+function panInput:ApplyPadView(view, x, y, zoom)
+    local currentX, currentY, currentZoom = view.ViewNow()
+    if x ~= currentX or y ~= currentY or zoom ~= currentZoom then
+        view.ShowNow(x, y, zoom)
+        if padPan then padPan.x, padPan.y, padPan.zoom = view.ViewNow() end
+    end
+end
+
+panInput:SetScript("OnUpdate", function(self, elapsed)
+    if panQuestPanel then
+        if padPan and padPan.native and self:UsesNativePad() then
+            local view, display = GetPanView()
+            if display == "pad" then self:ApplyPadView(view, padPan.x, padPan.y, padPan.zoom) end
+        end
+        return
+    end
     local view, display = GetPanView()
-    if not view or (display == "pad") ~= (padPan ~= nil) or GetOpenMenu() or GetCurrentKeyBoardFocus() then
+    if not view or (display == "pad") ~= (padPan ~= nil) or GetOpenMenu() or GetCurrentKeyBoardFocus()
+        or (padPan and padPan.native and (not self:UsesNativePad() or not self:HasPadCanvasFocus())) then
         return StopMapPan(false)
     end
     if clearHold.readyAt and not clearHold.complete then clearHold:Update(GetTime()) end
@@ -1083,6 +1153,14 @@ panInput:SetScript("OnUpdate", function(_, elapsed)
         -- OpenMap also polls the native sticks. Keep the reticle's center and zoom
         -- between frames so native edge scrolling and zoom are not applied twice.
         local x, y, zoom = padPan.x, padPan.y, padPan.zoom
+        if padPan.waitForNeutral then
+            if not moving and zoomTilt == 0 then padPan.waitForNeutral = nil end
+            return self:ApplyPadView(view, x, y, zoom)
+        end
+        if padQuest.id and moving then
+            padQuest:Clear()
+            UpdatePanPreview(true)
+        end
         local dt = math.min(elapsed, 0.05)
         if moving then
             local halfWidth, halfHeight = view.ViewHalfExtents(zoom)
@@ -1090,12 +1168,7 @@ panInput:SetScript("OnUpdate", function(_, elapsed)
             y = math.max(0, math.min(1, y - panStickY * halfHeight * dt))
         end
         zoom = zoom * math.exp(zoomTilt * zoomRate * dt)
-        local currentX, currentY, currentZoom = view.ViewNow()
-        if x ~= currentX or y ~= currentY or zoom ~= currentZoom then
-            view.ShowNow(x, y, zoom)
-            padPan.x, padPan.y, padPan.zoom = view.ViewNow()
-        end
-        return
+        return self:ApplyPadView(view, x, y, zoom)
     end
     if not moving and zoomTilt == 0 then return end
     if panDestinationQuest then
@@ -1159,6 +1232,9 @@ end
 
 panInput:SetScript("OnGamePadButtonDown", function(self, key)
     if InCombatLockdown() or panQuestPanel then return end
+    if padPan and padPan.native and (key == mapBackKey or key == panKey or key == panCenterKey) then
+        return self:SetPropagateKeyboardInput(true)
+    end
     if key == panClearKey then
         self:SetPropagateKeyboardInput(false)
         if not GetOpenMenu() and not GetCurrentKeyBoardFocus() then
@@ -1169,6 +1245,10 @@ panInput:SetScript("OnGamePadButtonDown", function(self, key)
         UpdatePanButtonState(true, true)
     end
     if panQuestKeys[key] then
+        if key == questActionsKey and padPan and padPan.native then
+            panQuestPresses[key] = self:HasNativeMapFocus() and {journal = true} or nil
+            return PanCancelDown(self, true)
+        end
         UpdatePanPreview(true)
         -- A progress update can change Focus to Unfocus or switch the
         -- provider while X is held, even when the pin itself stays put.
@@ -1181,6 +1261,9 @@ panInput:SetScript("OnGamePadButtonDown", function(self, key)
 end)
 panInput:SetScript("OnGamePadButtonUp", function(self, key)
     if InCombatLockdown() or panQuestPanel then return end
+    if padPan and padPan.native and (key == mapBackKey or key == panKey or key == panCenterKey) then
+        return self:SetPropagateKeyboardInput(true)
+    end
     if key == panClearKey then
         self:SetPropagateKeyboardInput(false)
         local readyAt = clearHold.readyAt
@@ -1204,6 +1287,12 @@ panInput:SetScript("OnGamePadButtonUp", function(self, key)
         panQuestPresses[key] = nil
         self:SetPropagateKeyboardInput(false)
         if not pressed then return end
+        if pressed.journal then
+            if not self:HasNativeMapFocus() then return end
+            return OpenPanPanel(function(onClose)
+                if self:HasNativeMapFocus() then return addon.OpenWorldMapJournal(onClose) end
+            end)
+        end
         local id, name, focused, useQuestie = GetPanQuestTarget(key)
         if id ~= pressed.id or focused ~= pressed.focused or useQuestie ~= pressed.useQuestie then return end
         if key == questFocusKey then
@@ -1232,8 +1321,12 @@ panInput:SetScript("OnGamePadButtonUp", function(self, key)
         PanCancelUp(self, key == mapBackKey)
     end
 end)
-panInput:SetScript("OnKeyDown", function(self, key) PanCancelDown(self, key == "ESCAPE") end)
-panInput:SetScript("OnKeyUp", function(self, key) PanCancelUp(self, key == "ESCAPE") end)
+panInput:SetScript("OnKeyDown", function(self, key)
+    PanCancelDown(self, key == "ESCAPE" and not (padPan and padPan.native))
+end)
+panInput:SetScript("OnKeyUp", function(self, key)
+    PanCancelUp(self, key == "ESCAPE" and not (padPan and padPan.native))
+end)
 
 local function IsQuestRow(row, list)
     if not (row and list and row:IsVisible() and IsWithin(row, list)) then return false end
@@ -1828,6 +1921,19 @@ function QuestieIcons.PrepareMapHover(node, mode, cursor, previous)
     return hover
 end
 
+-- OpenMap's controller view uses the stitched pin buttons for its own hover.
+-- Limit LT to those buttons. Quest pins have a separate renderer above.
+local function GetPadPinEnter(node)
+    if not (node and node.look and IsMapValue(node.u, "number") and IsMapValue(node.v, "number")
+        and not node:IsForbidden() and node:IsVisible() and node:IsMouseEnabled() and IsWithin(node, map)
+        and GameTooltip and not GameTooltip:IsForbidden()) then return end
+    return node:GetScript("OnEnter")
+end
+
+local function OwnsPadTooltip(node)
+    return GameTooltip and not GameTooltip:IsForbidden() and GameTooltip:IsShown() and GameTooltip:IsOwned(node)
+end
+
 local function SetPanHover(node, mode)
     local cursor = ConsolePortCursor
     local old = panHover
@@ -1835,6 +1941,10 @@ local function SetPanHover(node, mode)
     if old then
         if old.tooltip then
             if old.node ~= node or InCombatLockdown() then old.tooltip:Hide() end
+        elseif old.padEnter then
+            -- OpenMap's non-quest leave handlers hide the shared tooltip.
+            -- Never dismiss one that has since moved to another owner.
+            if OwnsPadTooltip(old.node) then GameTooltip:Hide() end
         elseif InCombatLockdown() then
             -- Do not run a map provider's hover scripts in combat.
             local tooltip = GameTooltip
@@ -1852,6 +1962,15 @@ local function SetPanHover(node, mode)
         hover.tooltip = hover.questie and panQuestieTooltip or panLogTooltip
         hover.anchor = panCrosshair
         addon.ShowPanQuestTooltip(hover)
+    elseif padPan and padPan.native then
+        local enter = GetPadPinEnter(node)
+        if not enter or not panInput:HasNativeMapFocus() then return end
+        -- Mark this as explicit before OnEnter calls GameTooltip:Show().
+        hover = {node = node, mode = mode, padEnter = enter, anchor = node.anchor}
+        panHover = hover
+        if not pcall(enter, node, false) or not OwnsPadTooltip(node) then
+            return SetPanHover(nil)
+        end
     elseif cursor and cursor.OnEnterNode then
         hover = {node = node, mode = mode}
         panHover = hover
@@ -1866,7 +1985,11 @@ end
 local function RefreshPanHover(now)
     local hover = panHover
     if not hover then return end
-    if not hover.tooltip then
+    if hover.padEnter then
+        -- A pooled OpenMap button can be reused even when both pins lack data.
+        if not OwnsPadTooltip(hover.node) or hover.node.anchor ~= hover.anchor
+            or GetPadPinEnter(hover.node) ~= hover.padEnter then SetPanHover(nil) end
+    elseif not hover.tooltip then
         AnchorPanTooltip(hover.node)
     elseif GetPinQuest(hover.node) ~= hover.id then
         -- A pooled button can be reassigned without replacing its data table.
@@ -1985,6 +2108,13 @@ UpdatePanPreview = function(force)
     local candidates = scroll and GetMapCandidates(scroll, nil, nil, nil, panDestinationQuest, true)
     local candidate = candidates and candidates[1]
     local node = candidate and candidate.node
+    if padQuest.point and padPan and padPan.native then
+        -- OpenMap draws badges asynchronously. Prefer the selected quest's
+        -- real pin when it arrives, never a different quest next to it.
+        local matched = GetPinQuest(node) == padQuest.id and not panCrosshair:OutsideTooltipRange(node)
+        padQuest.marker:SetShown(not matched)
+        if not matched then node = padQuest.marker end
+    end
     -- Multiple redraws can replace the same quest even after the next idle scan.
     -- Only a missing badge has a deadline. Rescans never extend it.
     if heldQuest and GetPinQuest(node) ~= heldQuest then
@@ -2035,10 +2165,12 @@ OpenPanPanel = function(open)
         -- The quest panel releases its own controls as it closes.
         C_Timer.After(0, function()
             if panQuestPanel ~= request then return end
-            if leavingForAction or not GetPanView() or GetOpenMenu() or GetCurrentKeyBoardFocus() then
+            if leavingForAction or not GetPanView() or GetOpenMenu() or GetCurrentKeyBoardFocus()
+                or (padPan and padPan.native and (not panInput:UsesNativePad() or not panInput:HasPadCanvasFocus())) then
                 return StopMapPan(false)
             end
             panQuestPanel = nil
+            if padPan and padPan.native then padPan.waitForNeutral = true end
             SetPanButtonsEnabled(true)
             UpdatePanPreview(true)
         end)
@@ -2151,12 +2283,127 @@ function addon.ShowQuestInMapPan(id, api, worldX, worldY)
     return true
 end
 
+-- Show on map in OpenMap's controller view. Blizzard's map and its quest
+-- detail bindings stay under Blizzard's control. No user waypoint is set.
+do
+    local function WorldPoint(api, mapID, x, y)
+        if not IsWaypointPoint(mapID, x, y) then return end
+        local u, v = api.WorldFromMap(mapID, x, y)
+        if IsNormalizedMapPoint(u, v) then return {mapID = mapID, x = x, y = y, u = u, v = v} end
+    end
+
+    local function Objective(api, id, mapID)
+        if not (mapID and C_QuestLog and C_QuestLog.GetQuestsOnMap) then return end
+        local pins = C_QuestLog.GetQuestsOnMap(mapID)
+        if not IsMapValue(pins, "table") or (issecrettable and issecrettable(pins)) then return end
+        for _, pin in ipairs(pins) do
+            if IsMapValue(pin, "table") and IsMapValue(pin.questID, "number") and pin.questID == id
+                and not (issecretvalue and issecretvalue(pin.isMapIndicatorQuest)) and not pin.isMapIndicatorQuest then
+                local point = WorldPoint(api, mapID, pin.x, pin.y)
+                if point then return point end
+            end
+        end
+    end
+
+    local function Destination(request, active, ready)
+        local api, id, mapID, spawn = request.api, request.id, request.mapId, request.spawn
+        local known
+        if spawn and IsMapValue(spawn[1], "number") and IsMapValue(spawn[2], "number") then
+            known = WorldPoint(api, mapID, spawn[1] / 100, spawn[2] / 100)
+        end
+        -- Keep a known turn-in or starter distinct from the last objective.
+        if not active or (ready and known) then return known end
+        local function Find(mapID)
+            local ok, point = pcall(Objective, api, id, mapID)
+            if ok and point then return point end
+        end
+        local point = Find(mapID)
+        if point then return point end
+        local zone = addon.QuestData.GetQuestUiMapID(id)
+        if zone and zone ~= mapID then point = Find(zone) end
+        if point or known then return point or known end
+        if C_QuestLog and C_QuestLog.GetNextWaypointForMap then
+            local ok, x, y = pcall(C_QuestLog.GetNextWaypointForMap, id, mapID)
+            if ok then point = WorldPoint(api, mapID, x, y) end
+            if point then return point end
+        end
+        if C_QuestLog and C_QuestLog.GetNextWaypoint then
+            local ok, route, x, y = pcall(C_QuestLog.GetNextWaypoint, id)
+            if ok then return WorldPoint(api, route, x, y) end
+        end
+    end
+
+    function addon.ShowPadQuestOnMap(request)
+        if not panInput:UsesNativePad() or request.api ~= OpenMapAPI then return end
+        local view, display = GetPanView()
+        if display ~= "pad" or GetOpenMenu() or GetCurrentKeyBoardFocus() or map.isFocused == false then return end
+        padQuest:Clear()
+        local active = addon.IsQuestInLog(request.id)
+        local ready = active and addon.IsQuestReadyForTurnIn(request.id)
+        local point = Destination(request, active, ready)
+        local target = point or WorldPoint(request.api, request.mapId, .5, .5)
+        if not target then return end
+        local _, _, zoom = view.ViewNow()
+        local fit = view.FitZoom and view.FitZoom(target.mapID)
+        if IsMapValue(fit, "number") and fit > 0 then zoom = fit end
+        if not IsMapValue(zoom, "number") then return end
+
+        view.ShowNow(target.u, target.v, zoom)
+        padQuest.id, padQuest.offer = request.id, not active
+        if padPan and padPan.native then
+            padPan.x, padPan.y, padPan.zoom = view.ViewNow()
+            ClearPanPreview()
+        end
+        -- A zone center is useful for framing, never an objective marker.
+        local canvas = point and request.api.GetPadMap and request.api.GetPadMap()
+        if canvas then
+            if not padQuest.marker then
+                local marker = addon.CreateFrame("Frame", "MapQuestDestination", canvas)
+                marker:EnableMouse(false)
+                marker.icon = marker:CreateTexture(nil, "ARTWORK")
+                marker.icon:SetAllPoints()
+                padQuest.marker = marker
+            end
+            local marker = padQuest.marker
+            marker:SetParent(canvas)
+            marker:SetFrameLevel(canvas:GetFrameLevel() + 100)
+            marker:ClearAllPoints()
+            marker:SetPoint("CENTER", canvas, "TOPLEFT", point.u * canvas:GetWidth(), -point.v * canvas:GetHeight())
+            local symbol = ready and "ready" or active and "active" or "available"
+            addon.SetJournalIconTexture(marker.icon, addon.GetJournalIcon(symbol), request.id)
+            padQuest.point = point
+            marker:Show()
+        end
+        if padPan and not panQuestPanel then UpdatePanPreview(true) end
+    end
+end
+
 local hint = addon.CreateFrame("Frame", "MapCommandBanner", map, "BackdropTemplate")
 hint:EnableMouse(false)
 hint:SetHeight(32)
 hint.panel = addon.CreateFrame("Frame", "MapLegendBackdrop", hint, "BackdropTemplate")
 hint.panel:SetAllPoints(hint)
 addon.StyleQuestPanel(hint.panel, 28)
+function hint:SetPadStyle(enabled)
+    if enabled and not self.padBase then
+        -- Keep the translucent slot artwork readable over the map.
+        self.padBase = self:CreateTexture(nil, "BACKGROUND")
+        self.padBase:SetAllPoints()
+        self.padBase:SetColorTexture(0.09, 0.075, 0.065, 1)
+        self.padSlot = self:CreateTexture(nil, "BORDER")
+        self.padSlot:SetAllPoints()
+        self.padSlot:SetAtlas("gamepad-footer-slot-bg")
+        self.padBorder = self:CreateTexture(nil, "ARTWORK")
+        self.padBorder:SetAllPoints()
+        self.padBorder:SetAtlas("gamepad-footer-slot-frameneutral")
+    end
+    if self.padBase then
+        self.padBase:SetShown(enabled)
+        self.padSlot:SetShown(enabled)
+        self.padBorder:SetShown(enabled)
+        self.panel:SetShown(not enabled)
+    end
+end
 local mapFooter = addon.CreateMapFooter(hint)
 mapFooter:SetFrameLevel(hint.panel:GetFrameLevel() + 1)
 
@@ -2265,19 +2512,54 @@ local function SetMapPrompts(prompts, layout)
     local canvasHeight = coordinateCanvas:GetHeight() * coordinateCanvas:GetEffectiveScale() / scale
     local availableHeight = math.max(1, canvasHeight - (panZoneLabel.headerDepth or 0) - 6)
     local fields = {width, edge, availableHeight, room or "unknown", layout}
+    local pad = layout == "padPan"
+    local fullscreen, legend, legendWidth, legendHeight
+    if pad then
+        fullscreen = map.IsMaximized and map:IsMaximized()
+        legend = map.worldMapFooter and map.worldMapFooter.inputLegend
+        local legendScale = legend and legend:GetEffectiveScale() / scale or 1
+        legendWidth = legend and legend:GetWidth() * legendScale or 0
+        -- Reserve a standard 24-unit icon plus padding while Blizzard builds its legend.
+        legendHeight = math.max(44, legend and legend:GetHeight() or 0) * legendScale
+        fields[#fields + 1] = fullscreen and "full" or "window"
+        fields[#fields + 1] = legendWidth
+        fields[#fields + 1] = legendHeight
+    end
     for _, prompt in ipairs(prompts) do
         fields[#fields + 1] = table.concat({prompt[1], prompt[2], prompt[3], prompt.slot or "",
             prompt.disabled and "1" or "0", prompt.reserve or ""}, "\031")
     end
     local signature = table.concat(fields, "\030")
-    if signature == mapPromptSignature then return end
+    if signature == mapPromptSignature and hint.padLegend == legend then return end
     mapPromptSignature = signature
+    hint.padLegend = legend
+    hint:SetPadStyle(pad)
+    if pad then
+        -- Stack our frame outside Blizzard's legend, which can move when clamped
+        -- to the screen. Only change CQ anchors, never the active input legend.
+        local rowsHeight, naturalWidth = mapFooter:SetPrompts(prompts, legendWidth, layout)
+        local fit = math.min(1, math.max(1, width) / naturalWidth)
+        local height = (rowsHeight + 7) * fit
+        mapFooter:SetScale(fit)
+        hint:SetSize(naturalWidth * fit, height)
+        local gap = 6
+        if not fullscreen and room and room >= legendHeight + gap + height then
+            AnchorMapFrame(hint, "TOPLEFT", legend or map, "BOTTOMLEFT", 0, legend and -gap or -legendHeight - gap)
+        elseif legend then
+            AnchorMapFrame(hint, "BOTTOM", legend, "TOP", 0, gap)
+        else
+            local offset = fullscreen and 20 + legendHeight or math.max(0, legendHeight - (room or 0))
+            AnchorMapFrame(hint, "BOTTOM", map, "BOTTOM", 0, offset + gap)
+        end
+        return
+    end
     local height = mapFooter:SetPrompts(prompts, width, layout) + 7
     if not room or room >= height + 6 then
         mapFooter:SetScale(1)
         hint:SetHeight(height)
         -- Let the frame anchors track both map edges during the sidebar animation.
-        if hint:GetPoint(1) ~= "TOPLEFT" then
+        local anchor, relative, _, _, offsetY = hint:GetPoint(1)
+        if anchor ~= "TOPLEFT" or relative ~= map or offsetY ~= -6 then
             hint:ClearAllPoints()
             hint:SetPoint("TOPLEFT", map, "BOTTOMLEFT", 0, -6)
             hint:SetPoint("TOPRIGHT", map, "BOTTOMRIGHT", 0, -6)
@@ -2302,24 +2584,31 @@ local function UpdatePanHints(view, freshZone)
     local focused = GetQuestFocusState(id)
     local dungeon = not id and addon.IsQuestieReady() and GetPinDungeons(panTargetNode)
     local hasTarget = panTargetNode ~= nil
-    SetMapPrompts({
+    local canTooltip = hasTarget and (id or not (padPan and padPan.native) or GetPadPinEnter(panTargetNode))
+    local prompts = {
         {"PADLSTICKAXIS", "LS", "Pan"},
         {"PADRSTICKAXIS", "RS", "Zoom"},
         {panMarkerKey, "L3", markerLabel, reserve = "Remove marker", disabled = not point},
         {panKey, "R3", "Exit pan"},
         {panClearKey, "LB", clearReady and "Release to clear" or "Hold: clear all pins",
             indicator = clearHold, reserve = clearReady and "Hold: clear all pins" or "Release to clear"},
-        {questActionsKey, "RB", "Actions", disabled = not CanOpenPinQuestPanel(id)},
+        padPan and padPan.native and {questActionsKey, "RB", "Console Quest"}
+            or {questActionsKey, "RB", "Actions", disabled = not CanOpenPinQuestPanel(id)},
         {panTooltipKey, "LT", panHover and panHover.mode == "normal" and "Hide tooltip" or "Tooltip",
-            reserve = "Hide tooltip", disabled = not hasTarget},
+            reserve = "Hide tooltip", disabled = not canTooltip},
         {panExpandedTooltipKey, "RT", panHover and panHover.mode == "expanded" and "Hide expanded" or "Expanded tooltip",
             reserve = "Expanded tooltip", disabled = not id},
         {questDetailsKey, "A", dungeon and journalTitles.dungeons or "Details",
             reserve = journalTitles.dungeons, disabled = not (dungeon or CanOpenPinQuestPanel(id))},
         {questFocusKey, "X", QuestFocusLabel(focused), reserve = "Unfocus", disabled = focused == nil},
-        {panCenterKey, "Y", "Center pin", disabled = not hasTarget},
-        {mapBackKey, "B", "Back"},
-    }, "pan")
+    }
+    if padPan and padPan.native then
+        table.remove(prompts, 4)
+    else
+        prompts[#prompts + 1] = {panCenterKey, "Y", "Center pin", disabled = not hasTarget}
+    end
+    prompts[#prompts + 1] = {mapBackKey, "B", "Back"}
+    SetMapPrompts(prompts, padPan and padPan.native and "padPan" or "pan")
 end
 
 local function AddCursorPrompt(prompts, setting, defaultKey, fallback, label)
@@ -2425,6 +2714,7 @@ local function GetMapPointerMode()
         -- Forever leaves the soft cursor visible while focus is on the quest list.
         if SoftCursor and SoftCursor:IsShown() and InputUtil and InputUtil.IsGamepadUIEnabled
             and InputUtil.IsGamepadUIEnabled() and map.IsCanvasGamepadFocus and map:IsCanvasGamepadFocus() then
+            if panInput:UsesNativePad() and not panInput:HasPadCanvasFocus() then return end
             return "soft"
         end
         return
@@ -2538,6 +2828,7 @@ local function LayoutIslandNotice()
     local room = math.max(1, edge - 2 * coordinateInset)
     local width = math.max(1, math.min(natural, room - 28))
     if not islandNotice:IsShown() or islandNotice:GetWidth() ~= width then
+        hint:SetPadStyle(false)
         hint.panel:Show()
         mapFooter:Hide()
         islandNotice:SetWidth(width)
@@ -2580,7 +2871,7 @@ local function UpdateHint()
     if mapDragging then return end
     readouts.SuppressOpenMap(readouts.Enabled("mapZoneBanner"))
     if InCombatLockdown() then return UpdateMapReadouts(nil) end
-    local view = GetPanView()
+    local view, display = GetPanView()
     if view then AnchorPanButton() end
     panButton:SetShown(view ~= nil and not panQuestPanel)
     local panAvailable = not not CanUsePanShortcut()
@@ -2639,7 +2930,7 @@ local function UpdateHint()
             AddCursorPrompt(prompts, "UICursorSpecial", "PAD4", "Y", journalTitles.dungeons)
         end
     end
-    if panAvailable or (view and #prompts == 0) then
+    if panAvailable or (view and #prompts == 0 and not (display == "pad" and panInput:UsesNativePad())) then
         prompts[#prompts + 1] = {panKey, "R3", "Pan mode", disabled = not panAvailable}
     end
     local show = #prompts > 0
@@ -2656,11 +2947,13 @@ local function QueueMapLayout()
 end
 map:HookScript("OnSizeChanged", QueueMapLayout)
 if coordinateCanvas ~= map then coordinateCanvas:HookScript("OnSizeChanged", QueueMapLayout) end
-local log = GetQuestLog()
-if log then
-    log:HookScript("OnShow", QueueMapLayout)
-    log:HookScript("OnHide", QueueMapLayout)
-    log:HookScript("OnSizeChanged", QueueMapLayout)
+do
+    local log = GetQuestLog()
+    if log then
+        log:HookScript("OnShow", QueueMapLayout)
+        log:HookScript("OnHide", QueueMapLayout)
+        log:HookScript("OnSizeChanged", QueueMapLayout)
+    end
 end
 
 -- OpenMap glides to its entrance pin. On the plain Blizzard map, mark the
@@ -2717,7 +3010,63 @@ do
 end
 
 local hintElapsed = 0
+-- Match the lifetime of the controller cursor. Blizzard handles Back and
+-- focus changes. A journal opened from a pin keeps its own Back action.
+function panInput:HasNativeMapFocus()
+    return self:UsesNativePad() and self:HasPadCanvasFocus()
+        and (not SoftCursor or SoftCursor:IsShown()) and not HasFreeMapCursor()
+        and not (map.IsQuestFocused and map:IsQuestFocused()) and not (map.IsQuestDetailsFocused and map:IsQuestDetailsFocused())
+        and not (SpellIsTargeting and SpellIsTargeting()) and not GetCurrentKeyBoardFocus() and not GetOpenMenu()
+        and not cursorState.panel and select(2, GetPanView()) == "pad"
+end
+
+function panInput:UpdatePadFocus()
+    if padQuest.id then
+        if not self:UsesNativePad() or map.isFocused == false or addon.GetOpenMapDisplay(OpenMapAPI) ~= "pad" then
+            padQuest:Clear()
+        elseif padQuest.point then
+            local marker = padQuest.marker
+            -- Blizzard's quest list can move the view to another quest before
+            -- D-pad Left. Never select a marker left behind off the reticle.
+            local _, _, x, y = OpenMapAPI.GetPadMap()
+            if not padPan and IsNormalizedMapPoint(x, y)
+                and not SameQuestLocation(x, y, padQuest.point.u, padQuest.point.v) then
+                padQuest:Clear()
+            elseif marker:IsShown() then
+                local size = 24 * map:GetEffectiveScale() / marker:GetEffectiveScale()
+                if math.abs(marker:GetWidth() - size) > 0.1 then marker:SetSize(size, size) end
+            end
+        end
+    end
+    if panQuestPanel then return end
+    -- OpenMap polls the right stick even with pan off. Hold the view from
+    -- the map's update script so Blizzard keeps exclusive menu navigation.
+    if self:HasPadFilter() then
+        if padPan and padPan.native then StopMapPan(false) end
+        local view, display = GetPanView()
+        if display ~= "pad" then
+            self.filterView = nil
+            return
+        end
+        if not self.filterView then
+            local x, y, zoom = view.ViewNow()
+            if not (x and y and zoom) then return end
+            self.filterView = {x = x, y = y, zoom = zoom}
+        end
+        local held = self.filterView
+        return self:ApplyPadView(view, held.x, held.y, held.zoom)
+    end
+    local held = self.filterView
+    self.filterView = nil
+    if not self:HasNativeMapFocus() then
+        if padPan and padPan.native then StopMapPan(false) end
+        return
+    end
+    if not self:IsShown() and StartMapPan(not held, held) then UpdateHint() end
+end
+
 map:HookScript("OnUpdate", function(_, elapsed)
+    panInput:UpdatePadPointer()
     -- Native hover can start with the journal or menu covering the map.
     if QuestieGamepadMapTooltip ~= QuestieIcons.padTooltip
         and (panInput:IsShown() or (GameMenuFrame and GameMenuFrame:IsShown())) then
@@ -2738,7 +3087,11 @@ map:HookScript("OnUpdate", function(_, elapsed)
         end
     end
     if mapDragging then return end
-    if not combat then PollPanButton() end
+    if not combat then
+        panInput:UpdatePadFocus()
+        if panInput.listInput then panInput.listInput:UpdateFocus() end
+        PollPanButton()
+    end
     hintElapsed = hintElapsed + elapsed
     if hintElapsed < 0.1 then return end
     hintElapsed = 0
@@ -2746,7 +3099,10 @@ map:HookScript("OnUpdate", function(_, elapsed)
     if not combat then RefreshPanExitNode() end
     UpdateHint()
 end)
-map:HookScript("OnShow", UpdateHint)
+map:HookScript("OnShow", function()
+    panInput:UpdatePadPointer()
+    UpdateHint()
+end)
 local function CloseMapTooltip()
     QuestieIcons.HidePadTooltip()
     if not addon.HideMapTooltip then return end
@@ -2775,6 +3131,8 @@ if InputDeviceIconSetManager and InputDeviceIconSetManager.RegisterActiveInputDe
     end)
 end
 map:HookScript("OnHide", function()
+    if panInput.listInput then panInput.listInput:Hide() end
+    padQuest:Clear()
     addon.MarkDungeonEntrance(nil)
     panButtonPeers.count = nil
     readouts.SuppressOpenMap(false)
@@ -2784,6 +3142,8 @@ map:HookScript("OnHide", function()
     panButtonDown, panEnteredOnPress = nil, nil
     SetMapCursorBindings(nil)
     StopMapPan(false)
+    panInput.filterView = nil
+    panInput:UpdatePadPointer(true)
     panButton:Hide()
     panShortcut:Hide()
     hint:Hide()
@@ -2810,8 +3170,12 @@ panInput:SetScript("OnEvent", function(_, event)
         end
         return
     end
+    if panInput.listInput then panInput.listInput:Hide() end
+    padQuest:Clear()
     panButtonDown, panEnteredOnPress = nil, nil
     StopMapPan(false)
+    panInput.filterView = nil
+    if event == "PLAYER_LOGOUT" then panInput:UpdatePadPointer(true) end
     panShortcut:Hide()
     panButton:Hide()
     hint:Hide()
@@ -2848,7 +3212,174 @@ mapCursorBindings:SetAttribute("_onstate-combat", [[
 ]])
 RegisterStateDriver(mapCursorBindings, "combat", "[combat] combat; nocombat")
 
-if not cursorAPI then return end
+if not cursorAPI then
+    if ConsolePort then return end
+
+    -- Keep Blizzard's focus on the list or canvas. Consume a button only
+    -- when our panel opens, without changing native clicks or bindings.
+    local input = addon.CreateFrame("Frame", "MapQuestListInput", map)
+    panInput.listInput = input
+    input:Hide()
+    input:SetFrameStrata("HIGH")
+    input:EnableGamePadButton(true)
+    input:SetPropagateKeyboardInput(true)
+
+    function input:MapFocus()
+        if InCombatLockdown() or not panInput:UsesNativePad() or not map:IsShown() or map.isFocused == false
+            or panInput:IsShown() or panQuestPanel or cursorState.panel or GetCurrentKeyBoardFocus() or GetOpenMenu()
+            or (GameMenuFrame and GameMenuFrame:IsShown()) or HasFreeMapCursor()
+            or (SpellIsTargeting and SpellIsTargeting()) then return end
+        if not (map.IsQuestFocused and SmartNavigation and SmartNavigation.GetCurrentButton
+            and SmartNavigation.GetActiveFrame and SmartNavigation:GetActiveFrame() == map) then return end
+        if map:IsQuestFocused() then return "list" end
+        local log = GetQuestLog()
+        if map.GetHoveredPin and panInput:HasPadCanvasFocus() and (not SoftCursor or SoftCursor:IsShown())
+            and not (map.IsQuestDetailsFocused and map:IsQuestDetailsFocused())
+            and not (log and log.DetailsFrame and log.DetailsFrame:IsShown())
+            and not addon.GetOpenMapDisplay(OpenMapAPI) then
+            -- Match Blizzard's GamepadMapUp target exactly. X on other pins
+            -- or empty space keeps its waypoint and map navigation actions.
+            local pin = map:GetHoveredPin()
+            if pin and pin.pinTemplate == "QuestPinTemplate" then return "pin", pin end
+        end
+    end
+
+    function input:QuestRow(id)
+        if not (IsMapValue(id, "number") and id > 0 and QuestLogQuests_GetQuestButton) then return end
+        local row = QuestLogQuests_GetQuestButton(id)
+        if IsQuestRow(row, GetQuestList()) and row.questID == id then return row end
+    end
+
+    function input:HeaderTitle(row, list)
+        if row and row.buttonContext == "ButtonContext_QuestLogHeader" and row:IsVisible()
+            and list and IsWithin(row, list) then
+            local title = row:GetText()
+            if IsMapValue(title, "string") and title ~= "" then return title end
+        end
+    end
+
+    function input:HeaderRow(title)
+        local list = GetQuestList()
+        local pool = list and list.headerFramePool
+        if not pool then return end
+        for row in pool:EnumerateActive() do
+            if self:HeaderTitle(row, list) == title then return row end
+        end
+    end
+
+    function input:SelectedRow()
+        if SmartNavigation_IsCurrentButtonClickable and not SmartNavigation_IsCurrentButtonClickable() then return end
+        local row = SmartNavigation:GetCurrentButton()
+        local list = GetQuestList()
+        if IsQuestRow(row, list) then return row end
+        local title = self:HeaderTitle(row, list)
+        if title then return row, title end
+    end
+
+    function input:OpenPanel(journal)
+        local selected, title = self:SelectedRow()
+        if not selected or (title and not journal) then return end
+        local id = selected.questID
+        if not title and (selected ~= self:QuestRow(id) or not addon.IsQuestInLog(id)) then return end
+        local function OnClose(leavingForAction)
+            cursorState.panel = nil
+            if leavingForAction then return end
+            -- The list can recycle buttons while a panel is open.
+            C_Timer.After(0, function()
+                if self:MapFocus() ~= "list" then return end
+                local row
+                if title then row = self:HeaderRow(title) else row = self:QuestRow(id) end
+                if row and row ~= SmartNavigation:GetCurrentButton() and SmartNavigation.SetTargetButtonForFrame then
+                    SmartNavigation:SetTargetButtonForFrame(map, row)
+                end
+            end)
+        end
+        if journal then
+            if not addon.OpenWorldMapJournal(OnClose) then return end
+        elseif not addon.OpenWorldMapQuestDetails(id, nil, OnClose, false) then
+            return
+        end
+        cursorState.panel = true
+        if GameTooltip and not GameTooltip:IsForbidden() and GameTooltip:IsOwned(selected) then
+            GameTooltip:Hide()
+        end
+        return true
+    end
+
+    function input:OpenHoveredQuest(pin)
+        local id = GetPinQuest(pin)
+        if not id then return end
+        local function OnClose()
+            cursorState.panel = nil
+        end
+        -- Use logged-quest details so a stale pin cannot open an offer.
+        if not addon.OpenWorldMapQuestDetails(id, nil, OnClose, false) then return end
+        cursorState.panel = true
+        if GameTooltip and not GameTooltip:IsForbidden() and GameTooltip:IsOwned(pin) then
+            GameTooltip:Hide()
+        end
+        return true
+    end
+
+    -- A separate visual legend follows Blizzard's footer without registering
+    -- bindings or changing the buttons SmartNavigation visits.
+    function input:UpdateJournalPrompt(onList)
+        local footer = map.questLogFooter and map.questLogFooter.inputLegend
+        local legend = self.journalLegend
+        if not (onList and footer and footer:IsVisible() and self:SelectedRow()) then
+            if legend and legend:IsShown() then legend:Hide() end
+            return
+        end
+        if not legend then
+            if not (InputPromptLegends and InputPromptLegends.CreateInputLegend) then return end
+            legend = InputPromptLegends.CreateInputLegend(self, "journalLegend", false)
+            local prompt = legend:GetOrCreatePromptFrameUsingTemplateAndInputs("StandardOneIcon", {questActionsKey})
+            prompt:SetPromptText("Console Quest")
+            prompt:EnablePrompt()
+            prompt:Show()
+            legend:InitializePrompts()
+        end
+        if self.journalAnchor ~= footer then
+            legend:ClearAllPoints()
+            legend:SetPoint("RIGHT", footer, "LEFT", -4, 0)
+            -- The default legend level puts its top edge behind the map border.
+            -- Match the visible slots, which Blizzard layers above the focus glow.
+            local slot, native = legend.promptContainerFrame, footer.promptContainerFrame
+            if slot and native then
+                slot:SetFrameStrata(native:GetFrameStrata())
+                slot:SetFrameLevel(native:GetFrameLevel())
+            end
+            self.journalAnchor = footer
+        end
+        if not legend:IsShown() then legend:Show() end
+    end
+
+    input:SetScript("OnGamePadButtonDown", function(self, key)
+        if InCombatLockdown() then return end
+        self:SetPropagateKeyboardInput(true)
+        if key ~= questDetailsKey and key ~= questActionsKey and key ~= questFocusKey then return end
+        if IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown() then return end
+        local focus, pin = self:MapFocus()
+        if focus == "pin" and key == questFocusKey then
+            if self:OpenHoveredQuest(pin) then self:SetPropagateKeyboardInput(false) end
+        elseif focus == "list" and key ~= questFocusKey then
+            if self:OpenPanel(key == questActionsKey) then self:SetPropagateKeyboardInput(false) end
+        end
+    end)
+    function input:UpdateFocus()
+        local focus = self:MapFocus()
+        if focus then
+            if not self:IsShown() then
+                self:SetPropagateKeyboardInput(true)
+                self:Show()
+            end
+            self:UpdateJournalPrompt(focus == "list")
+        elseif self:IsShown() then
+            self:Hide()
+        end
+    end
+    return
+end
 
 local function RestoreQuestCursor(list, questId)
     if not (list and questId) then return end

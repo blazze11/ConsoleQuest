@@ -59,11 +59,31 @@ Open **Field Journal → Addon Settings** and choose **NPC Tooltips** or **Map T
 
 ## Map controls
 
-With **OpenMap**, open the world map and press **R3** to enter pan mode. Move the reticle with the left stick, zoom with the right stick, and press **L3** to place a marker. Press **R3** again to leave pan mode.
+In Forever’s **Gamepad UI**, highlight a quest or header in the World Map quest list. Press **RB (Console Quest)** to open the Field Journal, then **B (Close)** from its main menu to return to the same selection. The RB prompt appears beside Blizzard’s footer. This works with or without OpenMap, outside combat.
+
+On a quest, press **A (Open Quest Details)** to open Console Quest’s details. **B (Back)** returns to that quest. In combat or while Questie loads, Blizzard handles A.
+
+On Blizzard’s map, move the Gamepad UI cursor over a quest pin for a quest in your log. Press **X (Toggle Quest Details)** to open Console Quest’s details and **B (Back)** to return to the map. **A (Toggle Focus on Quest)** stays with Blizzard. X keeps its usual action on waypoints and empty map space.
+
+With **OpenMap** and Forever’s **Gamepad UI**, press **D-pad Left** from the quest list to move to the map. Outside combat, Console Quest uses its centered reticle whenever the map has focus. OpenMap’s duplicate gold crosshair stays hidden while the map is open, including in fullscreen and menus. Blizzard’s menu arrow still shows your selection.
+
+Press **RB (Console Quest)** anywhere on the OpenMap controller map, even without a quest pin. Press **B (Close)** in the main journal menu to return to the reticle. On the map, **B** performs the game’s normal Back action.
+
+For quest actions in OpenMap pan mode, center the reticle on a quest pin and press **A (Details)**. Select a quest if several overlap. In Quest Details, press **RB (Actions)** when available or **B (Back)** to go back.
+
+In **Quest Details**, press **X (Show on map)** or **X (Show turn-in)**. Gamepad UI can center on the destination even without a Questie icon. A temporary quest marker appears if the location is known and the pin is missing. It disappears when you pan away. If only the zone is known, the map shows that zone. Your waypoints stay in place.
+
+In Gamepad UI, the map holds its position and zoom while the Field Journal or map filters are open. After closing either, let both sticks return to center to resume panning and zooming. **Select** releases pan when you leave map focus.
+
+With **ConsolePort**, press **R3** to switch between pan mode and the regular cursor. In pan mode, press **Y (Center pin)** to center the highlighted icon. Gamepad UI leaves **Y** to the game.
+
+In either setup, use the left stick to move the map under the reticle, the right stick to zoom, and **L3** to place a marker.
 
 Hold **LB** for one second to fill the gold ring around the **LB** icon. Release early to cancel. Releasing when the ring turns green and the prompt says **Release to clear** removes markers across all zones, including saved OpenMap pins and TomTom waypoints.
 
 In pan mode, center the reticle on a quest pin. Press **LT (Tooltip)** for a quick look or **RT (Expanded tooltip)** for details such as quest descriptions and rewards. Press the same trigger again to hide the tooltip.
+
+In Gamepad UI, **LT** also shows OpenMap tooltips for dungeon entrances, travel routes, waypoints, and other highlighted icons that have a tooltip.
 
 In ConsolePort cursor mode, select an OpenMap dungeon entrance and press **Y (Dungeon Overview)**. If a quest pin overlaps the entrance, **Y** still opens the dungeon while **A (Details)** and **RB (Actions)** open the quest.
 

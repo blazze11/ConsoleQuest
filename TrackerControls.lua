@@ -2436,8 +2436,15 @@ local function CenterOpenedMap(request)
         local map = WorldMapFrame
         local api = request.api
         local display = addon.GetOpenMapDisplay(api)
-        if display == "pad" or InCombatLockdown() or (GameMenuFrame and GameMenuFrame:IsShown()) then
+        if InCombatLockdown() or (GameMenuFrame and GameMenuFrame:IsShown()) then
             mapCenterRequest = nil
+            return
+        end
+        if display == "pad" then
+            -- The controller canvas has its own camera. The map underneath it
+            -- can still report the player's zone after OpenWorldMap succeeds.
+            mapCenterRequest = nil
+            if request.id and addon.ShowPadQuestOnMap then addon.ShowPadQuestOnMap(request) end
             return
         end
         local currentMapId = map and map:IsShown() and map:GetMapID()
@@ -3780,6 +3787,7 @@ panel:SetScript("OnHide", function(self)
     self.directJournal, self.returnToMenu, self.fieldTracking = nil, nil, nil
     self.revealQuestKey = nil
     self.closeWithDetails = nil
+    self.mapJournal = nil
     if closeMapDetails then
         local callback = closeMapDetails
         closeMapDetails = nil
@@ -3812,6 +3820,7 @@ field.OnPositionChanged = function()
     if panel:IsShown() and not panelMap then AnchorTrackerPanel() end
 end
 ShowControllerPanel = function(map)
+    if panel.mapJournal then map = WorldMapFrame end
     if wowhead and wowhead:IsShown() then
         actionReturn = nil
         wowhead:Hide()
@@ -3828,16 +3837,28 @@ ShowControllerPanel = function(map)
     panel:Show()
 end
 
-local function CanOpenWorldMapPanel()
-    return not InCombatLockdown() and addon.IsQuestieReady() and not panel:IsShown()
+local function CanOpenWorldMapPanel(allowLoading)
+    return not InCombatLockdown() and (allowLoading or addon.IsQuestieReady()) and not panel:IsShown()
         and WorldMapFrame and WorldMapFrame:IsShown()
 end
 
-local function OpenWorldMapPanel(onClose)
+local function OpenWorldMapPanel(onClose, journal)
     CancelResume()
     mapReturn = nil
     closeMapDetails = onClose
-    ShowControllerPanel(WorldMapFrame)
+    if journal then
+        actionReturn = nil
+        panel.mapJournal = true
+        ShowMainMenu()
+    else
+        ShowControllerPanel(WorldMapFrame)
+    end
+end
+
+function addon.OpenWorldMapJournal(onClose)
+    if not CanOpenWorldMapPanel(true) then return end
+    OpenWorldMapPanel(onClose, true)
+    return true
 end
 
 function addon.OpenWorldMapDungeonQuests(dungeons, onClose)
@@ -3924,7 +3945,7 @@ details:HookScript("OnHide", function()
     if not panel:IsShown() or details.suspended then return end
     if panel.closeWithDetails then
         panel:Hide()
-    elseif closeMapDetails or panel.directJournal then
+    elseif (closeMapDetails and not panel.mapJournal) or panel.directJournal then
         if panel.returnToMenu then ShowMainMenu() else panel:Hide() end
     end
 end)
