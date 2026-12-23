@@ -1455,10 +1455,41 @@ addon.JournalRewardTooltip = rewardTooltip
 rewardTooltip:SetClampedToScreen(true)
 rewardTooltip:Hide()
 
+local function PositionRewardTooltip(tip, row)
+    local left, right = card:GetLeft(), card:GetRight()
+    local rowLeft, rowRight = row:GetLeft(), row:GetRight()
+    if not (left and right and rowLeft and rowRight) then
+        HideReward()
+        return
+    end
+    -- Measure the finished tooltip in its own UI units. Keep the preferred
+    -- side when it fits, otherwise use the side with more room.
+    local scale = tip:GetEffectiveScale()
+    local panelScale = card:GetEffectiveScale() / scale
+    local screenScale = UIParent:GetEffectiveScale() / scale
+    left, right = left * panelScale, right * panelScale
+    local before = left - UIParent:GetLeft() * screenScale
+    local after = UIParent:GetRight() * screenScale - right
+    local gap = 8
+    local onRight = card.alignLeft
+    if (onRight and after or before) < tip:GetWidth() + gap then
+        onRight = after > before
+    end
+
+    -- Follow the hovered row vertically while clearing the panel border.
+    local rowScale = row:GetEffectiveScale() / scale
+    tip:ClearAllPoints()
+    if onRight then
+        tip:SetPoint("TOPLEFT", row, "TOPRIGHT", right - rowRight * rowScale + gap, 0)
+    else
+        tip:SetPoint("TOPRIGHT", row, "TOPLEFT", left - rowLeft * rowScale - gap, 0)
+    end
+end
+
 local function ShowReward(row)
     local item = row.reward
     local tip = rewardTooltip
-    tip:SetOwner(card, card.alignLeft and "ANCHOR_RIGHT" or "ANCHOR_LEFT")
+    tip:SetOwner(card, "ANCHOR_NONE")
     local link = SetRewardTooltipItem(tip, item, card.questId)
     if tip:NumLines() == 0 then tip:AddLine(item.name) end
     local price = itemInfo and (link or item.itemId) and select(12, pcall(itemInfo, link or item.itemId))
@@ -1471,6 +1502,7 @@ local function ShowReward(row)
         tip:AddLine("Vendor price unavailable", unpack(colors.muted))
     end
     tip:Show()
+    PositionRewardTooltip(tip, row)
 end
 
 -- Reapply the vendor line when refreshing an open reward's quest text.
@@ -1850,7 +1882,9 @@ local function AddRow(index, rowOffset, text, style, icon, key, reward, quest, d
     if not row.usesJournalCard then
         row.bg:SetColorTexture(0.23, 0.16, 0.08, 0.55)
     end
-    row.bg:SetShown(tile and not prerequisite)
+    -- Recycled steps keep the same rounded bounds as their full-strength selector.
+    row.bg:SetAlpha(prerequisite and 0.6 or 1)
+    row.bg:SetShown(tile)
     local filterRow = quest and quest.dungeonFilter
     local dungeon = quest and quest.dungeon
     local levelRange = dungeon or (quest and quest.accessLevelRange)
@@ -2944,7 +2978,7 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
     self.accessTop = nil
     if self.accessHeader then self.accessHeader:Hide() end
     questLogStrip:SetShown(self.questList == true)
-    questLogSummary:SetShown(self.questList == true or self.trackShelf ~= nil or accessIndex ~= nil)
+    questLogSummary:SetShown(self.questList == true or self.trackShelf ~= nil)
     questLogSummary:SetTextColor(unpack(colors.secondary))
     local rowPool = self.trackShelf == "tracked" and trackedChainRows or defaultRows
     if rows ~= rowPool then
@@ -3201,7 +3235,6 @@ function card:Refresh(resetScroll, restoredPosition, revealSelection)
         end
     elseif accessIndex then
         local _, areas = addon.GetDungeonCatalogue()
-        questLogSummary:SetText(#accessIndex .. (#accessIndex == 1 and " destination" or " destinations"))
         for _, raid in ipairs({false, true}) do
             local items = {}
             for _, item in ipairs(accessIndex) do

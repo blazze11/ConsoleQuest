@@ -106,8 +106,8 @@ end
 
 local function CreateProgressBar(parent)
     local bar, area = CreateTrack(parent)
-    bar:SetPoint("TOPLEFT", 5, -20)
-    bar:SetPoint("TOPRIGHT", -5, -20)
+    bar:SetPoint("TOPLEFT", 0, -15)
+    bar:SetPoint("TOPRIGHT", 0, -15)
     bar:SetHeight(29)
     bar:EnableMouse(false)
     area:EnableMouse(false)
@@ -165,25 +165,8 @@ local function CreateProgressBar(parent)
     return Update
 end
 
-local function CreatePanelBackground(frame)
-    local border = frame:CreateTexture(nil, "BACKGROUND")
-    border:SetAllPoints()
-    border:SetColorTexture(0.36, 0.25, 0.14, 0.95)
-    addon.SnapJournalTexture(border)
-    local background = frame:CreateTexture(nil, "BACKGROUND", nil, 1)
-    background:SetColorTexture(0.115, 0.08, 0.05)
-    addon.SnapJournalTexture(background)
-
-    return function()
-        local snapSize = PixelUtil and PixelUtil.GetNearestPixelSize
-        local inset = snapSize and snapSize(0, frame:GetEffectiveScale(), 1) or 1
-        background:SetPoint("TOPLEFT", inset, -inset)
-        background:SetPoint("BOTTOMRIGHT", -inset, inset)
-    end
-end
-
 local function CreateForecastLabel(frame, text, offsetY, offsetX, right, font, color)
-    local label = frame:CreateFontString(nil, "OVERLAY", font or "GameFontHighlightSmall")
+    local label = frame:CreateFontString(nil, "OVERLAY", font or "GameFontHighlight")
     local point = right and "TOPRIGHT" or "TOPLEFT"
     label:SetPoint(point, offsetX, -offsetY)
     label:SetJustifyH(right and "RIGHT" or "LEFT")
@@ -192,20 +175,21 @@ local function CreateForecastLabel(frame, text, offsetY, offsetX, right, font, c
     return label
 end
 
-local function CreateLegendSwatch(frame, offsetY, color)
+local function CreateLegendSwatch(frame, color)
     local swatch = frame:CreateTexture(nil, "ARTWORK")
     swatch:SetSize(6, 6)
-    swatch:SetPoint("TOPLEFT", 9, -offsetY)
+    swatch:SetPoint("TOPLEFT", 1, -4)
     swatch:SetColorTexture(unpack(color))
+    addon.SnapJournalTexture(swatch)
     return swatch
 end
 
 local function CreateForecastRow(frame, text, color)
     local row = addon.CreateFrame("Frame", "QuestXPRow", frame)
-    row:SetHeight(16)
-    CreateLegendSwatch(row, 3, color)
-    CreateForecastLabel(row, text, 0, 19)
-    return row, CreateForecastLabel(row, "", 0, -9, true)
+    row:SetHeight(18)
+    CreateLegendSwatch(row, color)
+    CreateForecastLabel(row, text, 0, 14, false, nil, colors.questTitle)
+    return row, CreateForecastLabel(row, "", 0, 0, true)
 end
 
 local xpEvents = {
@@ -235,18 +219,15 @@ function addon.CreateQuestXPForecast(menu, width, getSettings)
     frame:SetWidth(width)
     frame:EnableMouse(false)
     frame:Hide()
-    local updateBorder = CreatePanelBackground(frame)
-    frame:SetScript("OnShow", updateBorder)
-
-    local levelLabel = CreateForecastLabel(frame, "", 7, 9, false, "GameFontNormal", colors.heading)
-    local currentLabel = CreateForecastLabel(frame, "", 8, -9, true)
+    local levelLabel = CreateForecastLabel(frame, "", 1, 0, false, "GameFontNormal", colors.heading)
+    local currentLabel = CreateForecastLabel(frame, "", 1, 0, true)
     local drawBar = CreateProgressBar(frame)
-    local paceLabel = CreateForecastLabel(frame, "", 49, 9)
-    local timeLabel = CreateForecastLabel(frame, "", 49, -9, true, nil, colors.secondary)
-    local divider = addon.CreateQuestSectionDivider(frame, width - 18)
+    local paceLabel = CreateForecastLabel(frame, "", 44, 0, false, "GameFontHighlightSmall", colors.secondary)
+    local timeLabel = CreateForecastLabel(frame, "", 44, 0, true, "GameFontHighlightSmall", colors.secondary)
+    addon.CreateQuestSectionDivider(frame, width):SetPoint("BOTTOM")
     local readyRow, readyLabel = CreateForecastRow(frame, "Ready to turn in", readyColor)
     local totalRow, totalLabel = CreateForecastRow(frame, "All logged quests", incompleteColor)
-    local allReadyKey = CreateLegendSwatch(totalRow, 3, readyColor)
+    local allReadyKey = CreateLegendSwatch(totalRow, readyColor)
     local restedRow, restedLabel = CreateForecastRow(frame, "Rested XP", restedColor)
     restedLabel:SetTextColor(unpack(restedColor))
 
@@ -282,14 +263,14 @@ function addon.CreateQuestXPForecast(menu, width, getSettings)
         local elapsed = GetTime() - session.startedAt
         local rate = elapsed > 0 and session.earnedXP * 3600 / elapsed or 0
         if rate <= 0 then
-            paceLabel:SetText("— XP/hour")
-            timeLabel:SetText("— to level")
+            paceLabel:SetText("XP/hour  —")
+            timeLabel:SetText("Time to level  —")
             return
         end
         local prefix = session.approximate and "~" or ""
-        paceLabel:SetText(prefix .. formatNumber(math.floor(rate + 0.5)) .. " XP/hour")
+        paceLabel:SetText("XP/hour  " .. prefix .. formatNumber(math.floor(rate + 0.5)))
         local minutes = math.floor(math.max(0, session.maximum - session.current) * 60 / rate + 0.5)
-        timeLabel:SetText(("%s%dh %02dm to level"):format(prefix, math.floor(minutes / 60), minutes % 60))
+        timeLabel:SetText(("Time to level  %s%dh %02dm"):format(prefix, math.floor(minutes / 60), minutes % 60))
     end
 
     local function Refresh(scanQuests, snap, resized)
@@ -319,7 +300,7 @@ function addon.CreateQuestXPForecast(menu, width, getSettings)
             restedLabel:SetText(formatNumber(restedXP) .. " XP")
         end
         levelLabel:SetText(("Level %d"):format(level))
-        currentLabel:SetText(("%s / %s XP   %s%.1f%%|r"):format(formatNumber(current), formatNumber(maximum),
+        currentLabel:SetText(("%s / %s XP  ·  %s%.1f%%|r"):format(formatNumber(current), formatNumber(maximum),
             addon.JournalColorCodes.heading, ProgressPercent(current, maximum)))
         drawBar(current, showQuests and ready or 0, showQuests and total or 0, restedXP, maximum, snap)
         UpdatePace()
@@ -335,10 +316,7 @@ function addon.CreateQuestXPForecast(menu, width, getSettings)
         showTime = settings.showXPTimeToLevel ~= false
         paceLabel:SetShown(showRate)
         timeLabel:SetShown(showTime)
-        local rowOffset = (showRate or showTime) and 65 or 49
-        divider:SetShown(showQuests or showRested)
-        divider:SetPoint("TOPLEFT", 9, -rowOffset)
-        rowOffset = rowOffset + 5
+        local rowOffset = (showRate or showTime) and 63 or 45
         local function PlaceRow(row, shown)
             row:SetShown(shown)
             if not shown then return end
@@ -349,8 +327,9 @@ function addon.CreateQuestXPForecast(menu, width, getSettings)
         PlaceRow(restedRow, showRested)
         PlaceRow(readyRow, showQuests)
         PlaceRow(totalRow, showQuests)
-        local resized = self:GetHeight() ~= rowOffset + 1
-        if resized then self:SetHeight(rowOffset + 1) end
+        local height = rowOffset + addon.JournalRowSizes.gap
+        local resized = self:GetHeight() ~= height
+        if resized then self:SetHeight(height) end
         Refresh(true, true, resized)
     end
 
@@ -362,10 +341,6 @@ function addon.CreateQuestXPForecast(menu, width, getSettings)
     end)
 
     frame:SetScript("OnEvent", function(_, event, arg, extra)
-        if event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then
-            if frame:IsVisible() then updateBorder() end
-            return
-        end
         if not session then
             if event ~= "PLAYER_ENTERING_WORLD" then return end
             session = LoadSession(GetPublicValue(extra) == true and GetPublicValue(arg) ~= true)
@@ -392,8 +367,6 @@ function addon.CreateQuestXPForecast(menu, width, getSettings)
         end)
     end)
 
-    frame:RegisterEvent("UI_SCALE_CHANGED")
-    frame:RegisterEvent("DISPLAY_SIZE_CHANGED")
     for event in pairs(xpEvents) do pcall(frame.RegisterEvent, frame, event) end
     menu:HookScript("OnShow", function()
         for _, event in ipairs(menuEvents) do
