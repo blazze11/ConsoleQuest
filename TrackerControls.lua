@@ -886,6 +886,16 @@ do
             end
             local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
             row.labelInset = 10
+            if choice.icon then
+                -- Crosshair variants omit the mouse pointer. Two are sprite sheets.
+                local icon = row:CreateTexture(nil, "ARTWORK")
+                icon:SetSize(22, 22)
+                icon:SetPoint("LEFT", 13, 0)
+                icon:SetTexture("Interface\\Cursor\\Crosshair\\" .. choice.icon)
+                if choice.texCoord then icon:SetTexCoord(unpack(choice.texCoord)) end
+                addon.SnapJournalTexture(icon)
+                row.labelInset = 46
+            end
             label:SetPoint("LEFT", row.labelInset, 0)
             label:SetJustifyH("LEFT")
             label:SetMaxLines(singleLineLabels and 1 or 2)
@@ -976,15 +986,17 @@ do
     mainMenu = CreatePanelMenu("Field Journal", {
         {"Restore quest tracker", "restore", value = addon.GetDungeonTrackingScope,
             hideWhenEmpty = true, action = "Confirm"},
-        {BINDING_NAME_QUESTIE_CONTROLLER_TRACKER, opensPage = true, xpForecastAbove = true},
-        {journalTitles.questLog, "quests", opensPage = true},
-        {journalTitles.dungeons, "dungeon", opensPage = true, value = GetCurrentDungeonName},
-        {"Dungeon Run", "run", opensPage = true, value = function()
+        {BINDING_NAME_QUESTIE_CONTROLLER_TRACKER, opensPage = true, xpForecastAbove = true,
+            icon = "UICampaignQuestCrosshair2x", texCoord = {151/512, 271/512, 10/512, 130/512}},
+        {journalTitles.questLog, "quests", opensPage = true, icon = "WorkOrders"},
+        {journalTitles.dungeons, "dungeon", opensPage = true, icon = "Buy", value = GetCurrentDungeonName},
+        {"Dungeon Run", "run", opensPage = true, icon = "Attack", value = function()
             return addon.GetDungeonRunStatus() or "No tracked run"
         end},
-        {journalTitles.questChains, "chains", opensPage = true},
-        {"Keys & Attunements", "attunements", opensPage = true},
-        {journalTitles.settings, "settings", opensPage = true},
+        {journalTitles.questChains, "chains", opensPage = true, icon = "Directions"},
+        {"Keys & Attunements", "attunements", opensPage = true,
+            icon = "UILockCrosshair2x", texCoord = {17/512, 137/512, 9/256, 129/256}},
+        {journalTitles.settings, "settings", opensPage = true, icon = "EngineerSkin"},
     }, function(choice)
         if choice == "restore" then
             RestoreDungeonTracker()
