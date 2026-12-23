@@ -889,7 +889,7 @@ do
             if choice.icon then
                 local icon = row:CreateTexture(nil, "ARTWORK")
                 icon:SetSize(22, 22)
-                icon:SetPoint("LEFT", 13, 0)
+                icon:SetPoint("LEFT", 13 + choice.icon.offset, 0)
                 icon:SetTexture(choice.icon.path)
                 icon:SetTexCoord(unpack(choice.icon.coords))
                 addon.SnapJournalTexture(icon)
@@ -982,31 +982,32 @@ do
     end, BackFromDungeonRun, "Back", "singleLine")
     dungeonRunMenu.GetValue = function(_, key) return GetSettingValue(key) end
 
-    -- Use Blizzard's small, pre-scaled symbols to avoid jagged edges at 22 UI units.
+    -- Sample the 32-pixel artwork inside the sheet's one-pixel gutters.
     -- Directions and EngineerSkin live outside Interface\Cursor\Crosshair.
     local crosshair = "Interface\\Cursor\\Crosshair\\"
-    local function JournalSprite(path, x, y, size, height)
+    local function JournalSprite(path, x, y, offset, height)
         height = height or 256
-        return {path = path, coords = {x / 512, (x + size) / 512, y / height, (y + size) / height}}
+        -- Center asymmetric artwork by shifting the texture, not the crop.
+        return {path = path, offset = offset or 0, coords = {x / 512, (x + 32) / 512, y / height, (y + 32) / height}}
     end
     mainMenu = CreatePanelMenu("Field Journal", {
         {"Restore quest tracker", "restore", value = addon.GetDungeonTrackingScope,
             hideWhenEmpty = true, action = "Confirm"},
         {BINDING_NAME_QUESTIE_CONTROLLER_TRACKER, opensPage = true, xpForecastAbove = true,
-            icon = JournalSprite(crosshair .. "UICampaignQuestCrosshair2x", 135, 363, 32, 512)},
+            icon = JournalSprite(crosshair .. "UICampaignQuestCrosshair2x", 135, 363, 0, 512)},
         {journalTitles.questLog, "quests", opensPage = true,
-            icon = JournalSprite(crosshair .. "UICrosshairWorkOrders2x", 264, 102, 32)},
+            icon = JournalSprite(crosshair .. "UICrosshairWorkOrders2x", 261, 101, -2)},
         {journalTitles.dungeons, "dungeon", opensPage = true, value = GetCurrentDungeonName,
-            icon = JournalSprite(crosshair .. "UIBuyCrosshair2x", 264, 68, 32)},
+            icon = JournalSprite(crosshair .. "UIBuyCrosshair2x", 261, 67, -2)},
         {"Dungeon Run", "run", opensPage = true,
-            icon = JournalSprite(crosshair .. "UIAttackCrosshair2x", 260, 66, 32),
+            icon = JournalSprite(crosshair .. "UIAttackCrosshair2x", 261, 67),
             value = function() return addon.GetDungeonRunStatus() or "No tracked run" end},
         {journalTitles.questChains, "chains", opensPage = true,
-            icon = JournalSprite("Interface\\Crosshair\\UIDirectionsCrosshair2x", 260, 66, 34)},
+            icon = JournalSprite("Interface\\Crosshair\\UIDirectionsCrosshair2x", 261, 67)},
         {"Keys & Attunements", "attunements", opensPage = true,
-            icon = JournalSprite(crosshair .. "UILockCrosshair2x", 265, 68, 32)},
+            icon = JournalSprite(crosshair .. "UILockCrosshair2x", 261, 67, -2)},
         {journalTitles.settings, "settings", opensPage = true,
-            icon = JournalSprite("Interface\\UICrosshairEngineerSkin2x\\UICrosshairEngineerSkin2x", 262, 68, 32)},
+            icon = JournalSprite("Interface\\UICrosshairEngineerSkin2x\\UICrosshairEngineerSkin2x", 261, 67)},
     }, function(choice)
         if choice == "restore" then
             RestoreDungeonTracker()
