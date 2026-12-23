@@ -63,6 +63,10 @@ With **OpenMap** and Forever’s **Gamepad UI**, press **D-pad Left** from the q
 
 For quest actions in Gamepad UI, center the reticle on a quest pin and press **A (Details)**. Select a quest if several overlap. In Quest Details, press **RB (Actions)** when available or **B (Back)** to go back.
 
+In **Quest Details**, press **X (Show on map)** or **X (Show turn-in)**. Gamepad UI can center on the destination even without a Questie icon. A temporary quest marker appears if the location is known and the pin is missing. It disappears when you pan away. If only the zone is known, the map shows that zone. Your waypoints stay in place.
+
+When you open the Field Journal from the map, the map holds its position and zoom. Let both sticks return to center after closing the journal to resume panning. **Select** releases pan when you leave map focus.
+
 With **ConsolePort**, press **R3** to switch between pan mode and the regular cursor. In pan mode, press **Y (Center pin)** to center the highlighted icon. Gamepad UI leaves **Y** to the game.
 
 In either setup, use the left stick to move the map under the reticle, the right stick to zoom, and **L3** to place a marker.

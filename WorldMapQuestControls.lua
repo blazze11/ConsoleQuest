@@ -116,6 +116,13 @@ local function AddMapMenuCancel(description, restoreCursor)
 end
 
 local padPan
+local padQuest = {}
+
+function padQuest:Clear()
+    self.id, self.point, self.offer = nil, nil, nil
+    if self.marker then self.marker:Hide() end
+end
+
 function QuestieIcons.LiveIndex()
     local read, icons = QuestieIcons.placed
     if padPan then read, icons = QuestieIcons.registered, QuestieIcons.legacy end
@@ -187,6 +194,9 @@ end
 
 local function GetPinQuest(node)
     if not node or not node:IsVisible() then return end
+    if node == padQuest.marker and padQuest.id then
+        return padQuest.id, nil, nil, node, nil, padQuest.offer
+    end
     local pin = node
     while pin and pin ~= map do
         local id, name, questiePin, openMapKind, nativeOffer
@@ -547,6 +557,7 @@ local function GetOpenMapPinWaypoint(pin)
 end
 
 local function GetPinWaypoint(node)
+    if node and node == padQuest.marker then return padQuest.point end
     local _, _, questiePin, pin, openMapKind = GetPinQuest(node)
     if not pin then return end
     local mapID, mapX, mapY
@@ -782,7 +793,10 @@ local function StopMapPan(restoreCursor)
         and panTargetNode
     if panDestinationQuest then addon.CancelCenteredQuestPin() end
     panDestinationQuest = nil
-    if padPan and padPan.native then readouts.SuppressPadPointer(map, false) end
+    if padPan and padPan.native then
+        padQuest:Clear()
+        readouts.SuppressPadPointer(map, false)
+    end
     padPan = nil
     panZoneInfo = nil
     diamondCoordinates:Hide()
@@ -891,7 +905,7 @@ local function StartMapPan(useStartMode)
     local view, display = GetPanView()
     if not view or GetOpenMenu() or GetCurrentKeyBoardFocus() then return end
     if panInput:IsShown() then return true end
-    local mode = useStartMode and not addon.IsQuestMapCenterPending() and addon.GetPanStartMode()
+    local mode = useStartMode and not padQuest.id and not addon.IsQuestMapCenterPending() and addon.GetPanStartMode()
     local selectedPin = mode == "pin" and GetSelectedMapPin(view, display)
     if display == "pad" then
         local x, y, zoom = view.ViewNow()
@@ -1121,6 +1135,10 @@ panInput:SetScript("OnUpdate", function(self, elapsed)
         if padPan.waitForNeutral then
             if not moving and zoomTilt == 0 then padPan.waitForNeutral = nil end
             return self:ApplyPadView(view, x, y, zoom)
+        end
+        if padQuest.id and moving then
+            padQuest:Clear()
+            UpdatePanPreview(true)
         end
         local dt = math.min(elapsed, 0.05)
         if moving then
@@ -2069,6 +2087,13 @@ UpdatePanPreview = function(force)
     local candidates = scroll and GetMapCandidates(scroll, nil, nil, nil, panDestinationQuest, true)
     local candidate = candidates and candidates[1]
     local node = candidate and candidate.node
+    if padQuest.point and padPan and padPan.native then
+        -- OpenMap draws badges asynchronously. Prefer the selected quest's
+        -- real pin when it arrives, never a different quest next to it.
+        local matched = GetPinQuest(node) == padQuest.id and not panCrosshair:OutsideTooltipRange(node)
+        padQuest.marker:SetShown(not matched)
+        if not matched then node = padQuest.marker end
+    end
     -- Multiple redraws can replace the same quest even after the next idle scan.
     -- Only a missing badge has a deadline. Rescans never extend it.
     if heldQuest and GetPinQuest(node) ~= heldQuest then
@@ -2235,6 +2260,101 @@ function addon.ShowQuestInMapPan(id, api, worldX, worldY)
     if not panQuestPanel then UpdatePanPreview(true) end
     if id then addon.FollowCenteredQuestPin(id, api, worldX, worldY, true) end
     return true
+end
+
+-- Show on map in OpenMap's controller view. Blizzard's map and its quest
+-- detail bindings stay under Blizzard's control. No user waypoint is set.
+do
+    local function WorldPoint(api, mapID, x, y)
+        if not IsWaypointPoint(mapID, x, y) then return end
+        local u, v = api.WorldFromMap(mapID, x, y)
+        if IsNormalizedMapPoint(u, v) then return {mapID = mapID, x = x, y = y, u = u, v = v} end
+    end
+
+    local function Objective(api, id, mapID)
+        if not (mapID and C_QuestLog and C_QuestLog.GetQuestsOnMap) then return end
+        local pins = C_QuestLog.GetQuestsOnMap(mapID)
+        if not IsMapValue(pins, "table") or (issecrettable and issecrettable(pins)) then return end
+        for _, pin in ipairs(pins) do
+            if IsMapValue(pin, "table") and IsMapValue(pin.questID, "number") and pin.questID == id
+                and not (issecretvalue and issecretvalue(pin.isMapIndicatorQuest)) and not pin.isMapIndicatorQuest then
+                local point = WorldPoint(api, mapID, pin.x, pin.y)
+                if point then return point end
+            end
+        end
+    end
+
+    local function Destination(request, active, ready)
+        local api, id, mapID, spawn = request.api, request.id, request.mapId, request.spawn
+        local known
+        if spawn and IsMapValue(spawn[1], "number") and IsMapValue(spawn[2], "number") then
+            known = WorldPoint(api, mapID, spawn[1] / 100, spawn[2] / 100)
+        end
+        -- Keep a known turn-in or starter distinct from the last objective.
+        if not active or (ready and known) then return known end
+        local function Find(mapID)
+            local ok, point = pcall(Objective, api, id, mapID)
+            if ok and point then return point end
+        end
+        local point = Find(mapID)
+        if point then return point end
+        local zone = addon.QuestData.GetQuestUiMapID(id)
+        if zone and zone ~= mapID then point = Find(zone) end
+        if point or known then return point or known end
+        if C_QuestLog and C_QuestLog.GetNextWaypointForMap then
+            local ok, x, y = pcall(C_QuestLog.GetNextWaypointForMap, id, mapID)
+            if ok then point = WorldPoint(api, mapID, x, y) end
+            if point then return point end
+        end
+        if C_QuestLog and C_QuestLog.GetNextWaypoint then
+            local ok, route, x, y = pcall(C_QuestLog.GetNextWaypoint, id)
+            if ok then return WorldPoint(api, route, x, y) end
+        end
+    end
+
+    function addon.ShowPadQuestOnMap(request)
+        if not panInput:UsesNativePad() or request.api ~= OpenMapAPI then return end
+        local view, display = GetPanView()
+        if display ~= "pad" or GetOpenMenu() or GetCurrentKeyBoardFocus() or map.isFocused == false then return end
+        padQuest:Clear()
+        local active = addon.IsQuestInLog(request.id)
+        local ready = active and addon.IsQuestReadyForTurnIn(request.id)
+        local point = Destination(request, active, ready)
+        local target = point or WorldPoint(request.api, request.mapId, .5, .5)
+        if not target then return end
+        local _, _, zoom = view.ViewNow()
+        local fit = view.FitZoom and view.FitZoom(target.mapID)
+        if IsMapValue(fit, "number") and fit > 0 then zoom = fit end
+        if not IsMapValue(zoom, "number") then return end
+
+        view.ShowNow(target.u, target.v, zoom)
+        padQuest.id, padQuest.offer = request.id, not active
+        if padPan and padPan.native then
+            padPan.x, padPan.y, padPan.zoom = view.ViewNow()
+            ClearPanPreview()
+        end
+        -- A zone center is useful for framing, never an objective marker.
+        local canvas = point and request.api.GetPadMap and request.api.GetPadMap()
+        if canvas then
+            if not padQuest.marker then
+                local marker = addon.CreateFrame("Frame", "MapQuestDestination", canvas)
+                marker:EnableMouse(false)
+                marker.icon = marker:CreateTexture(nil, "ARTWORK")
+                marker.icon:SetAllPoints()
+                padQuest.marker = marker
+            end
+            local marker = padQuest.marker
+            marker:SetParent(canvas)
+            marker:SetFrameLevel(canvas:GetFrameLevel() + 100)
+            marker:ClearAllPoints()
+            marker:SetPoint("CENTER", canvas, "TOPLEFT", point.u * canvas:GetWidth(), -point.v * canvas:GetHeight())
+            local symbol = ready and "ready" or active and "active" or "available"
+            addon.SetJournalIconTexture(marker.icon, addon.GetJournalIcon(symbol), request.id)
+            padQuest.point = point
+            marker:Show()
+        end
+        if padPan and not panQuestPanel then UpdatePanPreview(true) end
+    end
 end
 
 local hint = addon.CreateFrame("Frame", "MapCommandBanner", map, "BackdropTemplate")
@@ -2750,11 +2870,13 @@ local function QueueMapLayout()
 end
 map:HookScript("OnSizeChanged", QueueMapLayout)
 if coordinateCanvas ~= map then coordinateCanvas:HookScript("OnSizeChanged", QueueMapLayout) end
-local log = GetQuestLog()
-if log then
-    log:HookScript("OnShow", QueueMapLayout)
-    log:HookScript("OnHide", QueueMapLayout)
-    log:HookScript("OnSizeChanged", QueueMapLayout)
+do
+    local log = GetQuestLog()
+    if log then
+        log:HookScript("OnShow", QueueMapLayout)
+        log:HookScript("OnHide", QueueMapLayout)
+        log:HookScript("OnSizeChanged", QueueMapLayout)
+    end
 end
 
 -- OpenMap glides to its entrance pin. On the plain Blizzard map, mark the
@@ -2822,6 +2944,23 @@ function panInput:HasNativeMapFocus()
 end
 
 function panInput:UpdatePadFocus()
+    if padQuest.id then
+        if not self:UsesNativePad() or map.isFocused == false or addon.GetOpenMapDisplay(OpenMapAPI) ~= "pad" then
+            padQuest:Clear()
+        elseif padQuest.point then
+            local marker = padQuest.marker
+            -- Blizzard's quest list can move the view to another quest before
+            -- D-pad Left. Never select a marker left behind off the reticle.
+            local _, _, x, y = OpenMapAPI.GetPadMap()
+            if not padPan and IsNormalizedMapPoint(x, y)
+                and not SameQuestLocation(x, y, padQuest.point.u, padQuest.point.v) then
+                padQuest:Clear()
+            elseif marker:IsShown() then
+                local size = 24 * map:GetEffectiveScale() / marker:GetEffectiveScale()
+                if math.abs(marker:GetWidth() - size) > 0.1 then marker:SetSize(size, size) end
+            end
+        end
+    end
     if panQuestPanel then return end
     if not self:HasNativeMapFocus() then
         if padPan and padPan.native then StopMapPan(false) end
@@ -2891,6 +3030,7 @@ if InputDeviceIconSetManager and InputDeviceIconSetManager.RegisterActiveInputDe
     end)
 end
 map:HookScript("OnHide", function()
+    padQuest:Clear()
     addon.MarkDungeonEntrance(nil)
     panButtonPeers.count = nil
     readouts.SuppressOpenMap(false)
@@ -2926,6 +3066,7 @@ panInput:SetScript("OnEvent", function(_, event)
         end
         return
     end
+    padQuest:Clear()
     panButtonDown, panEnteredOnPress = nil, nil
     StopMapPan(false)
     panShortcut:Hide()

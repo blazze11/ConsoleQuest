@@ -2436,8 +2436,15 @@ local function CenterOpenedMap(request)
         local map = WorldMapFrame
         local api = request.api
         local display = addon.GetOpenMapDisplay(api)
-        if display == "pad" or InCombatLockdown() or (GameMenuFrame and GameMenuFrame:IsShown()) then
+        if InCombatLockdown() or (GameMenuFrame and GameMenuFrame:IsShown()) then
             mapCenterRequest = nil
+            return
+        end
+        if display == "pad" then
+            -- The controller canvas has its own camera. The map underneath it
+            -- can still report the player's zone after OpenWorldMap succeeds.
+            mapCenterRequest = nil
+            if request.id and addon.ShowPadQuestOnMap then addon.ShowPadQuestOnMap(request) end
             return
         end
         local currentMapId = map and map:IsShown() and map:GetMapID()
