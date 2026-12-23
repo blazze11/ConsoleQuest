@@ -4081,8 +4081,7 @@ local function GetAccessItemView(item, area)
         local _, _, groups = addon.GetDungeonChainSteps(route)
         local entry = groups and groups.quests[1]
         if entry then
-            return {id = entry.id, name = route.name, chain = route, expandedQuest = entry.id,
-                focus = ChainFocusKey(entry.currentStepId or entry.id, entry.id), scroll = 0}
+            return {id = entry.id, name = route.name, chain = route, focus = ChainFocusKey(entry.id), scroll = 0}
         end
     end
     local usage = item.wingUse and item.wingUse[area] or item.use
